@@ -553,6 +553,77 @@ pub fn extent(model: &Model, diagram: Id, items: &[Id]) -> (f32, f32, Vec<Id>) {
     (top, bottom, lanes)
 }
 
+/// Where the lines of `lifelines` start below their heads (or below an actor's name), the
+/// lowest of those whose head stands above `y`: a frame put around items at `y` keeps below
+/// them. A lifeline made further down by a create message has its head lower and does not
+/// count.
+pub fn heads_bottom(model: &Model, diagram: Id, lifelines: &[Id], y: f32) -> Option<f32> {
+    let g = Geometry::read(model, diagram).ok()?;
+    let view = model.view(diagram)?;
+    g.lanes
+        .iter()
+        .filter(|l| view.get(l.id).and_then(|p| p.element).is_some_and(|e| lifelines.contains(&e)))
+        .map(Lane::line_top)
+        .filter(|&top| top <= y + 0.5)
+        .reduce(f32::max)
+}
+
+/// Splits the bars on `lifelines` that start between `top` and `bottom`, where a new fragment
+/// will go, and reach further down: such a bar ends with what lies in it down to `bottom`, and
+/// what it held below goes into a bar of its own from its first message on. Astah keeps a bar
+/// inside the fragment it starts in, and [`tidy`] grows a fragment around every bar that starts
+/// in it, which would take in messages that follow the fragment, as a caller's bar continued
+/// by its later messages does.
+pub fn split_bars_below(
+    tx: &mut Tx<'_>,
+    diagram: Id,
+    lifelines: &[Id],
+    top: f32,
+    bottom: f32,
+) -> Result<()> {
+    let g = Geometry::read(tx.model(), diagram)?;
+    let Some(view) = tx.model().view(diagram) else { return Ok(()) };
+    let covered =
+        |lane: Id| view.get(lane).and_then(|p| p.element).is_some_and(|e| lifelines.contains(&e));
+    let mut splits = Vec::new();
+    for bar in g.bars.iter().filter(|b| covered(b.lane)) {
+        if bar.top < top - 0.5 || bar.top > bottom + 0.5 || bar.bottom <= bottom + BAR_MARGIN + 0.5
+        {
+            continue;
+        }
+        // Where the lifeline next takes part below the fragment, inside the bar.
+        let after = |y: f32| bottom + 0.5 < y && y <= bar.bottom + 0.5;
+        let Some(next) = g
+            .messages
+            .iter()
+            .filter_map(|m| {
+                let mut ys = Vec::new();
+                if m.source == bar.lane {
+                    ys.push(m.y);
+                }
+                if m.target == bar.lane {
+                    ys.push(m.end());
+                }
+                ys.into_iter().find(|&y| after(y))
+            })
+            .reduce(f32::min)
+        else {
+            continue;
+        };
+        // What the bar holds down to the fragment's bottom, as `needed_in` counts it.
+        let within = Bar { bottom, ..*bar };
+        let called = g.messages.iter().any(|m| m.starts(bar));
+        let least = bar.top + if called { RECEIVER_BAR } else { SENDER_BAR };
+        let need = needed_in(&g, within, None, least.min(bottom + BAR_MARGIN));
+        splits.push((*bar, need, next));
+    }
+    for (bar, need, next) in splits {
+        set_bar_height(tx, diagram, bar.id, need - bar.top)?;
+        add_bar(tx, diagram, bar.lane, next, bar.bottom - next)?;
+    }
+    Ok(())
+}
+
 /// How far down the message `item` reaches on `diagram`: its line, and for a message to self
 /// the loop and the bar it starts, which stand below its line.
 pub fn message_bottom(model: &Model, diagram: Id, item: Id) -> Option<f32> {
@@ -3592,7 +3663,8 @@ mod tests {
     #[test]
     fn an_operand_line_clears_the_bars_above_it() {
         let (mut doc, d, a, b) = two_lifelines();
-        let call = draw(&mut doc, d, EdgeTool::Message, a, b, 120.0);
+        // Low enough that the frame's tab stays below the heads without moving the call.
+        let call = draw(&mut doc, d, EdgeTool::Message, a, b, 140.0);
         let (fragment, node) =
             doc.edit("wrap", |tx| palette::wrap_in_fragment(tx, d, &[call])).unwrap();
         doc.edit("operand", |tx| palette::add_operand(tx, fragment)).unwrap();
@@ -3611,18 +3683,18 @@ mod tests {
             })
             .unwrap();
         };
-        // The caller's bar on a ends at 165, the called one on b at 145: a line across them
+        // The caller's bar on a ends at 185, the called one on b at 165: a line across them
         // goes down below both.
-        assert_eq!(bars(&doc, d), [(120.0, 145.0), (120.0, 165.0)]);
-        let clear = 165.0 + super::FRAGMENT_PADDING;
-        set_line(&mut doc, 135.0);
+        assert_eq!(bars(&doc, d), [(140.0, 165.0), (140.0, 185.0)]);
+        let clear = 185.0 + super::FRAGMENT_PADDING;
+        set_line(&mut doc, 155.0);
         assert_eq!(line(&doc), clear);
         // Not when the next operand would lose the room for a message's label.
         let next = draw(&mut doc, d, EdgeTool::FoundMessage, b, b, clear + 10.0);
-        set_line(&mut doc, 135.0);
-        assert_eq!(line(&doc), 135.0);
+        set_line(&mut doc, 155.0);
+        assert_eq!(line(&doc), 155.0);
         doc.edit("move", |tx| super::move_item(tx, d, next, clear + super::NEXT / 2.0)).unwrap();
-        set_line(&mut doc, 135.0);
+        set_line(&mut doc, 155.0);
         assert_eq!(line(&doc), clear);
         doc.model().check().unwrap();
     }

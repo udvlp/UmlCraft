@@ -1954,12 +1954,15 @@ pub fn wrap_in_guarded_fragment(
             _ => None,
         })
     };
+    // With nothing before the items, the frame keeps below the heads of the lifelines it
+    // covers instead of reaching over them.
     let floor = children[..first]
         .iter()
         .rev()
         .filter(in_sequence)
         .find_map(|&c| bottom_of(c))
-        .or_else(operand_top);
+        .or_else(operand_top)
+        .or_else(|| sequence_edit::heads_bottom(model, diagram, &lifelines, top));
     let ceiling = children[last + 1..].iter().filter(in_sequence).find_map(|&c| top_of(c));
     // Where the item before leaves no room for the frame's tab, the items and what follows
     // them go down; so does what follows where the frame would reach into it.
@@ -1977,6 +1980,9 @@ pub fn wrap_in_guarded_fragment(
             sequence_edit::make_room(tx, diagram, next - 0.5, least - next)?;
         }
     }
+    // A bar that starts among the items and runs on below them ends with them, so that the
+    // frame does not grow over what follows.
+    sequence_edit::split_bars_below(tx, diagram, &lifelines, top, bottom)?;
     let y = top - sequence::TAB_HEIGHT - 10.0 - label;
     let slot = Slot { y, owner, index: first };
     let (fragment, node) =

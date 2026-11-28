@@ -87,6 +87,63 @@ fn a_sequence_diagram_gets_lifelines_and_messages() {
     host.document().model().check().unwrap();
 }
 
+/// A fragment around the first messages keeps below the lifelines' heads: the messages go
+/// down to make room for its tab and guard, where the frame reached over the heads.
+#[test]
+fn a_fragment_around_the_first_message_stays_below_the_heads() {
+    let mut host = Headless::new();
+    let d = run(&mut host, "create_diagram", json!({ "kind": "sequence", "name": "Pay" }));
+    let d = d["diagram"].clone();
+    let lifeline = |host: &mut Headless, name: &str| {
+        run(host, "create_element", json!({ "diagram": d, "tool": "lifeline", "name": name }))
+    };
+    let (shop, bank) = (lifeline(&mut host, "shop : Shop"), lifeline(&mut host, "bank : Bank"));
+    let send = |host: &mut Headless, tool: &str, from: &Value, to: &Value, name: &str| {
+        let m = json!({ "diagram": d, "tool": tool, "source": from, "target": to,
+                        "name": name });
+        run(host, "connect", m)
+    };
+    let pay = send(&mut host, "message", &shop["element"], &bank["element"], "pay(amount)");
+    let ok = send(&mut host, "reply", &bank["element"], &shop["element"], "ok");
+    // shop's bar from `pay` goes on to hold this one.
+    let log = send(&mut host, "message", &shop["element"], &shop["element"], "log");
+    let wrap = json!({ "diagram": d, "items": [pay["element"], ok["element"]],
+                       "operator": "alt", "guard": "amount > 0" });
+    let alt = run(&mut host, "wrap_in_fragment", wrap);
+    let diagram = run(&mut host, "get_diagram", json!({ "diagram": d }));
+    let nodes = diagram["nodes"].as_array().unwrap();
+    let bounds = |element: &Value| {
+        let node = nodes.iter().find(|n| n["element"] == *element).unwrap();
+        let b = &node["bounds"];
+        (b["y"].as_f64().unwrap(), b["height"].as_f64().unwrap())
+    };
+    let heads = bounds(&shop["element"]).0 + 30.0;
+    let (top, height) = bounds(&alt["id"]);
+    assert!(top >= heads + 10.0 - 0.5, "the frame at {top} reaches over the heads at {heads}");
+    let lines = diagram["lines"].as_array().unwrap();
+    let y = |name: &str| lines.iter().find(|l| l["name"] == name).unwrap()["y"].as_f64().unwrap();
+    assert!(y("pay") > top + 30.0, "the guard stands above `pay`");
+    assert!(y("ok") < top + height, "the reply stays inside the frame");
+    // The bar ends inside the frame, and `log`, after it, keeps outside: a bar of its own.
+    assert!(y("log") > top + height, "the frame grows over `log`: {diagram}");
+    let on_shop: Vec<(f64, f64)> = diagram["bars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["lifeline"] == shop["element"])
+        .map(|b| (b["top"].as_f64().unwrap(), b["bottom"].as_f64().unwrap()))
+        .collect();
+    assert!(on_shop.iter().all(|&(t, b)| b < top + height || t > top + height), "{on_shop:?}");
+    assert!(on_shop.iter().any(|&(t, _)| (t - y("log")).abs() < 0.5), "{on_shop:?}");
+    let model = host.document().model();
+    let uid = |v: &Value| parse_id(v.as_str().unwrap()).unwrap();
+    let fragment = uid(&alt["id"]);
+    let operand = model.children(fragment)[0];
+    assert!(model.children(operand).contains(&uid(&pay["element"])));
+    assert!(!model.children(operand).contains(&uid(&log["element"])));
+    host.document().model().check().unwrap();
+}
+
 #[test]
 fn appended_messages_continue_the_call_their_sender_is_busy_with() {
     let mut host = Headless::new();
