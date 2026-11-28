@@ -911,15 +911,75 @@ pub fn list() -> Vec<Value> {
 pub(super) fn known_arguments() -> &'static HashMap<String, Vec<String>> {
     static KNOWN: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
     KNOWN.get_or_init(|| {
+        arguments().iter().map(|(name, p)| (name.clone(), p.keys().cloned().collect())).collect()
+    })
+}
+
+/// The schema of each argument, by tool.
+fn arguments() -> &'static HashMap<String, serde_json::Map<String, Value>> {
+    static ARGUMENTS: OnceLock<HashMap<String, serde_json::Map<String, Value>>> = OnceLock::new();
+    ARGUMENTS.get_or_init(|| {
         list()
             .iter()
             .filter_map(|tool| {
                 let name = tool["name"].as_str()?.to_owned();
                 let properties = tool["inputSchema"]["properties"].as_object()?;
-                Some((name, properties.keys().cloned().collect()))
+                Some((name, properties.clone()))
             })
             .collect()
     })
+}
+
+/// Why `args` do not suit tool `name`: an argument of another JSON type than its schema says
+/// (`"true"` for a boolean, `"primary"` for one), or a text its schema's `enum` does not list,
+/// which the tools would otherwise read as missing and ignore. Only the arguments themselves
+/// are checked, not what objects and lists hold.
+pub(super) fn wrong_arguments(name: &str, args: &Value) -> Option<String> {
+    let schemas = arguments().get(name)?;
+    let mut why = Vec::new();
+    for (key, value) in args.as_object()? {
+        let Some(schema) = schemas.get(key) else { continue };
+        let types: Vec<&str> = match &schema["type"] {
+            Value::String(t) => vec![t.as_str()],
+            Value::Array(ts) => ts.iter().filter_map(Value::as_str).collect(),
+            _ => continue,
+        };
+        if !types.iter().any(|t| is_type(value, t)) {
+            why.push(format!("`{key}` is {}, not {}", types.join(" or "), json_type(value)));
+        } else if let (Some(allowed), Some(text)) = (schema["enum"].as_array(), value.as_str())
+            // The tools read these regardless of case (`SET NULL` as SQL writes it).
+            && !allowed.iter().any(|a| a.as_str().is_some_and(|a| a.eq_ignore_ascii_case(text)))
+        {
+            let allowed: Vec<String> =
+                allowed.iter().map(|a| format!("`{}`", a.as_str().unwrap_or_default())).collect();
+            why.push(format!("`{key}` is one of {}, not `{text}`", allowed.join(", ")));
+        }
+    }
+    (!why.is_empty()).then(|| format!("`{name}`: {}", why.join("; ")))
+}
+
+fn is_type(value: &Value, t: &str) -> bool {
+    match t {
+        "string" => value.is_string(),
+        "number" => value.is_number(),
+        "integer" => value.is_i64() || value.is_u64(),
+        "boolean" => value.is_boolean(),
+        "array" => value.is_array(),
+        "object" => value.is_object(),
+        "null" => value.is_null(),
+        _ => true,
+    }
+}
+
+fn json_type(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_owned(),
+        Value::Bool(b) => format!("a boolean ({b})"),
+        Value::Number(n) => format!("a number ({n})"),
+        Value::String(s) => format!("a string (\"{s}\")"),
+        Value::Array(_) => "an array".to_owned(),
+        Value::Object(_) => "an object".to_owned(),
+    }
 }
 
 /// Why `args` do not suit tool `name`: an argument its schema does not name, which would

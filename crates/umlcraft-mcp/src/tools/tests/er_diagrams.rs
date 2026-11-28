@@ -2,6 +2,50 @@
 
 use super::*;
 
+/// An argument of another type than the schema says is refused, not read as missing: a key
+/// given as `"primary"` left the column without a key.
+#[test]
+fn arguments_of_the_wrong_type_are_refused() {
+    let mut host = Headless::new();
+    let d = run(
+        &mut host,
+        "create_diagram",
+        json!({ "kind": "entity_relationship", "name": "Shop", "notation": "ie" }),
+    );
+    let e = run(
+        &mut host,
+        "create_element",
+        json!({ "diagram": d["diagram"], "tool": "erEntity", "name": "customer" }),
+    );
+    let refused = |reply: Reply| {
+        assert!(reply.is_error);
+        let Content::Text(text) = &reply.content[0] else { panic!() };
+        text.clone()
+    };
+    let wrong = json!({ "owner": e["element"], "text": "id : INTEGER", "key": "primary" });
+    let why = refused(call(&mut host, &Access::default(), "add_member", &wrong));
+    assert_eq!(why, "`add_member`: `key` is boolean, not a string (\"primary\")");
+    let wrong = json!({ "diagram": d["diagram"], "tool": "erEntity", "name": "order", "x": "10" });
+    let why = refused(call(&mut host, &Access::default(), "create_element", &wrong));
+    assert_eq!(why, "`create_element`: `x` is number, not a string (\"10\")");
+    let wrong = json!({ "kind": "er", "name": "X" });
+    let why = refused(call(&mut host, &Access::default(), "create_diagram", &wrong));
+    assert!(why.starts_with("`create_diagram`: `kind` is one of `class`, "), "{why}");
+    // The refused calls changed nothing: the SQL has one table with the one column added now.
+    run(
+        &mut host,
+        "add_member",
+        json!({ "owner": e["element"], "text": "id : INTEGER", "key": true }),
+    );
+    let shown =
+        run(&mut host, "export_sql", json!({ "diagram": d["diagram"], "dialect": "postgres" }));
+    let sql = shown["sql"].as_str().unwrap();
+    assert!(
+        sql.contains("CREATE TABLE customer (\n  id INTEGER NOT NULL,\n  PRIMARY KEY (id)\n);")
+    );
+    assert_eq!(shown["tables"], 1, "{sql}");
+}
+
 #[test]
 fn an_ie_diagram_copies_keys_and_switches_notation() {
     let mut host = Headless::new();

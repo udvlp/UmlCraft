@@ -148,7 +148,7 @@ type Outcome = Result<Reply, String>;
 
 /// Runs tool `name` with `args` against `host`; files only in the folders `access` allows.
 pub fn call(host: &mut dyn Host, access: &Access, name: &str, args: &Value) -> Reply {
-    if let Some(why) = unknown_arguments(name, args) {
+    if let Some(why) = unknown_arguments(name, args).or_else(|| wrong_arguments(name, args)) {
         return Reply::error(why);
     }
     let outcome: Outcome = match name {
