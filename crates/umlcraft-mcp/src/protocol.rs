@@ -1,14 +1,35 @@
 //! MCP over stdio: JSON-RPC 2.0 messages, one per line, on stdin and stdout. Only what a tool
-//! server needs: `initialize`, `ping`, `tools/list` and `tools/call`.
+//! server needs: `server/discover`, `tools/list` and `tools/call`, and for clients before
+//! 2026-07-28 `initialize` and `ping`; besides, the skills of [`crate::skills`] with
+//! `skills/list`, `skills/get` and `resources/read` (and an empty `resources/list`).
+//!
+//! Since 2026-07-28 there is no handshake: each request names its version in
+//! `params._meta["io.modelcontextprotocol/protocolVersion"]`, and its result carries a
+//! `resultType`. A request without that key is answered as before, as the server keeps no
+//! state between requests either way.
 
 use std::io::{BufRead, Write};
 
 use serde_json::{Value, json};
 
+use crate::skills;
 use crate::tools::{self, Reply};
 
-/// The protocol versions this server speaks, newest first.
-const VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+/// The version that declares itself in each request, without `initialize`.
+const MODERN: &str = "2026-07-28";
+
+/// The versions agreed on by `initialize`, newest first.
+const LEGACY: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+/// Where a request since 2026-07-28 names its version.
+const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// How long a client may keep the tool list, the skills and `server/discover`'s answer: they
+/// change only with a new build.
+const TTL_MS: u64 = 3_600_000;
+
+/// The extension that serves skills.
+const SKILLS: &str = "io.modelcontextprotocol/skills";
 
 /// What runs the tools: the app or a headless project ([`crate::backend::Auto`]).
 pub trait Backend {
@@ -76,18 +97,26 @@ fn answer(backend: &mut dyn Backend, message: &Value) -> Option<Value> {
     // A notification gets no answer.
     let id = id?;
     let params = message.get("params").cloned().unwrap_or(Value::Null);
-    let result = match method {
+    // A request since 2026-07-28 names its version; `server/discover` exists only since then.
+    let modern = match &params["_meta"][VERSION_KEY] {
+        Value::Null => method == "server/discover",
+        Value::String(version) if version == MODERN => true,
+        asked => return Some(unsupported(id, asked)),
+    };
+    let mut result = match method {
+        "server/discover" => json!({
+            "supportedVersions": [MODERN],
+            "capabilities": { "tools": {}, "resources": {}, "extensions": { SKILLS: {} } },
+            "_meta": { "io.modelcontextprotocol/serverInfo": server_info() },
+            "instructions": tools::INSTRUCTIONS,
+        }),
         "initialize" => {
-            let asked = params["protocolVersion"].as_str().unwrap_or(VERSIONS[0]);
-            let version = VERSIONS.iter().find(|v| **v == asked).unwrap_or(&VERSIONS[0]);
+            let asked = params["protocolVersion"].as_str().unwrap_or(LEGACY[0]);
+            let version = LEGACY.iter().find(|v| **v == asked).unwrap_or(&LEGACY[0]);
             json!({
                 "protocolVersion": version,
                 "capabilities": { "tools": { "listChanged": false } },
-                "serverInfo": {
-                    "name": "umlcraft",
-                    "title": "UmlCraft",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
+                "serverInfo": server_info(),
                 "instructions": tools::INSTRUCTIONS,
             })
         }
@@ -100,9 +129,49 @@ fn answer(backend: &mut dyn Backend, message: &Value) -> Option<Value> {
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             backend.call(name, &args).to_json()
         }
+        "skills/list" => skills::list(),
+        // Skill files are read by their URI; the list offers none of them as resources.
+        "resources/list" => json!({ "resources": [] }),
+        "resources/templates/list" => json!({ "resourceTemplates": [] }),
+        "skills/get" | "resources/read" => {
+            let Some(uri) = params["uri"].as_str() else {
+                return Some(error(id, -32602, &format!("{method} needs a `uri`")));
+            };
+            let found = if method == "skills/get" { skills::get(uri) } else { skills::read(uri) };
+            let Some(found) = found else {
+                let what = if method == "skills/get" { "Skill" } else { "Resource" };
+                return Some(json!({ "jsonrpc": "2.0", "id": id, "error": {
+                    "code": -32602, "message": format!("{what} not found"), "data": { "uri": uri },
+                } }));
+            };
+            found
+        }
         _ => return Some(error(id, -32601, &format!("unknown method `{method}`"))),
     };
+    if modern {
+        result["resultType"] = json!("complete");
+        if !matches!(method, "tools/call" | "initialize" | "ping") {
+            // The same for every client: the list does not depend on who asks.
+            result["ttlMs"] = json!(TTL_MS);
+            result["cacheScope"] = json!("public");
+        }
+    }
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+}
+
+fn server_info() -> Value {
+    json!({ "name": "umlcraft", "title": "UmlCraft", "version": env!("CARGO_PKG_VERSION") })
+}
+
+/// The answer to a request that names a version this server does not speak. A client may pick
+/// one of `supported`: the modern one in `_meta`, the others through `initialize`.
+fn unsupported(id: Value, asked: &Value) -> Value {
+    let supported: Vec<&str> = std::iter::once(MODERN).chain(LEGACY).collect();
+    json!({ "jsonrpc": "2.0", "id": id, "error": {
+        "code": -32022,
+        "message": "Unsupported protocol version",
+        "data": { "supported": supported, "requested": asked },
+    } })
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
@@ -209,5 +278,93 @@ mod tests {
         assert!(answers[1]["result"]["tools"].as_array().unwrap().len() > 20);
         assert_eq!(answers[2]["result"]["isError"], false);
         assert_eq!(answers[3]["error"]["code"], -32601);
+        // No fields of 2026-07-28 in answers to an older client.
+        assert!(answers[1]["result"].get("resultType").is_none());
+    }
+
+    /// A client of 2026-07-28 asks `server/discover` and then calls tools without `initialize`,
+    /// naming the version in each request.
+    #[test]
+    fn a_modern_client_discovers_and_calls_without_a_handshake() {
+        let meta = json!({ "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                           "io.modelcontextprotocol/clientCapabilities": {},
+                           "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" } });
+        let answers = exchange(&[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover",
+                    "params": { "_meta": meta } }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list",
+                    "params": { "_meta": meta } }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                    "params": { "_meta": meta, "name": "get_document", "arguments": {} } }),
+        ]);
+        let discovered = &answers[0]["result"];
+        assert_eq!(discovered["resultType"], "complete");
+        assert_eq!(discovered["supportedVersions"], json!(["2026-07-28"]));
+        assert_eq!(
+            discovered["capabilities"],
+            json!({ "tools": {}, "resources": {},
+                    "extensions": { "io.modelcontextprotocol/skills": {} } })
+        );
+        assert_eq!(discovered["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "umlcraft");
+        assert_eq!(discovered["cacheScope"], "public");
+        assert!(discovered["ttlMs"].as_u64().unwrap() > 0);
+        let listed = &answers[1]["result"];
+        assert_eq!(listed["resultType"], "complete");
+        assert_eq!(listed["cacheScope"], "public");
+        assert!(listed["tools"].as_array().unwrap().len() > 20);
+        let called = &answers[2]["result"];
+        assert_eq!(called["resultType"], "complete");
+        assert_eq!(called["isError"], false);
+        assert!(called.get("ttlMs").is_none());
+    }
+
+    /// A client loads the skill as the skills extension describes: list, then read each file.
+    #[test]
+    fn a_modern_client_lists_and_reads_the_skill() {
+        let meta = json!({ "io.modelcontextprotocol/protocolVersion": "2026-07-28" });
+        let skill = "skill://uml-modeling/SKILL.md";
+        let answers = exchange(&[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "skills/list",
+                    "params": { "_meta": meta } }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "skills/get",
+                    "params": { "_meta": meta, "uri": skill } }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "resources/read",
+                    "params": { "_meta": meta, "uri": skill } }),
+            json!({ "jsonrpc": "2.0", "id": 4, "method": "resources/read",
+                    "params": { "_meta": meta, "uri": "skill://uml-modeling/nope.md" } }),
+            json!({ "jsonrpc": "2.0", "id": 5, "method": "skills/get",
+                    "params": { "_meta": meta, "uri": "skill://nope/SKILL.md" } }),
+            json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list",
+                    "params": { "_meta": meta } }),
+        ]);
+        let listed = &answers[0]["result"];
+        assert_eq!(listed["resultType"], "complete");
+        assert_eq!(listed["cacheScope"], "public");
+        assert_eq!(listed["skills"][0]["uri"], skill);
+        assert!(listed["skills"][0]["resources"].as_array().unwrap().len() > 1);
+        assert_eq!(answers[1]["result"]["skill"], listed["skills"][0]);
+        let read = &answers[2]["result"];
+        assert_eq!(read["resultType"], "complete");
+        assert!(read["ttlMs"].as_u64().is_some());
+        let text = read["contents"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("---\nname: uml-modeling\n"));
+        assert_eq!(listed["skills"][0]["resources"][0]["size"], text.len());
+        for answer in &answers[3..5] {
+            assert_eq!(answer["error"]["code"], -32602);
+            assert!(answer["error"]["data"]["uri"].is_string());
+        }
+        assert_eq!(answers[5]["result"]["resources"], json!([]));
+    }
+
+    #[test]
+    fn an_unknown_version_in_a_request_names_the_supported_ones() {
+        let answers = exchange(&[json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list",
+            "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } } })]);
+        let error = &answers[0]["error"];
+        assert_eq!(answers[0]["id"], 7);
+        assert_eq!(error["code"], -32022);
+        assert_eq!(error["data"]["requested"], "1900-01-01");
+        assert_eq!(error["data"]["supported"][0], "2026-07-28");
+        assert!(error["data"]["supported"].as_array().unwrap().contains(&json!("2025-06-18")));
     }
 }

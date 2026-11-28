@@ -15,6 +15,7 @@ mod line;
 pub mod live;
 pub mod protocol;
 pub mod sample;
+mod skills;
 mod structogram;
 pub mod tools;
 pub mod uml;

@@ -1396,8 +1396,22 @@ counts the tables and foreign keys and lists what it `left_out`.
 
 AI clients (Claude Code, Claude Desktop, Cursor) read and edit UML models through the Model
 Context Protocol. `umlcraft-cli mcp` is the server they start; it speaks JSON-RPC 2.0 on stdin
-and stdout, one message per line (`umlcraft_mcp::protocol::serve`: `initialize`, `ping`,
-`tools/list`, `tools/call`; protocol versions 2025-06-18, 2025-03-26 and 2024-11-05). A line
+and stdout, one message per line (`umlcraft_mcp::protocol::serve`: `server/discover`,
+`tools/list`, `tools/call`, and `initialize` and `ping` for older clients). Protocol version
+2026-07-28 has no handshake: each request names its version in
+`params._meta["io.modelcontextprotocol/protocolVersion"]`, its result carries `resultType`, and
+`server/discover` and `tools/list` add `ttlMs` and `cacheScope`; another version there gets
+-32022 with the supported ones. A request without that key is answered as in 2025-06-18,
+2025-03-26 and 2024-11-05, agreed on by `initialize`; the server keeps no state between
+requests either way, so a client of 2026-07-28 that falls back to `initialize` works too.
+`server/discover` also declares the skills extension (`io.modelcontextprotocol/skills`):
+`umlcraft_mcp::skills` serves the skill `uml-modeling` (`skills/list`, `skills/get`, its files
+through `resources/read` as `skill://uml-modeling/…`, each listed with its SHA-256 and length;
+`resources/list` is empty). The files are Markdown in `crates/umlcraft-mcp/skills`, built into
+the server with `include_str!`; a test checks the frontmatter rules and the links between
+them. The skill teaches how to model with the tools (which kind for which question, the order
+of the calls, `batch`), with references for sequence diagrams, structograms and ER diagrams;
+`tools::INSTRUCTIONS` stays the short version for clients without skills. A line
 that is not UTF-8 or not JSON gets a parse error (-32700), a request without a method name, a
 message that is no object and an empty batch get -32600; the server reads on either way.
 

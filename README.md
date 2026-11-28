@@ -221,7 +221,10 @@ condition and extension points, gives lifelines a class or actor as their type (
 lifeline is a stick figure), joins two associations with a constraint such as `{xor}`, puts
 messages into fragments with their operands, writes and
 rewrites structograms, arranges diagrams, renders them as images to look at, and exports PNG
-and SVG. Several changes can make one undo step. While the app runs, it can also take a
+and SVG. Several changes can make one undo step. The server speaks MCP 2026-07-28 as well as
+the earlier versions, and brings a skill, `uml-modeling`, which clients that know skills over
+MCP (Claude Code) load when a task needs it: which diagram suits which question and how to
+build each kind with the tools. While the app runs, it can also take a
 screenshot of the UmlCraft window (on Windows), also when other windows cover it or it is
 minimized; it sizes the window and can move it beyond the screens, where it keeps drawing but
 nobody sees it, sets theme, language, zoom and selection (in a structogram an element by its
