@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.25.4 – 2026-11-28
 
 - **Ribbon**: the groups shrink one at a time from the right, as in Office, instead of all
   together: in a narrower window a class diagram's notes lose their labels first, then its
@@ -13,6 +13,20 @@ today.
   which opens its buttons as a menu.
 - **Windows zip**: it is now `UmlCraft-<version>-windows-x64-portable.zip`, with `umlcraft.exe`
   at its top instead of in a folder, as the launcher of the Craft apps expects.
+- **MCP**: the server speaks MCP 2026-07-28, in which clients no longer open a session but
+  name the protocol version in every request; it answers `server/discover`. Clients of the
+  earlier versions work as before.
+- **MCP skill**: the server brings a skill, `uml-modeling`, which clients that know skills
+  over MCP (Claude Code) load when a task needs it: which diagram for which question, how to
+  build each kind step by step, and more on sequence diagrams, structograms and ER diagrams.
+- **MCP**: a tool argument of the wrong type, such as `"key": "primary"` where `true` is
+  meant, or a value its list does not offer, is refused with a message saying what is wanted;
+  before, the tool went on as if it were missing.
+- **Sequence diagrams**: a fragment put around the first messages keeps below the lifelines'
+  heads, the messages going down to make room for its tab and guard; it reached over the
+  heads. An activation bar that starts among the messages put into a fragment and ran on
+  below them now ends inside it, and what followed gets a bar of its own: the frame grew over
+  the messages after it.
 
 ## 0.25.3 – 2026-11-27
 
