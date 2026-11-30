@@ -27,7 +27,7 @@ umlcraft-mcp = { path = "crates/umlcraft-mcp" }
 umlcraft-screenshot = { path = "crates/umlcraft-screenshot" }
 
 # gpui-kit pins the matching GPUI release (gpui-pre) together with gpui-component.
-gpui-kit = "^0.11.0"
+gpui-kit = "^0.12.0"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
