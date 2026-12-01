@@ -19,8 +19,8 @@ Notes for each system:
 
 - **Windows:** Setup and the programs, also those in the zip, are signed. SmartScreen may still
   warn about a new release for a while; choose *More info* › *Run anyway*.
-- **macOS:** the app is not signed yet. Gatekeeper says it is damaged or from an unidentified
-  developer. After copying it to Applications, run `xattr -dr com.apple.quarantine /Applications/UmlCraft.app` once.
+- **macOS:** the app and the disk image are signed and notarized by Apple; the app opens without
+  a warning.
 - **Linux:** the `.deb` and `.rpm` bring the libraries UmlCraft needs, Flatpak and Snap bring
   their own. The AppImage brings xkbcommon and needs Vulkan, Wayland or X11 and Fontconfig,
   which every graphical desktop has. The `.tar.gz` needs xkbcommon too, e.g. on Debian/Ubuntu
