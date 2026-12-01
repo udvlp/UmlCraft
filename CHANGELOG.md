@@ -3,6 +3,12 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## 0.26.2 – 2026-12-01
+
+- **Signed and notarized macOS builds**: the app and the disk image carry a Developer ID
+  signature and Apple's notarization ticket, so macOS opens UmlCraft without calling it damaged
+  or from an unidentified developer, and no `xattr` command is needed any more.
+
 ## 0.26.1 – 2026-12-01
 
 - **Signed Windows builds**: the installer, its uninstaller and both programs, also those in the
