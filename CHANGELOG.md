@@ -3,6 +3,12 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## 0.26.1 – 2026-12-01
+
+- **Signed Windows builds**: the installer, its uninstaller and both programs, also those in the
+  portable zip, carry a code signature with a timestamp (Certum open source code signing), so
+  Windows names the publisher instead of an unknown one.
+
 ## 0.26.0 – 2026-12-01
 
 - **GPUI**: UmlCraft is built on GPUI 0.3.15 and GPUI Component 0.12 (through gpui-kit 0.12),
