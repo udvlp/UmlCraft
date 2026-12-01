@@ -1,7 +1,7 @@
 # Keeps the compiled dependencies of the release builds in a cache of main. A release runs on
 # a tag, and a tag's run can restore only caches of its own tag or of main; so without this
 # every release built GPUI and the rest from scratch. Its builds match those of release.yml
-# (toolchain, targets, environment, `shared-key`), else their keys would differ.
+# (toolchain, targets, environment, `shared-key`, `key`), else their keys would differ.
 
 name: Release cache
 
@@ -30,9 +30,15 @@ jobs:
           - name: Linux x64
             os: ubuntu-22.04
             targets: x86_64-unknown-linux-gnu
-          - name: macOS universal
+          # Each in a job and a cache of its own, as release.yml builds them.
+          - name: macOS Apple Silicon
             os: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
+            targets: aarch64-apple-darwin
+            key: aarch64-apple-darwin
+          - name: macOS Intel
+            os: macos-latest
+            targets: x86_64-apple-darwin
+            key: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
@@ -52,6 +58,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release
+          key: ${{ matrix.key }}
       # With the key's cache already there, rust-cache would not save anew anyway.
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
