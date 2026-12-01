@@ -20,8 +20,8 @@ On NixOS, the flake builds UmlCraft from source: `nix run github:udvlp/UmlCraft`
 `overlays.default` and then `pkgs.umlcraft`. It needs a Vulkan driver
 (`hardware.graphics.enable = true`). With Nix on another distribution, the app does not see
 that system's drivers and needs Nix's own, for example through nixGL.
-The builds are not signed yet; the release notes explain how to start them anyway. What changed
-between releases is in the [changelog](CHANGELOG.md).
+The Windows builds are signed; the macOS build is not yet, and the release notes explain how to
+start it anyway. What changed between releases is in the [changelog](CHANGELOG.md).
 
 ## Diagrams
 
@@ -287,7 +287,7 @@ drawn with the app's settings (column, guillemets, …), as by the MCP server.
   values, macros, and functions and variables outside classes (functions get structograms,
   but no element of the model)
 - Code generation
-- Signed builds
+- Signed macOS builds
 
 ## Privacy
 

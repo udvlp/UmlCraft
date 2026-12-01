@@ -15,11 +15,12 @@
 
 `SHA256SUMS.txt` lists the checksums of all files.
 
-The builds are not signed yet:
+Notes for each system:
 
-- **Windows:** SmartScreen warns about an unknown publisher. Choose *More info* › *Run anyway*.
-- **macOS:** Gatekeeper says the app is damaged or from an unidentified developer. After copying
-  it to Applications, run `xattr -dr com.apple.quarantine /Applications/UmlCraft.app` once.
+- **Windows:** Setup and the programs, also those in the zip, are signed. SmartScreen may still
+  warn about a new release for a while; choose *More info* › *Run anyway*.
+- **macOS:** the app is not signed yet. Gatekeeper says it is damaged or from an unidentified
+  developer. After copying it to Applications, run `xattr -dr com.apple.quarantine /Applications/UmlCraft.app` once.
 - **Linux:** the `.deb` and `.rpm` bring the libraries UmlCraft needs, Flatpak and Snap bring
   their own. The AppImage brings xkbcommon and needs Vulkan, Wayland or X11 and Fontconfig,
   which every graphical desktop has. The `.tar.gz` needs xkbcommon too, e.g. on Debian/Ubuntu

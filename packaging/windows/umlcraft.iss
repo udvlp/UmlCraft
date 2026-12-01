@@ -2,6 +2,9 @@
 ;
 ;   ISCC /DVersion=0.10.0 /DSource=<folder with umlcraft.exe and the licences> umlcraft.iss
 ;
+; With /DSign and /Ssigntool=<signtool command line ending in $f> it signs Setup and the
+; uninstaller.
+;
 ; It installs for the current user without administrator rights, or for all users after
 ; asking (PrivilegesRequiredOverridesAllowed). UmlCraft becomes the program for .ucraft files
 ; and one of the programs offered for .asta and .nsd files, without taking those over.
@@ -38,6 +41,9 @@ OutputBaseFilename=UmlCraft-{#Version}-windows-x64-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 ShowLanguageDialog=auto
+#ifdef Sign
+SignTool=signtool
+#endif
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

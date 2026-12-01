@@ -62,23 +62,19 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   # The builds start beside the checks instead of after them; `publish` waits for both.
-  build:
-    name: Package (${{ matrix.name }})
+  build-windows:
+    name: Package (Windows x64)
     needs: [version, licenses]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Windows x64
-            os: windows-latest
-            targets: x86_64-pc-windows-msvc
-          - name: macOS universal
-            os: macos-latest
-            targets: aarch64-apple-darwin,x86_64-apple-darwin
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
+    # Holds the Certum code-signing secrets: CERTUM_EMAIL, the SimplySign account, and
+    # CERTUM_OTPAUTH, the otpauth://totp/… line of the SimplySign activation QR code, which gives
+    # the codes of the phone app. The variable CERTUM_THUMBPRINT pins the certificate.
+    environment: release
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Whether the secrets are there; the secrets themselves reach only the login step, not the
+      # build scripts of the dependencies.
+      SIGN: ${{ secrets.CERTUM_EMAIL != '' && secrets.CERTUM_OTPAUTH != '' }}
     defaults:
       run:
         shell: bash
@@ -87,7 +83,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-          targets: ${{ matrix.targets }}
+          targets: x86_64-pc-windows-msvc
       # A tag's run cannot restore what another tag's run saved, only caches of main: the
       # dependencies come from the cache that release-cache.yml keeps there. Its key tells the
       # runners apart by their Rust environment.
@@ -100,14 +96,40 @@ jobs:
           name: licenses
 
       - name: Build
+        run: >-
+          cargo build --release --locked -p umlcraft-app -p umlcraft-cli
+          --target x86_64-pc-windows-msvc
+
+      # A release is always signed; a run by hand only when the secrets are there.
+      - name: Check for the signing secrets
+        if: github.ref_type == 'tag' && env.SIGN != 'true'
         run: |
-          IFS=, read -ra targets <<< "${{ matrix.targets }}"
-          for target in "${targets[@]}"; do
-            cargo build --release --locked -p umlcraft-app -p umlcraft-cli --target "$target"
-          done
+          echo "::error::The release environment lacks CERTUM_EMAIL or CERTUM_OTPAUTH"
+          exit 1
+
+      # Installs SimplySign Desktop (pinned, its hash and publisher checked), logs in with a code
+      # computed from CERTUM_OTPAUTH and waits until the certificate is in CurrentUser\My. Sets
+      # CODESIGN_THUMBPRINT, CODESIGN_SIGNTOOL and CODESIGN_SIGN (a script that signs and
+      # verifies). The action gets the secrets: read its scripts before moving the pin to a newer
+      # commit (as Dependabot proposes).
+      - name: Log in to Certum SimplySign
+        if: env.SIGN == 'true'
+        uses: TIANLI0/codesign@4d4b0a2902185764953a35ccf754f31e7179cbfb # main, 2026-11-17
+        with:
+          email: ${{ secrets.CERTUM_EMAIL }}
+          otpauth: ${{ secrets.CERTUM_OTPAUTH }}
+          thumbprint: ${{ vars.CERTUM_THUMBPRINT }}
+
+      # Before packaging, so that the zip and the installer hold the signed programs.
+      - name: Sign the programs
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: >-
+          & $env:CODESIGN_SIGN -Root target\x86_64-pc-windows-msvc\release
+          -Path umlcraft.exe, umlcraft-cli.exe -Description UmlCraft
+          -DescriptionUrl https://umlcraft.com/
 
       - name: Package for Windows
-        if: runner.os == 'Windows'
         run: |
           name="UmlCraft-$VERSION-windows-x64"
           mkdir -p "dist/$name"
@@ -119,7 +141,6 @@ jobs:
           (cd "dist/$name" && 7z a -tzip "../$name-portable.zip" .)
 
       - name: Build the Windows installer
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $innoSetup = "$env:RUNNER_TEMP\innosetup-7.1.1-x64.exe"
@@ -131,22 +152,44 @@ jobs:
           }
           Start-Process $innoSetup -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES',
             '/NORESTART', '/SP-', "/DIR=$env:RUNNER_TEMP\InnoSetup"
-          & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" /Qp "/DVersion=$env:VERSION" `
+          # Inno Setup signs Setup and the uninstaller inside it itself; it puts in the file for
+          # $f, and $q stands for a quote.
+          $sign = @()
+          if ($env:SIGN -eq 'true') {
+            $sign = '/DSign', ("/Ssigntool=`$q$env:CODESIGN_SIGNTOOL`$q sign /fd SHA256 " +
+              "/tr http://time.certum.pl /td SHA256 /sha1 $env:CODESIGN_THUMBPRINT " +
+              "/d UmlCraft /du https://umlcraft.com/ `$f")
+          }
+          & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" /Qp "/DVersion=$env:VERSION" @sign `
             "/DSource=$PWD\dist\UmlCraft-$env:VERSION-windows-x64" "/O$PWD\dist" `
             packaging\windows\umlcraft.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      # Installs for the current user, as by default, checks the program and its file type,
-      # and uninstalls again.
+      # Ends the SimplySign session, also when a step before failed.
+      - name: Log out of Certum SimplySign
+        if: always() && env.SIGN == 'true'
+        uses: TIANLI0/codesign/logout@4d4b0a2902185764953a35ccf754f31e7179cbfb # main, 2026-11-17
+
+      # Installs for the current user, as by default, checks the program, its signature and its
+      # file type, and uninstalls again.
       - name: Try the Windows installer
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Start-Process "dist\UmlCraft-$env:VERSION-windows-x64-setup.exe" -Wait -ArgumentList `
+          $setup = "dist\UmlCraft-$env:VERSION-windows-x64-setup.exe"
+          Start-Process $setup -Wait -ArgumentList `
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER'
           $dir = "$env:LOCALAPPDATA\Programs\UmlCraft"
           if (-not (Test-Path "$dir\umlcraft.exe")) { throw "umlcraft.exe is not in $dir" }
           if (-not (Test-Path "$dir\umlcraft-cli.exe")) { throw "umlcraft-cli.exe is not in $dir" }
+          if ($env:SIGN -eq 'true') {
+            foreach ($file in $setup, "$dir\umlcraft.exe", "$dir\umlcraft-cli.exe",
+                "$dir\unins000.exe") {
+              $signature = Get-AuthenticodeSignature $file
+              if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
+                throw "$file is not signed with a timestamp: $($signature.Status)"
+              }
+            }
+          }
           $open = 'HKCU:\Software\Classes\UmlCraft.Project\shell\open\command'
           $command = (Get-Item $open).GetValue('')
           if ($command -ne "`"$dir\umlcraft.exe`" `"%1`"") { throw "Unexpected command: $command" }
@@ -162,8 +205,43 @@ jobs:
             throw 'Uninstalling left the file type behind'
           }
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-Windows
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+          if-no-files-found: error
+
+  build-macos:
+    name: Package (macOS universal)
+    needs: [version, licenses]
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      # See `build-windows`.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: licenses
+
+      - name: Build
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p umlcraft-app -p umlcraft-cli --target "$target"
+          done
+
       - name: Package for macOS
-        if: runner.os == 'macOS'
         run: |
           app="dist/dmg/UmlCraft.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -189,11 +267,8 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package-${{ runner.os }}
-          path: |
-            dist/*.zip
-            dist/*-setup.exe
-            dist/*.dmg
+          name: package-macOS
+          path: dist/*.dmg
           if-no-files-found: error
 
   # A job of its own, so that the Linux packages start while Windows still builds.
@@ -398,7 +473,7 @@ jobs:
   publish:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [version, checks, build, build-linux, linux-packages, flatpak, snap]
+    needs: [version, checks, build-windows, build-macos, build-linux, linux-packages, flatpak, snap]
     runs-on: ubuntu-latest
     # Holds UPDATE_SIGNING_KEY; required reviewers on it keep the key to approved releases.
     environment: release
