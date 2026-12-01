@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.25.4"
 edition = "2024"
-# Named in the About dialog; the copyright holders behind "The UmlCraft authors" in LICENSE-MIT.
+# Named in the About dialog; the copyright holders named in LICENSE-MIT.
 authors = ["Ulf Haueisen", "Steven Gast"]
 # The latest stable Rust. The `msrv` job on CI checks it, and the flake builds with this
 # version (from rust-overlay, as nixpkgs may not ship it yet).

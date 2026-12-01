@@ -1,7 +1,8 @@
 # UmlCraft
 
 A UML modeling tool written in Rust with [GPUI](https://gpui.rs), built from scratch. It opens
-and writes `.asta` project files and imports Java, C#, C++ and Python source code.
+and writes `.asta` project files and imports Java, C#, C++ and Python source code. Developed
+and maintained by Ulf Haueisen ([@udvlp](https://github.com/udvlp)).
 
 ![UmlCraft with the sample project's state machine diagram](assets/screenshot.png)
 
