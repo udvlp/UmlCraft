@@ -15,6 +15,7 @@ it works and why it is not a drawing program ([auf Deutsch](GETTING-STARTED.de.m
 Releases for Windows (x64: installer and `.zip`), macOS (universal) and Linux (x64: `.deb`,
 `.rpm`, AppImage, Flatpak, Snap and `.tar.gz`) are on the
 [releases page](https://github.com/udvlp/UmlCraft/releases).
+On macOS, Homebrew installs it from UmlCraft's own tap: `brew install --cask udvlp/tap/umlcraft`.
 On NixOS, the flake builds UmlCraft from source: `nix run github:udvlp/UmlCraft`, or
 `nix profile install github:udvlp/UmlCraft`; a NixOS configuration adds the flake's
 `overlays.default` and then `pkgs.umlcraft`. It needs a Vulkan driver
