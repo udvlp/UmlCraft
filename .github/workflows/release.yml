@@ -217,9 +217,19 @@ jobs:
     name: Package (macOS universal)
     needs: [version, licenses]
     runs-on: macos-latest
+    # Holds the Apple secrets: MACOS_CERTIFICATE, the Developer ID Application certificate with
+    # its key as a base64 .p12, and MACOS_CERTIFICATE_PASSWORD; APPLE_API_KEY (the text of the
+    # .p8 file), APPLE_API_KEY_ID and APPLE_API_ISSUER, an App Store Connect API key for the
+    # notarization.
+    environment: release
     env:
       VERSION: ${{ needs.version.outputs.version }}
       MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # See `build-windows`.
+      SIGN: >-
+        ${{ secrets.MACOS_CERTIFICATE != '' && secrets.MACOS_CERTIFICATE_PASSWORD != ''
+        && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != ''
+        && secrets.APPLE_API_ISSUER != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
@@ -241,7 +251,46 @@ jobs:
             cargo build --release --locked -p umlcraft-app -p umlcraft-cli --target "$target"
           done
 
-      - name: Package for macOS
+      # A release is always signed and notarized; a run by hand only when the secrets are there.
+      - name: Check for the signing secrets
+        if: github.ref_type == 'tag' && env.SIGN != 'true'
+        run: |
+          echo "::error::The release environment lacks the MACOS_* or APPLE_* secrets"
+          exit 1
+
+      # Into a keychain of its own, which the runner throws away with the job.
+      - name: Import the Developer ID certificate
+        if: env.SIGN == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 16)
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          # Lets codesign use the key without asking.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" \
+            > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/Developer ID Application/ { print $2; exit }')
+          if [ -z "$identity" ]; then
+            echo "::error::MACOS_CERTIFICATE holds no Developer ID Application certificate"
+            exit 1
+          fi
+          echo "MACOS_IDENTITY=$identity" >> "$GITHUB_ENV"
+          printf '%s\n' "$APPLE_API_KEY" > "$RUNNER_TEMP/AuthKey.p8"
+          echo "APPLE_API_KEY_FILE=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Build the app bundle
         run: |
           app="dist/dmg/UmlCraft.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -254,16 +303,52 @@ jobs:
           sed "s/@VERSION@/$VERSION/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
           cp packaging/macos/UmlCraft.icns LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.html \
             "$app/Contents/Resources/"
-          # Ad-hoc signature: not a Developer ID, but Apple Silicon refuses unsigned code.
-          # The MCP server inside first, as the bundle's signature covers it.
-          codesign --force --sign - "$app/Contents/MacOS/umlcraft-cli"
-          codesign --force --sign - "$app"
+          # The MCP server inside first, as the bundle's signature covers it. Without the
+          # certificate an ad-hoc signature: Apple Silicon refuses unsigned code.
+          if [ "$SIGN" = true ]; then
+            for code in "$app/Contents/MacOS/umlcraft-cli" "$app"; do
+              codesign --force --options runtime --timestamp --sign "$MACOS_IDENTITY" "$code"
+            done
+            codesign --verify --strict --verbose=2 "$app"
+          else
+            codesign --force --sign - "$app/Contents/MacOS/umlcraft-cli"
+            codesign --force --sign - "$app"
+          fi
+          # The hardened runtime must not keep the program from starting.
+          "$app/Contents/MacOS/umlcraft-cli" --version
+
+      # The app itself gets a ticket too, so that it also starts offline once copied out of the
+      # disk image.
+      - name: Notarize the app
+        if: env.SIGN == 'true'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          sh packaging/macos/notarize.sh dist/dmg/UmlCraft.app
+          spctl --assess --type execute --verbose=2 dist/dmg/UmlCraft.app
+
+      - name: Build the disk image
+        run: |
+          dmg="dist/UmlCraft-$VERSION-macos-universal.dmg"
           ln -s /Applications dist/dmg/Applications
           # hdiutil sizes the image from the folder and now and then too small ("No space left
           # on device"); a fixed size with room to spare avoids that.
           size=$(( $(du -sm dist/dmg | cut -f1) + 64 ))
-          hdiutil create -volname UmlCraft -srcfolder dist/dmg -format UDZO -size "${size}m" \
-            "dist/UmlCraft-$VERSION-macos-universal.dmg"
+          hdiutil create -volname UmlCraft -srcfolder dist/dmg -format UDZO -size "${size}m" "$dmg"
+          if [ "$SIGN" = true ]; then
+            codesign --force --timestamp --sign "$MACOS_IDENTITY" "$dmg"
+          fi
+
+      - name: Notarize the disk image
+        if: env.SIGN == 'true'
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          dmg="dist/UmlCraft-$VERSION-macos-universal.dmg"
+          sh packaging/macos/notarize.sh "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
