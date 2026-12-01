@@ -3,6 +3,11 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## 0.26.0 – 2026-12-01
+
+- **GPUI**: UmlCraft is built on GPUI 0.3.15 and GPUI Component 0.12 (through gpui-kit 0.12),
+  with Rust 1.100.1 and the latest compatible versions of its other dependencies.
+
 ## 0.25.4 – 2026-11-28
 
 - **Ribbon**: the groups shrink one at a time from the right, as in Office, instead of all
