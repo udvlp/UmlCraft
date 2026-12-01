@@ -1,0 +1,59 @@
+# Moves the cask in udvlp/homebrew-tap to each published release: version and the SHA-256 of the
+# macOS disk image.
+#
+# Runs when a release is published (not for pre-releases), or by hand for a tag whose release
+# is already public.
+
+name: Homebrew
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of a published release, e.g. v0.26.2"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  cask:
+    name: Update the cask
+    runs-on: ubuntu-latest
+    # Holds HOMEBREW_TAP_TOKEN, a fine-grained token with read and write access to the contents
+    # of udvlp/homebrew-tap only.
+    environment: homebrew
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: udvlp/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Point the cask at the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${TAG#v}"
+          dmg="UmlCraft-$version-macos-universal.dmg"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$dmg" -D "$RUNNER_TEMP"
+          sha=$(sha256sum "$RUNNER_TEMP/$dmg" | cut -d' ' -f1)
+          sed -i -E "s/^  version \"[^\"]*\"/  version \"$version\"/; s/^  sha256 \"[^\"]*\"/  sha256 \"$sha\"/" \
+            Casks/umlcraft.rb
+          grep -q "version \"$version\"" Casks/umlcraft.rb
+          grep -q "sha256 \"$sha\"" Casks/umlcraft.rb
+          git diff
+
+      - name: Push
+        run: |
+          if git diff --quiet; then
+            echo "The cask is on $TAG already"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "UmlCraft ${TAG#v}"
+          git push
