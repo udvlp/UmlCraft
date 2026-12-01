@@ -1,0 +1,52 @@
+# Proposes each published release to winget: komac takes the manifests of the latest version in
+# microsoft/winget-pkgs, reads the new installer and opens a pull request there from the
+# winget-pkgs fork of the token's account. The first version went in by hand.
+#
+# Runs when a release is published (not for pre-releases), or by hand for a tag whose release
+# is already public.
+
+name: winget
+
+on:
+  release:
+    types: [released]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag of a published release, e.g. v0.26.2"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    name: Submit to winget
+    runs-on: ubuntu-latest
+    # Holds WINGET_TOKEN, a classic token with the public_repo scope: komac cannot open the pull
+    # request with a fine-grained one.
+    environment: winget
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      KOMAC_VERSION: 2.17.2
+      KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
+    steps:
+      - name: Install komac
+        run: |
+          curl -sSfL -o komac.tar.gz \
+            "https://github.com/russellbanks/Komac/releases/download/v$KOMAC_VERSION/komac-$KOMAC_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$KOMAC_SHA256  komac.tar.gz" | sha256sum -c
+          mkdir komac && tar -C komac -xzf komac.tar.gz
+          sudo install -m755 "$(find komac -type f -name komac | head -n1)" /usr/local/bin/komac
+          komac --version
+
+      - name: Submit the release
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          version="${TAG#v}"
+          base="https://github.com/$GITHUB_REPOSITORY/releases"
+          komac sync-fork
+          komac update udvlp.UmlCraft --version "$version" \
+            --urls "$base/download/$TAG/UmlCraft-$version-windows-x64-setup.exe" \
+            --release-notes-url "$base/tag/$TAG" --submit
