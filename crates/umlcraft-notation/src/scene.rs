@@ -306,7 +306,8 @@ fn compartment_hit(n: &NodeShape, i: usize) -> Option<CompartmentHit> {
         .iter()
         .filter(|r| r.role == RowRole::Member && r.rect.y >= top && r.rect.y < bottom)
         .collect();
-    let height = line_height(rows.first().map_or(FONT_SIZE, |r| r.size));
+    let size = rows.first().copied().or_else(|| n.rows.first()).map_or(FONT_SIZE, |r| r.size);
+    let height = line_height(size);
     let y = rows.last().map_or(top + BOX_PAD_Y, |r| r.rect.bottom());
     Some(CompartmentHit {
         node: n.id,
@@ -1180,6 +1181,9 @@ pub struct Preview {
     pub route: Option<(Id, Route)>,
     /// A free line with one end (0 start, 1 end) dragged to a point.
     pub line_end: Option<(Id, usize, Point)>,
+    /// A classifier box (its presentation) with an empty row more in a compartment, which
+    /// holds the row of a member being typed so the box grows around it.
+    pub spare_row: Option<(Id, Compartment)>,
 }
 
 impl Preview {
@@ -1491,7 +1495,8 @@ fn build_with(
         .filter(|p| !listed(p))
         .filter_map(|p| {
             let bounds = preview.rect(p.id, p.bounds()?);
-            Some(layout_node(model, p, bounds, kind, listing, measure))
+            let spare = preview.spare_row.filter(|(n, _)| *n == p.id).map(|(_, c)| c);
+            Some(layout_node(model, p, bounds, kind, listing, spare, measure))
         })
         .collect();
     if props.is_some_and(|p| p.simple_states) {
@@ -1960,6 +1965,7 @@ fn layout_node(
     bounds: Rect,
     kind: Option<DiagramKind>,
     listing: Option<ErListing>,
+    spare: Option<Compartment>,
     measure: &dyn TextMeasure,
 ) -> NodeShape {
     let element = p.element.and_then(|e| model.get(e));
@@ -1976,7 +1982,7 @@ fn layout_node(
                     ElementKind::ErEntity(_) | ElementKind::ErRelationship(_)
                 ) =>
         {
-            layout_er_table(model, e, &p.style, bounds, listing.unwrap_or_default(), measure)
+            layout_er_table(model, e, &p.style, bounds, listing.unwrap_or_default(), spare, measure)
         }
         (Some(e), _) if composite && matches!(e.kind(), ElementKind::Class(_)) => {
             layout_structured(model, e, &p.style, bounds, measure)
@@ -1984,7 +1990,7 @@ fn layout_node(
         (Some(e), _) if composite && matches!(e.kind(), ElementKind::Attribute(_)) => {
             layout_part(model, e, &p.style, bounds, measure)
         }
-        (Some(e), _) => layout_element(model, e, &p.style, p.regions(), bounds, measure),
+        (Some(e), _) => layout_element(model, e, &p.style, p.regions(), bounds, spare, measure),
         (None, _) => (bounds, Figure::Other, Vec::new()),
     };
     NodeShape {
@@ -2039,6 +2045,7 @@ fn layout_element(
     style: &Style,
     regions: Option<&Regions>,
     bounds: Rect,
+    spare: Option<Compartment>,
     measure: &dyn TextMeasure,
 ) -> (Rect, Figure, Vec<Row>) {
     let id = e.id();
@@ -2075,7 +2082,7 @@ fn layout_element(
             (r, Figure::Robustness(icon), rows)
         }
         kind if is_boxed_classifier(kind) => {
-            layout_classifier(model, e, style, bounds, false, measure)
+            layout_classifier(model, e, style, bounds, false, spare, measure)
         }
         ElementKind::Package | ElementKind::Model => {
             // Astah: the bold name centered 5 below a tab 15 high; each further line of the
@@ -2835,7 +2842,7 @@ fn layout_object(
     } else {
         (vec![slots], vec![Compartment::Slots])
     };
-    let (mut rows, separators) = place_compartments(r, header, slots);
+    let (mut rows, separators) = place_compartments(r, header, slots, None);
     // Only the name's first line starts with the colon.
     if let Some(name) = rows.iter_mut().find(|row| row.role == RowRole::Name) {
         name.rect.width -= shift;
@@ -3084,7 +3091,7 @@ fn region_shapes(r: Rect, top: f32, layout: &Regions, regions: &[Id]) -> Vec<Reg
 /// Heights do not depend on the font, so an estimate of text widths will do.
 pub fn state_regions(model: &Model, p: &Presentation) -> Vec<RegionShape> {
     let Some(bounds) = p.bounds() else { return Vec::new() };
-    match layout_node(model, p, bounds, None, None, &ApproxMeasure).figure {
+    match layout_node(model, p, bounds, None, None, None, &ApproxMeasure).figure {
         Figure::State { regions, .. } => regions,
         _ => Vec::new(),
     }
@@ -3093,7 +3100,7 @@ pub fn state_regions(model: &Model, p: &Presentation) -> Vec<RegionShape> {
 /// The outline lines to node `p` end at. It does not depend on the font.
 pub fn outline_of(model: &Model, p: &Presentation) -> Outline {
     let Some(bounds) = p.bounds() else { return Outline::Rect };
-    layout_node(model, p, bounds, None, None, &ApproxMeasure).figure.outline()
+    layout_node(model, p, bounds, None, None, None, &ApproxMeasure).figure.outline()
 }
 
 /// Region shapes' dividing lines, as offsets from the state's top (or left) edge in the form
@@ -3329,6 +3336,7 @@ fn layout_er_table(
     style: &Style,
     bounds: Rect,
     listing: ErListing,
+    spare: Option<Compartment>,
     measure: &dyn TextMeasure,
 ) -> (Rect, Figure, Vec<Row>) {
     const PAD_X: f32 = BOX_PAD_X;
@@ -3407,7 +3415,10 @@ fn layout_er_table(
     let content_h = if compartments.is_empty() {
         block(names.len())
     } else {
-        compartments.iter().map(|(_, rows)| block(rows.len())).sum()
+        compartments
+            .iter()
+            .map(|(c, rows)| block(rows.len() + usize::from(Some(*c) == spare)))
+            .sum()
     };
     let width = bounds.width.max(content_w).max(MIN_CLASSIFIER_WIDTH);
     let r = Rect::new(bounds.x, bounds.y, width, content_h);
@@ -3446,6 +3457,9 @@ fn layout_er_table(
             if foreign(a) {
                 rows.push(cell(ER_FOREIGN_KEY, fk_x, RowRole::Stereotype));
             }
+            y += h;
+        }
+        if Some(*compartment) == spare {
             y += h;
         }
         y += PAD_Y;
@@ -3768,7 +3782,7 @@ pub fn fitted_box(
     if !p.style.auto_size || p.style.iconic || !is_boxed_classifier(element.kind()) {
         return None;
     }
-    Some(summary(layout_classifier(model, element, &p.style, bounds, true, measure)))
+    Some(summary(layout_classifier(model, element, &p.style, bounds, true, None, measure)))
 }
 
 /// Radius of an interface drawn as a circle.
@@ -3834,7 +3848,7 @@ fn layout_structured(
     let header_h = 2.0 * BOX_PAD_Y + header.iter().map(|l| line_height(l.size)).sum::<f32>();
     let width = (widest(&header, measure) + 2.0 * BOX_PAD_X).max(MIN_CLASSIFIER_WIDTH);
     let r = at_least(bounds, width, header_h + 20.0);
-    let (rows, _) = place_compartments(r, header, Vec::new());
+    let (rows, _) = place_compartments(r, header, Vec::new(), None);
     (r, Figure::Structured { separator: r.y + header_h }, rows)
 }
 
@@ -3955,6 +3969,7 @@ fn layout_classifier(
     style: &Style,
     bounds: Rect,
     fit: bool,
+    spare: Option<Compartment>,
     measure: &dyn TextMeasure,
 ) -> (Rect, Figure, Vec<Row>) {
     // An empty compartment is 2 × `BOX_PAD_Y` high.
@@ -4052,6 +4067,8 @@ fn layout_classifier(
         kinds.push(Compartment::Literals);
     }
 
+    let spare_idx = spare.and_then(|s| kinds.iter().position(|&k| k == s));
+
     // A line needs its width as Astah measures it (Java's whole-pixel width or the exact one,
     // whichever is larger), or more where UmlCraft's visibility column takes more room.
     let needs = |l: &Line| l.astah_width_of(&l.text, measure).max(l.width(measure));
@@ -4113,15 +4130,26 @@ fn layout_classifier(
         bounds.height
     };
     let c = bounds.center();
-    let r = if stale {
+    let mut r = if stale {
         Rect::new(c.x - width / 2.0, c.y - height / 2.0, width, height)
     } else if refit && !fit && width > bounds.width {
         Rect::new(c.x - width / 2.0, bounds.y, width, height)
     } else {
         Rect::new(bounds.x, bounds.y, width, height)
     };
+    // The row of a member being typed grows the box downward from its drawn top (matching
+    // `edit::apply` on commit), without triggering `stale` re-centering or inserting a fake row.
+    let spare_room = spare_idx.map(|i| {
+        let spare_h = line_height(size);
+        let spare_content_h = content_h + spare_h;
+        let spare_fitted_h = (spare_content_h + extra).max(MIN_CLASSIFIER_HEIGHT);
+        if style.auto_size || spare_content_h > r.height + 0.5 {
+            r.height = r.height.max(spare_fitted_h);
+        }
+        (i, spare_h)
+    });
 
-    let (mut rows, separators) = place_compartments(r, header, compartments);
+    let (mut rows, separators) = place_compartments(r, header, compartments, spare_room);
     let template = template_box(model, id, r, measure, &mut rows);
     (r, Figure::Classifier { separators, compartments: kinds, template }, rows)
 }
@@ -4134,6 +4162,7 @@ fn place_compartments(
     r: Rect,
     header: Vec<Line>,
     compartments: Vec<Vec<Line>>,
+    spare: Option<(usize, f32)>,
 ) -> (Vec<Row>, Vec<f32>) {
     let mut rows = Vec::new();
     let mut y = r.y + BOX_PAD_Y;
@@ -4144,7 +4173,7 @@ fn place_compartments(
     }
     y += BOX_PAD_Y;
     let mut separators = Vec::new();
-    for compartment in compartments {
+    for (i, compartment) in compartments.into_iter().enumerate() {
         separators.push(y);
         y += BOX_PAD_Y;
         for line in compartment {
@@ -4152,6 +4181,11 @@ fn place_compartments(
             let rect = Rect::new(r.x + BOX_PAD_X, y, r.width - 2.0 * BOX_PAD_X, h);
             rows.push(line.place(rect, LabelAlign::Left));
             y += h;
+        }
+        if let Some((idx, spare_h)) = spare
+            && i == idx
+        {
+            y += spare_h;
         }
         y += BOX_PAD_Y;
     }
@@ -7385,5 +7419,72 @@ mod tests {
         assert_eq!(text_lines("Web server"), ["Web server"]);
         assert_eq!(text_lines("Web server\r\n(Linux VM)\n"), ["Web server", "(Linux VM)", ""]);
         assert_eq!(text_lines("a\tb\u{1}"), ["a b"]);
+    }
+
+    #[test]
+    fn spare_row_grows_classifier_downward_without_shifting_existing_rows() {
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        // Fit Customer to its stored content first, as `edit::apply` leaves an auto-sized box.
+        let p_id = doc
+            .model()
+            .view(d)
+            .unwrap()
+            .presentations()
+            .iter()
+            .find(|p| p.element == Some(ids.customer))
+            .unwrap()
+            .id;
+        doc.edit("auto", |tx| tx.update_presentation(d, p_id, |p| p.style.auto_size = true))
+            .unwrap();
+        let (fitted, _) = fitted_box(
+            doc.model(),
+            doc.model().view(d).unwrap().get(p_id).unwrap(),
+            &ApproxMeasure,
+        )
+        .unwrap();
+        doc.edit("fit", |tx| {
+            let b = tx.model().view(d).unwrap().get(p_id).unwrap().bounds().unwrap();
+            tx.set_bounds(d, p_id, Rect::from_origin_size(b.origin(), fitted))
+        })
+        .unwrap();
+
+        let plain = build(doc.model(), d, &Preview::default(), &ApproxMeasure);
+        let with_spare = build(
+            doc.model(),
+            d,
+            &Preview { spare_row: Some((p_id, Compartment::Attributes)), ..Preview::default() },
+            &ApproxMeasure,
+        );
+        let a = plain.node(p_id).unwrap();
+        let b = with_spare.node(p_id).unwrap();
+        let h = line_height(FONT_SIZE);
+
+        // Top-left and width stay fixed; height grows downward by one row.
+        assert!((b.rect.x - a.rect.x).abs() < 0.01);
+        assert!((b.rect.y - a.rect.y).abs() < 0.01);
+        assert!((b.rect.width - a.rect.width).abs() < 0.01);
+        assert!((b.rect.height - (a.rect.height + h)).abs() < 0.01);
+
+        // No fake empty row is inserted; every existing row stays in place.
+        assert_eq!(b.rows.len(), a.rows.len());
+        for (ra, rb) in a.rows.iter().zip(&b.rows) {
+            assert_eq!(ra.rect, rb.rect);
+        }
+
+        // The operations separator moves down by one row, leaving clear room for `new_row`.
+        let (Figure::Classifier { separators: sa, .. }, Figure::Classifier { separators: sb, .. }) =
+            (&a.figure, &b.figure)
+        else {
+            panic!()
+        };
+        assert!((sb[0] - sa[0]).abs() < 0.01);
+        assert!((sb[1] - (sa[1] + h)).abs() < 0.01);
+
+        let hit_a = compartment_of(&plain, p_id, Compartment::Attributes).unwrap();
+        let hit_b = compartment_of(&with_spare, p_id, Compartment::Attributes).unwrap();
+        assert_eq!(hit_a.last, hit_b.last);
+        assert_eq!(hit_a.new_row, hit_b.new_row);
+        assert!(hit_b.new_row.bottom() + BOX_PAD_Y <= sb[1] + 0.01);
     }
 }
