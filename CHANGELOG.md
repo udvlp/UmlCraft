@@ -14,6 +14,77 @@ today.
   panel. The diagrams are saved in `.ucraft` files (format version 8), imported from and
   exported to `.asta`, and drawn by the MCP server, whose `uml-modeling` skill explains them;
   the sample project has one.
+- **Flowcharts**: activity diagrams drawn with the classic flowchart symbols, from process,
+  decision, data, document and database to manual input, display, loop limits, off-page
+  connectors and the server and computer icons, 20 in all, plus start, end, connectors and
+  swimlanes. A symbol keeps its width and breaks a long name into lines, as in Astah. The
+  model tree shows each step's symbol. Flowcharts are saved in `.ucraft` files (format
+  version 9), imported from `.asta` and exported to it as activity diagrams with the same
+  symbols (the export reports that), and drawn by the MCP server, whose `uml-modeling` skill
+  explains them; the sample projects have one.
+- **Communication diagrams**: lifelines as boxes or robustness icons, links between them and
+  numbered messages drawn as small arrows beside their link, synchronous, asynchronous or
+  replies, also from a lifeline to itself. A message sent while another one is handled is
+  numbered below it (`2.1`); drawing a message draws the link if there is none yet.
+  Communication diagrams are saved in `.ucraft` files (format version 9), imported from
+  `.asta` (Astah's API cannot draw them, so the export leaves them out and says so) and drawn
+  by the MCP server, whose `uml-modeling` skill explains them; the Velo sample has one.
+- **Data flow diagrams**: processes with their number, external entities, data stores and
+  anchors, connected by data flows named after the data, in DeMarco's or Gane and Sarson's
+  notation, switched in the ribbon or the properties. A process names the diagram that shows
+  its inside; external entities and data stores can be shown on several diagrams and twice on
+  one, marked as a copy. Every flow has a process at one end. Data flow diagrams are saved in
+  `.ucraft` files (format version 9), imported from `.asta` (the export leaves them out and
+  says so, as Astah's API cannot make them) and drawn by the MCP server, whose `uml-modeling`
+  skill explains them; both sample projects have one.
+- **Requirement tables (SysML)**: the requirements of a package, and of its subpackages if
+  wanted, in rows of ID, name and text. The rows follow the model by themselves; which columns
+  show, the order (as in the model or by ID, name or text) and how many levels of nested
+  requirements are listed are set in the properties panel. A click on a row selects the
+  requirement, whose ID, name and text are edited in place. Requirement tables are saved in
+  `.ucraft` files (format version 9), imported from `.asta` (the export leaves them out and
+  says so, as Astah's API cannot make them) and listed by the MCP server's `get_diagram`;
+  both sample projects have one.
+- **CRUD matrices**: use cases, data flow processes and actions against ER entities, classes
+  and data stores, with what each function creates, reads, updates or deletes. Dragging a use
+  case, activity, data flow, ER or class diagram from the model tree onto the matrix adds its
+  elements as a group of rows or columns; group rows and columns and the totals sum up their
+  cells. The letters are typed into a cell and belong to the model, so all matrices showing
+  the pair agree. CRUD matrices are saved in `.ucraft` files (format version 9), imported from
+  `.asta` with their letters (the export leaves them out and says so) and built by the MCP
+  server (`add_to_axes`, `cells`); both sample projects have one.
+- **Mind maps**: a central topic with main topics to its left and right, subtopics, floating
+  topics, dashed links between topics and clouds around a branch. The map lays itself out as
+  in Astah: each branch in its own color, main topics on curved bands, deeper ones on thin
+  curves; dragging a topic onto another moves it there, across the central topic switches
+  its side. The Topic tool adds a subtopic to the topic clicked (a floating topic on the
+  empty canvas); Insert adds a subtopic to the selected topic, Enter one after it, Space folds
+  it. Mind maps are saved in `.ucraft` files (format version 9), imported from `.asta` with
+  Astah's layout, branch colors, clouds and links, exported to it (folding and notes on a
+  mind map are reported as dropped; Astah names the map after its central topic) and built by
+  the MCP server (`topic`, `topicLink`); both sample projects have one.
+- **Traceability maps**: what an element depends on, left of it, and what depends on it,
+  right of it, followed through dependencies, realizations, requirement relations,
+  generalizations, includes, extends and navigable associations as many steps deep as the
+  map is set to (1 to 50), each element shown once, laid out like a mind map with the
+  relationship above each element. The map keeps only where it starts and what it shows, so
+  it follows every change to the model; the properties set its depth and sides. Traceability
+  maps are saved in `.ucraft` files (format version 9), imported from `.asta` (the export
+  leaves them out and says so) and built by the MCP server (`root`, `depth`); both sample
+  projects have one.
+- **Timing diagrams**: the states of an interaction's lifelines along a time axis, one lane
+  per lifeline, with the line through the state it is in stepping or sloping from tick to
+  tick, messages between the lanes at points in time, duration constraints between two times
+  and time constraints at one. The ticks carry their own labels and an optional unit;
+  inserting or removing a tick moves what comes after it. A double-click on a state row
+  sets that state from the tick there on (Shift: gradually), the lane's context menu sets
+  states and inserts or removes ticks, and the message tools drag from lane to lane, the
+  duration constraint tool along a lane. A lifeline keeps its states on
+  every timing diagram of its interaction. Timing diagrams are saved in `.ucraft` files
+  (format version 9), imported from `.asta` with Astah's ticks, states, colors, messages and
+  constraints (the export leaves them out and says so; lifeline names are written across
+  instead of upwards) and built by the MCP server (`ticks`, `states`, `timeline`, `send`,
+  `receive`); both sample projects have one.
 
 ## 0.26.2 – 2026-12-01
 

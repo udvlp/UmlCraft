@@ -9,10 +9,12 @@ use umlcraft_model::{
 };
 use umlcraft_notation::autoroute;
 use umlcraft_notation::clipboard::{self, Clip};
+use umlcraft_notation::crud;
 use umlcraft_notation::edit;
 use umlcraft_notation::er::CardinalityReading;
 use umlcraft_notation::layout;
 use umlcraft_notation::member;
+use umlcraft_notation::mindmap;
 use umlcraft_notation::object;
 use umlcraft_notation::palette::{self, EdgeTool, NodeTool, Tool};
 use umlcraft_notation::route::Route;
@@ -138,8 +140,15 @@ impl Workspace {
     }
 
     fn element_of(&self, presentation: Id) -> Option<Id> {
-        let view = self.doc.model().view(self.active_diagram?)?;
-        view.get(presentation)?.element
+        shown_element(self.doc.model(), self.active_diagram?, presentation)
+    }
+
+    /// Whether the active diagram is computed from the model (a requirement table), so that its
+    /// nodes are elements rather than presentations and cannot be moved.
+    pub fn active_is_derived(&self) -> bool {
+        self.active_diagram
+            .and_then(|d| self.doc.model().diagram_kind(d))
+            .is_some_and(DiagramKind::is_derived)
     }
 
     /// Replaces the selection with the given presentations of the active diagram.
@@ -161,6 +170,11 @@ impl Workspace {
     /// Selects an element (e.g. from the tree) and its presentation on the active diagram.
     pub fn select_element(&mut self, element: Id) {
         self.selected_element = Some(element);
+        if self.active_is_derived() {
+            // The rows of a table are the elements themselves.
+            self.selection = vec![element];
+            return;
+        }
         self.selection = self
             .active_diagram
             .and_then(|d| self.doc.model().view(d))
@@ -200,7 +214,14 @@ impl Workspace {
             self.selected_element = None;
         }
         let view = self.active_diagram.and_then(|d| model.view(d));
-        self.selection.retain(|&p| view.is_some_and(|v| v.get(p).is_some()));
+        // On a table the selection holds elements, which are its rows.
+        let derived = self
+            .active_diagram
+            .and_then(|d| model.diagram_kind(d))
+            .is_some_and(DiagramKind::is_derived);
+        self.selection.retain(|&p| {
+            view.is_some_and(|v| v.get(p).is_some()) || (derived && model.contains(p))
+        });
     }
 
     /// One undo step, with boxes fitted to their content and kept lines routed again
@@ -214,7 +235,7 @@ impl Workspace {
     }
 
     /// [`Workspace::edit`] under the translated `label`, an error shown as the message.
-    fn change<R>(
+    pub(crate) fn change<R>(
         &mut self,
         label: &str,
         f: impl FnOnce(&mut Tx<'_>) -> Result<R, ModelError>,
@@ -223,7 +244,7 @@ impl Workspace {
         self.report(result)
     }
 
-    fn report<T>(&mut self, result: Result<T, ModelError>) -> Option<T> {
+    pub(crate) fn report<T>(&mut self, result: Result<T, ModelError>) -> Option<T> {
         match result {
             Ok(value) => {
                 self.message = None;
@@ -245,6 +266,10 @@ impl Workspace {
             _ => format!("kind.{}", tool.key()),
         };
         let base = name_base(&key, keeps_words(tool));
+        // A timing diagram's lifeline is a lane below the others, wherever it is clicked.
+        if tool == NodeTool::Lifeline && self.active_timing().is_some() {
+            return self.add_timing_lifeline(&base);
+        }
         let (element, node) = self
             .change("edit.create", |tx| palette::create_node(tx, diagram, tool, origin, &base))?;
         self.selection = vec![node];
@@ -289,6 +314,70 @@ impl Workspace {
         Some(id)
     }
 
+    /// The selected topic of the active mind map, if one topic alone is selected.
+    pub fn selected_topic(&self) -> Option<Id> {
+        let diagram = self.active_diagram?;
+        let view = self.doc.model().view(diagram)?;
+        match self.selection[..] {
+            [p] => view.get(p).filter(|p| matches!(p.shape, Shape::Topic { .. })).map(|p| p.id),
+            _ => None,
+        }
+    }
+
+    /// Adds a topic below `parent` on the active mind map and selects it.
+    pub fn add_subtopic(&mut self, parent: Id) -> Option<Id> {
+        let diagram = self.active_diagram?;
+        let text = t!("new_name.topic").to_string();
+        let id = self.change("edit.create", |tx| {
+            mindmap::add_topic(tx, diagram, parent, &text, None, None)
+        })?;
+        self.select(vec![id]);
+        Some(id)
+    }
+
+    /// Adds a topic after `topic` among its siblings and selects it.
+    pub fn add_sibling_topic(&mut self, topic: Id) -> Option<Id> {
+        let diagram = self.active_diagram?;
+        let text = t!("new_name.topic").to_string();
+        let id =
+            self.change("edit.create", |tx| mindmap::add_sibling(tx, diagram, topic, &text))?;
+        self.select(vec![id]);
+        Some(id)
+    }
+
+    /// Adds a floating topic at `origin` on the active mind map and selects it.
+    pub fn add_floating_topic(&mut self, origin: Point) -> Option<Id> {
+        let diagram = self.active_diagram?;
+        let text = t!("new_name.floating_topic").to_string();
+        let id =
+            self.change("edit.create", |tx| mindmap::add_floating(tx, diagram, &text, origin))?;
+        self.select(vec![id]);
+        Some(id)
+    }
+
+    /// Draws a link from topic `source` to topic `target` and selects it.
+    pub fn link_topics(&mut self, source: Id, target: Id) {
+        let Some(diagram) = self.active_diagram else { return };
+        if let Some(id) =
+            self.change("edit.create", |tx| mindmap::link(tx, diagram, source, target))
+        {
+            self.select(vec![id]);
+        }
+    }
+
+    /// Changes whether `topic` is folded, has a cloud and (as a main topic) stands on the
+    /// left.
+    pub fn update_topic(&mut self, topic: Id, f: impl FnOnce(&mut bool, &mut bool, &mut bool)) {
+        let Some(diagram) = self.active_diagram else { return };
+        self.change("edit.properties", |tx| {
+            tx.update_presentation(diagram, topic, |p| {
+                if let Shape::Topic { folded, boundary, left, .. } = &mut p.shape {
+                    f(folded, boundary, left);
+                }
+            })
+        });
+    }
+
     /// Adds a free line from `from` to `to` to the active diagram and selects it.
     pub fn create_free_line(&mut self, from: Point, to: Point) {
         let Some(diagram) = self.active_diagram else { return };
@@ -325,6 +414,18 @@ impl Workspace {
     pub fn set_free_text(&mut self, presentation: Id, text: &str) {
         let Some(diagram) = self.active_diagram else { return };
         let view = self.doc.model().view(diagram);
+        // A topic takes its size and place from the mind map's layout.
+        if let Some(Shape::Topic { .. }) = view.and_then(|v| v.get(presentation)).map(|p| &p.shape)
+        {
+            self.change("edit.text", |tx| {
+                tx.update_presentation(diagram, presentation, |p| {
+                    if let Shape::Topic { text: t, .. } = &mut p.shape {
+                        *t = text.to_owned();
+                    }
+                })
+            });
+            return;
+        }
         let Some(Shape::Text { bounds, .. }) =
             view.and_then(|v| v.get(presentation)).map(|p| &p.shape)
         else {
@@ -457,6 +558,15 @@ impl Workspace {
         self.report(result);
     }
 
+    /// Draws the data flow diagram `diagram` in `notation`, as one undo step.
+    pub fn set_dfd_notation(&mut self, diagram: Id, notation: umlcraft_model::DfdNotation) {
+        if umlcraft_notation::dfd::notation(self.doc.model(), diagram) != notation {
+            self.change("edit.notation", |tx| {
+                umlcraft_notation::dfd::set_notation(tx, diagram, notation)
+            });
+        }
+    }
+
     /// Makes the ER relationship `relationship` identifying or not, with its foreign key
     /// columns in or out of the child's key, as one undo step.
     pub fn set_er_identifying(&mut self, relationship: Id, identifying: bool) {
@@ -512,6 +622,10 @@ impl Workspace {
 
     /// Moves the given nodes of the active diagram by (`dx`, `dy`) as one undo step.
     pub fn move_nodes(&mut self, presentations: &[Id], dx: f32, dy: f32) {
+        if self.active_timing().is_some() {
+            self.move_timing(presentations, dx, dy);
+            return;
+        }
         let Some(diagram) = self.active_diagram else { return };
         let model = self.doc.model();
         let Some(view) = model.view(diagram) else { return };
@@ -1000,6 +1114,13 @@ impl Workspace {
     }
 
     /// Sets a requirement's identifier or, with `text`, its text, typed in its row.
+    /// Sets what `function` does with `data`, typed into a CRUD matrix's cell (`CR`).
+    pub fn set_crud(&mut self, function: Id, data: Id, text: &str) {
+        self.change("edit.properties", |tx| {
+            crud::set_access(tx, function, data, umlcraft_model::Crud::parse(text))
+        });
+    }
+
     pub fn set_requirement_field(&mut self, element: Id, text: bool, value: &str) {
         self.change("edit.properties", |tx| {
             tx.update(element, |d| match &mut d.kind {
@@ -1040,6 +1161,42 @@ impl Workspace {
     /// Shows an existing element on the active diagram at `at` and selects it.
     pub fn show_element(&mut self, element: Id, at: Point) {
         let Some(diagram) = self.active_diagram else { return };
+        // A traceability map starts at an element dropped on it.
+        if self.doc.model().diagram_kind(diagram) == Some(DiagramKind::TraceabilityMap) {
+            let fits = self
+                .doc
+                .model()
+                .get(element)
+                .is_some_and(|e| umlcraft_notation::trace::can_start_at(e.kind()));
+            if fits
+                && self
+                    .change("edit.show", |tx| {
+                        umlcraft_notation::trace::set_props(tx, diagram, |p| p.root = Some(element))
+                    })
+                    .is_some()
+            {
+                self.select(vec![element]);
+            }
+            return;
+        }
+        // A timing diagram shows a lifeline in a lane below the others.
+        let note = |e: &umlcraft_model::Element| matches!(e.kind(), ElementKind::Comment(_));
+        if self.active_timing().is_some() && !self.doc.model().get(element).is_some_and(note) {
+            self.show_lane(element);
+            return;
+        }
+        // A CRUD matrix takes a diagram or element dropped on it onto its axes.
+        if self.doc.model().diagram_kind(diagram) == Some(DiagramKind::CrudMatrix) {
+            let model = self.doc.model().clone();
+            let mut added = false;
+            self.change("edit.show", |tx| {
+                crud::set_props(tx, diagram, |p| added = crud::add_to_axes(&model, p, element))
+            });
+            if added {
+                self.select(vec![element]);
+            }
+            return;
+        }
         if let Some(node) = self.change("edit.show", |tx| {
             // Lines to what the diagram shows already come along, and are routed.
             let edges = |tx: &Tx<'_>| -> HashSet<Id> {
@@ -1102,6 +1259,11 @@ impl Workspace {
 
     /// Moves the label of a duration or time constraint by `by`, where the user dragged it.
     pub fn move_constraint_label(&mut self, presentation: Id, by: Point) {
+        // A time constraint of a timing diagram moves the end of its line.
+        if self.active_timing().is_some() {
+            self.move_timing(&[presentation], by.x, by.y);
+            return;
+        }
         let Some(diagram) = self.active_diagram else { return };
         self.change("edit.move", |tx| {
             umlcraft_notation::sequence_edit::move_constraint_label(tx, diagram, presentation, by)
@@ -1182,13 +1344,25 @@ impl Workspace {
     /// (note anchors) are removed from the diagram.
     pub fn delete_selection(&mut self) {
         let Some(diagram) = self.active_diagram else { return };
+        // The rows and columns of a CRUD matrix go off its axes; the model keeps them.
+        if self.doc.model().diagram_kind(diagram) == Some(DiagramKind::CrudMatrix) {
+            self.remove_selection_from_diagram();
+            return;
+        }
         let Some(view) = self.doc.model().view(diagram) else { return };
         let mut elements = Vec::new();
         let mut graphics = Vec::new();
+        let model = self.doc.model();
+        let derived = model.diagram_kind(diagram).is_some_and(DiagramKind::is_derived);
+        // A mind map keeps its central topic.
+        let central = mindmap::Tree::of(view).central();
         for &p in &self.selection {
             match view.get(p).map(|pr| pr.element) {
+                Some(None) if Some(p) == central => {}
                 Some(Some(e)) => elements.push(e),
                 Some(None) => graphics.push(p),
+                // A row of a table is the element it lists; its header is the table.
+                None if derived && p != diagram && model.contains(p) => elements.push(p),
                 None => {}
             }
         }
@@ -1221,9 +1395,26 @@ impl Workspace {
     pub fn remove_selection_from_diagram(&mut self) {
         let Some(diagram) = self.active_diagram else { return };
         let selection = self.selection.clone();
+        if self.doc.model().diagram_kind(diagram) == Some(DiagramKind::CrudMatrix) {
+            if self
+                .change("edit.remove_from_diagram", |tx| {
+                    crud::set_props(tx, diagram, |p| {
+                        for id in selection {
+                            crud::remove_from_axes(p, id);
+                        }
+                    })
+                })
+                .is_some()
+            {
+                self.clear_selection();
+            }
+            return;
+        }
+        // A mind map keeps its central topic.
+        let central = mindmap::tree(self.doc.model(), diagram).and_then(|t| t.central());
         if self
             .change("edit.remove_from_diagram", |tx| {
-                for p in selection {
+                for p in selection.into_iter().filter(|&p| Some(p) != central) {
                     if tx.model().view(diagram).and_then(|v| v.get(p)).is_some() {
                         tx.remove_presentation(diagram, p)?;
                     }
@@ -1310,6 +1501,14 @@ impl NewItem {
             Self::Diagram(DiagramKind::CompositeStructure) => "diagram.compositeStructure".into(),
             Self::Diagram(DiagramKind::EntityRelationship) => "diagram.entityRelationship".into(),
             Self::Diagram(DiagramKind::Requirement) => "diagram.requirement".into(),
+            Self::Diagram(DiagramKind::Flowchart) => "diagram.flowchart".into(),
+            Self::Diagram(DiagramKind::Communication) => "diagram.communication".into(),
+            Self::Diagram(DiagramKind::DataFlow) => "diagram.dataFlow".into(),
+            Self::Diagram(DiagramKind::RequirementTable) => "diagram.requirementTable".into(),
+            Self::Diagram(DiagramKind::CrudMatrix) => "diagram.crudMatrix".into(),
+            Self::Diagram(DiagramKind::MindMap) => "diagram.mindMap".into(),
+            Self::Diagram(DiagramKind::TraceabilityMap) => "diagram.traceabilityMap".into(),
+            Self::Diagram(DiagramKind::Timing) => "diagram.timing".into(),
             Self::ObjectDiagram => "diagram.object".into(),
             Self::Structogram => "kind.structogram".into(),
         }
@@ -1605,6 +1804,18 @@ pub fn is_shown(model: &Model, id: Id) -> bool {
 
 pub fn is_structogram(model: &Model, id: Id) -> bool {
     model.get(id).is_some_and(|e| matches!(e.kind(), ElementKind::Structogram(_)))
+}
+
+/// The element `presentation` shows on `diagram`. The nodes of a diagram computed from the
+/// model (a requirement table) are the elements themselves, and its header the diagram.
+pub fn shown_element(model: &Model, diagram: Id, presentation: Id) -> Option<Id> {
+    let view = model.view(diagram)?;
+    match view.get(presentation) {
+        Some(p) => p.element,
+        None => (model.diagram_kind(diagram).is_some_and(DiagramKind::is_derived)
+            && model.contains(presentation))
+        .then_some(presentation),
+    }
 }
 
 /// A new structogram's text: the item's name and the first number no structogram of `owner`

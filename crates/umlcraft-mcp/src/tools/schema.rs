@@ -182,6 +182,81 @@ pub fn list() -> Vec<Value> {
         "empty_slots": flag("Objects: list the attributes they give no value as bare names; \
                              true by default, false shows only the slots with a value."),
     });
+    // The settings of traceability maps, which `create_diagram` and `update_element` take.
+    let trace = json!({
+        "root": id("Traceability maps: the element the map starts at (a class, requirement, use \
+                     case, package, …)."),
+        "depth": { "type": "integer", "minimum": 1, "maximum": 50,
+                   "description": "Traceability maps: how many relationships away from the \
+                                   root the map goes; 1 by default." },
+        "show_targets": flag("Traceability maps: show what the root depends on, left of it; \
+                              true by default."),
+        "show_sources": flag("Traceability maps: show what depends on the root, right of it; \
+                              true by default."),
+        "show_diagrams": flag("Traceability maps: an element depends on the diagrams it owns; \
+                               true by default."),
+    });
+    // Mind map topics, which `create_element` and `update_element` take.
+    let topics = json!({
+        "parent": id("Mind maps: the topic a `topic` branches off; the central topic if \
+                       omitted. With `update_element`, moves it there (with its subtopics)."),
+        "index": { "type": "integer", "minimum": 0,
+                   "description": "Mind maps: the topic's place among its parent's subtopics, \
+                                   from 0; last if omitted." },
+        "side": { "type": "string", "enum": ["left", "right"],
+                  "description": "Mind maps: the side of the central topic a main topic goes \
+                                  on; the one with fewer topics if omitted." },
+        "floating": flag("Mind maps: a floating topic, standing on its own at `x`, `y`."),
+        "folded": flag("Mind maps: hide the topic's subtopics."),
+        "cloud": flag("Mind maps: draw a cloud around the topic and its subtopics."),
+        "color": text("Mind maps: the color of a main topic's branch, e.g. `#66ccff`."),
+    });
+    // The time axis of timing diagrams, which `create_diagram` and `update_element` take.
+    let axis = json!({
+        "ticks": { "type": ["array", "integer"], "items": { "type": ["string", "number"] },
+                   "description": "Timing diagrams: the ticks of the time axis, left to right: \
+                                   their labels (e.g. [\"0\", \"t\", \"t+1\"]; \"\" for an \
+                                   unlabeled tick), or how many ticks numbered from 0; a new \
+                                   diagram has 10. Replacing them moves no times: states, \
+                                   messages and constraints keep their ticks." },
+        "unit": text("Timing diagrams: the unit written after the tick labels that are \
+                      numbers other than 0 while `show_unit` is on, e.g. `ms`."),
+        "show_unit": flag("Timing diagrams: write the `unit` after the tick labels."),
+    });
+    // A lifeline's lane on timing diagrams, which `create_element` and `update_element` take.
+    let lane = json!({
+        "states": { "type": "array", "items": { "type": "string" },
+                    "description": "Lifelines on timing diagrams: the states they can be in, \
+                                    top to bottom, e.g. [\"Locked\", \"Open\"]. Changes to a \
+                                    state that keeps its name stay; those to a state left out \
+                                    go." },
+        "timeline": { "type": "array",
+                      "items": { "type": "object", "properties": {
+                          "tick": { "type": "integer", "minimum": 0 },
+                          "state": { "type": ["string", "integer"] },
+                          "continuous": { "type": "boolean" } },
+                          "required": ["tick", "state"] },
+                      "description": "Lifelines on timing diagrams: when they change state, \
+                                      replacing every change before: from `tick` (an index \
+                                      of the axis, from 0) on, the lifeline is in `state` (a \
+                                      name or an index of its states) until the next change; \
+                                      before the first change nothing is drawn. With \
+                                      `continuous` the line slopes to the next change's \
+                                      state instead of stepping there. A change to the \
+                                      state the lifeline is in already is dropped; [] \
+                                      clears the timeline." },
+    });
+    // Times on timing diagrams, in ticks: 2.5 is halfway from the third tick to the fourth.
+    let times = json!({
+        "send": number("Messages on timing diagrams: when they are sent, in ticks (2.5 is \
+                        halfway from tick 2 to tick 3); `connect` takes the next whole tick \
+                        after the last message if omitted."),
+        "receive": number("Messages on timing diagrams: when they arrive, in ticks, not before \
+                           `send`; half a tick after `send` if omitted."),
+        "from": number("Duration constraints on timing diagrams: where they start, in ticks."),
+        "to": number("Duration constraints on timing diagrams: where they end, in ticks."),
+        "at": number("Time constraints on timing diagrams: the time they mark, in ticks."),
+    });
     // The settings of sequence diagrams, which `create_diagram` and `update_element` take.
     let sequence = json!({
         "message_numbers": flag("Sequence diagrams: number the messages (`1:`, `1.1:`); \
@@ -196,6 +271,53 @@ pub fn list() -> Vec<Value> {
                                transitions, regions or substates shows only its name, \
                                centered, as UML draws a simple state; false by default (a \
                                line below the name, as Astah draws every state)."),
+        "dfd_notation": { "type": "string", "enum": names(&DFD_NOTATIONS),
+                          "description": "Data flow diagrams: DeMarco (by default; processes as \
+                                          circles) or Gane and Sarson (processes as rounded \
+                                          boxes with their number and operation)." },
+        "table_columns": { "type": "array",
+                           "items": { "type": "string", "enum": ["id", "name", "text"] },
+                           "description": "Requirement tables: the columns shown; all three by \
+                                           default." },
+        "table_order": { "type": "string", "enum": names(&TABLE_ORDERS),
+                         "description": "Requirement tables: how the rows are sorted; \
+                                         `structure` (by default) as the model lists the \
+                                         requirements, nested ones below their parent." },
+        "subpackages": flag("Requirement tables: also list the requirements of the packages \
+                             inside the table's package; true by default."),
+        "row_groups": flag("CRUD matrices: a row for each diagram the functions came from, \
+                            summing up its rows; true by default."),
+        "column_groups": flag("CRUD matrices: a column for each diagram the data came from, \
+                               summing up its columns; true by default."),
+        "row_totals": flag("CRUD matrices: a total row; true by default."),
+        "column_totals": flag("CRUD matrices: a total column; true by default."),
+        "process_ids": flag("CRUD matrices: a data flow process's number before its name; true \
+                             by default."),
+        "crud_physical_names": flag("CRUD matrices: ER entities by their physical names."),
+        "add_to_axes": { "type": "array", "items": { "type": "string" },
+                         "description": "CRUD matrices: diagrams or elements to put on the \
+                                         axes. A use case, activity, flowchart or data flow \
+                                         diagram adds a group of rows with the use cases, \
+                                         processes and actions it shows; an ER or class \
+                                         diagram a group of columns with its entities and \
+                                         classes; a single function or piece of data goes at \
+                                         the end of its axis." },
+        "remove_from_axes": { "type": "array", "items": { "type": "string" },
+                              "description": "CRUD matrices: diagrams (with their group) or \
+                                              elements to take off the axes." },
+        "cells": { "type": "array",
+                   "items": { "type": "object", "properties": {
+                       "function": { "type": "string" },
+                       "data": { "type": "string" },
+                       "access": { "type": "string",
+                                   "description": "Any of C, R, U and D; empty clears it." } },
+                       "required": ["function", "data"] },
+                   "description": "CRUD matrices: what a function (use case, process, action) \
+                                   does with data (ER entity, class, data store). It belongs to \
+                                   the model: every matrix showing the pair shows it." },
+        "levels": { "type": "integer", "minimum": 0,
+                    "description": "Requirement tables: how many levels of requirements nested \
+                                    in requirements to list; 0 (by default) lists all." },
     });
     // The settings of ER elements, which `update_element` takes.
     let er = json!({
@@ -330,7 +452,11 @@ pub fn list() -> Vec<Value> {
              `y`, fragments with the range of each operand, and the activation bars of each \
              lifeline (`bars`: `presentation`, `lifeline`, `top`, `bottom`), which `move_node` \
              moves and stretches and `remove_from_diagram` removes. Notes with their `text`, \
-             use cases with their `extension_points`.",
+             use cases with their `extension_points`. Timing diagrams: the `ticks` of the \
+             axis, `unit`, `show_unit`, the `lanes` top to bottom (lifeline, name, `states`, \
+             `timeline`), the `messages` (sort, name, lifelines `from` and `to`, `send`, \
+             `receive`) and the `constraints` (kind, text, lifeline, `from` and `to` and `y` \
+             or `at`), times in ticks.",
             json!({ "diagram": id("The diagram; the one shown if omitted.") }),
             &[],
         )),
@@ -430,7 +556,12 @@ pub fn list() -> Vec<Value> {
             "Creates a diagram (sequence, activity and state machine diagrams inside a new \
              interaction, activity or state machine of the same name) and shows it. An \
              `object` diagram is a class diagram whose tools start with `object` and `link` \
-             (every class diagram has them).",
+             (every class diagram has them). A `mind_map` replies with its `central` topic. \
+             A `traceability_map` shows what its `root` depends on (left) and what depends on \
+             it (right), followed `depth` relationships far; it is computed from the model, \
+             and `get_diagram` lists its `topics`. A `timing` diagram (inside a new \
+             interaction) shows the states of lifelines along a time axis of `ticks` and \
+             replies with them.",
             merged(
                 json!({
                     "kind": { "type": "string", "enum": kinds },
@@ -444,7 +575,7 @@ pub fn list() -> Vec<Value> {
                                                   child, which copy the parent's key into the \
                                                   child." },
                 }),
-                &[&sequence],
+                &[&sequence, &trace, &axis],
             ),
             &["kind", "name"],
         ),
@@ -476,7 +607,13 @@ pub fn list() -> Vec<Value> {
              below everything; a termination stays below what happens on its lifeline. \
              Duration and time constraints are drawn with `connect`. On requirement diagrams \
              a `requirement` or `testCase` gets its identifier and text with \
-             `update_element`; its box grows to hold the text.",
+             `update_element`; its box grows to hold the text. On a mind map a `topic` (its \
+             `name` is its text) branches off `parent` (the central topic if omitted), at \
+             `index` among its siblings and, as a main topic, on `side`; with `floating` it \
+             stands on its own at `x`, `y`. Topics are laid out automatically; the reply's \
+             `element` is the topic's id, which `parent`, `connect` and `update_element` \
+             take. On a timing diagram a `lifeline` gets a lane below the others (no `x`, \
+             `y`), with its `states` and `timeline`; the reply's `presentation` is the lane.",
             merged(
                 json!({
                     "diagram": id("The diagram."),
@@ -493,7 +630,7 @@ pub fn list() -> Vec<Value> {
                               given. Sequence diagrams: the lifeline a state invariant or \
                               termination goes on, with or without `y`."),
                 }),
-                &[&activity_node, &classes],
+                &[&activity_node, &classes, &topics, &lane],
             ),
             &["diagram", "tool"],
         ),
@@ -551,14 +688,22 @@ pub fn list() -> Vec<Value> {
              from the copy to the original, `satisfy` from what satisfies a requirement (a \
              class, use case, …) to it, `verify` from a test case to the requirement it \
              verifies, `refine` from what refines a requirement to it, `trace` from a \
-             requirement to the one it is traced to.",
+             requirement to the one it is traced to. On mind maps `topicLink` draws a dashed \
+             arrow from one topic to another. On timing diagrams `source` and `target` are \
+             lifelines or their lanes and places are times in ticks: a `message`, \
+             `asyncMessage` or `reply` runs from `source` at `send` to `target` at \
+             `receive`; a `durationConstraint` spans the lifeline `source` from `from` to \
+             `to`, its line at height `y` (near the bottom of the lane if omitted); a \
+             `timeConstraint` marks the lifeline `source` at `at`; `name` is the \
+             constraint without braces, e.g. `d..3*d`.",
             merged(
                 json!({
                     "diagram": id("The diagram."),
                     "tool": text("The relationship tool."),
                     "source": id("Element or presentation it starts at."),
                     "target": id("Element or presentation it ends at; not for found and lost messages and time constraints."),
-                    "y": number("Sequence diagrams: the height of the message."),
+                    "y": number("Sequence diagrams: the height of the message. Timing \
+                                 diagrams: the height of a duration constraint's line."),
                     "name": text("Its name, e.g. a message's or an association's; a call's may be `name(arguments)`; a transition's label `trigger [guard] / effect`."),
                     "allow_invalid": flag("Draw an association UML does not allow, between two \
                                            actors or two use cases, e.g. for an exercise in \
@@ -566,7 +711,7 @@ pub fn list() -> Vec<Value> {
                     "source_end": ends["source_end"],
                     "target_end": ends["target_end"],
                 }),
-                &[&route, &extend],
+                &[&route, &extend, &times],
             ),
             &["diagram", "tool", "source"],
         ),
@@ -683,7 +828,12 @@ pub fn list() -> Vec<Value> {
              `line_shape`, `auto_route`, as `get_diagram` lists them), also of a line given \
              by its presentation, such as a note anchor; the condition and extension points of \
              an extend; the text of a comment (note); the identifier and text of a \
-             requirement, the identifier of a test case.",
+             requirement, the identifier of a test case; a mind map topic's text (`name`), \
+             `parent`, `index`, `side`, `folded`, `cloud` and branch `color`; on timing \
+             diagrams a lifeline's `states` and `timeline`, the axis of the diagram (`ticks`, \
+             `unit`, `show_unit`), when a message is sent and received (`send`, `receive`), \
+             a duration constraint's `from`, `to` and `y`, a time constraint's `at` (also \
+             given by their presentation).",
             merged(
                 json!({
                     "id": id("The element."),
@@ -695,7 +845,8 @@ pub fn list() -> Vec<Value> {
                                   they require, shown as `text = …` and broken into lines \
                                   to the box's width."),
                     "identifier": text("Requirements and test cases: their id, shown as \
-                                        `Id = …`, e.g. `REQ-1`."),
+                                        `Id = …`, e.g. `REQ-1`. Data flow processes: their \
+                                        number, e.g. `1.2`."),
                     "entry": text("States: the entry activity, without `entry /`; \"\" for none."),
                     "do": text("States: the do activity, without `do /`; \"\" for none."),
                     "exit": text("States: the exit activity, without `exit /`; \"\" for none."),
@@ -710,6 +861,13 @@ pub fn list() -> Vec<Value> {
                     "documentation": text("New documentation."),
                     "stereotypes": { "type": "array", "items": { "type": "string" } },
                     "guard": text("Messages, operands, flows, transitions: the guard, without brackets."),
+                    "activator": text("Messages of communication diagrams: the id of the message \
+                                       whose handling sends this one, which numbers it after \
+                                       that one (2.1 after 2); empty for none."),
+                    "detail": text("Data flow processes: the id of the data flow diagram that \
+                                    shows their inside; empty for none."),
+                    "both_ways": flag("Data flows: the data flows both ways, with an arrowhead \
+                                       at either end."),
                     "sort": { "type": "string", "enum": names(&SORTS) },
                     "arguments": { "type": ["string", "null"],
                                    "description": "Messages: the arguments, written between the \
@@ -717,7 +875,9 @@ pub fn list() -> Vec<Value> {
                                                    signal is written (an asynchronous message \
                                                    named without them has none)." },
                     "return_value": text("Replies: the value they return."),
-                    "operation": text("Messages: the id of the operation it calls, or \"\" for none."),
+                    "operation": text("Messages: the id of the operation it calls, or \"\" for none. \
+                                       Data flow processes: who or what performs them, shown \
+                                       in Gane and Sarson's notation."),
                     "operator": { "type": "string", "enum": operators },
                     "covered": { "type": "array", "items": { "type": "string" },
                                  "description": "Fragments and interaction uses: the lifelines \
@@ -749,7 +909,14 @@ pub fn list() -> Vec<Value> {
                     &classes,
                     &route,
                     &extend,
+                    &topics,
+                    &trace,
+                    &axis,
+                    &lane,
+                    &times,
                     &json!({
+                        "y": number("Duration constraints on timing diagrams: the height of \
+                                     their line."),
                         "static": flag("Attributes and operations: static (underlined)."),
                         "diagram": id("Lines: the diagram whose drawing of the line takes the \
                                        route; needed only when several diagrams show it."),
@@ -792,7 +959,8 @@ pub fn list() -> Vec<Value> {
              actors beside the system boundary; partitions stay columns and regions keep what \
              they hold) and routes its lines; with `nodes` only those, where they are, pushing \
              others aside. Without a direction, state machines, use case and ER diagrams run \
-             to the right and the others down.",
+             to the right and the others down. Timing diagrams lay themselves out; arranging \
+             one changes nothing.",
             json!({
                 "diagram": id("The diagram."),
                 "direction": { "type": "string", "enum": ["down", "right"] },

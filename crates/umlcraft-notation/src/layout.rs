@@ -681,7 +681,7 @@ fn arrange_grown(
     // The pins of each action are laid out along its sides first, clear of each other's
     // texts, the action growing where it must, so that the room they take is known: a pin
     // alone on the left or right side goes to its bottom, its texts below the action.
-    if kind == DiagramKind::Activity {
+    if kind.is_activity() {
         crate::activity::spread_pins(tx, diagram, scope, measure)?;
     }
     let model = tx.model();
@@ -694,10 +694,12 @@ fn arrange_grown(
     // On activity diagrams the pins of an action and the texts outside nodes (pin names, the
     // properties below an object node) are laid out with their node, so that nothing else
     // lands on them.
-    let margins = if kind == DiagramKind::Activity {
+    let margins = if kind.is_activity() {
         outside_margins(model, diagram, measure)
     } else if kind == DiagramKind::StateMachine {
         transition_label_margins(model, view, diagram, direction, measure)
+    } else if kind == DiagramKind::Communication {
+        message_margins(model, view, diagram, direction, measure)
     } else if direction == Direction::Right {
         end_label_margins(model, view, measure)
     } else {
@@ -854,7 +856,7 @@ fn arrange_grown(
     };
     // Where flows and transitions make cycles, the edges met first going out from the start
     // keep their direction and the ones that close a cycle give way.
-    if matches!(kind, DiagramKind::Activity | DiagramKind::StateMachine) {
+    if kind.is_activity() || kind == DiagramKind::StateMachine {
         let starts: Vec<usize> = (0..nodes.len())
             .filter(|&i| {
                 let element = view.get(nodes[i].id).and_then(|p| p.element);
@@ -867,7 +869,7 @@ fn arrange_grown(
 
     // Activities: the flows give the rows, partitions stay columns side by side and each node
     // stays in its own.
-    let lanes = if kind == DiagramKind::Activity && scope.is_none() {
+    let lanes = if kind.is_activity() && scope.is_none() {
         Some(lay_out_lanes(&nodes, &parent, &edges)?)
     } else {
         None
@@ -1087,7 +1089,7 @@ fn arrange_grown(
         }
     }
     // Pins go along with their action, those alone on a side at its bottom again.
-    if kind == DiagramKind::Activity {
+    if kind.is_activity() {
         let was: HashMap<Id, Rect> = ids.iter().copied().zip(old.iter().copied()).collect();
         carry_pins(tx, diagram, &was)?;
         pins_to_bottom(tx, diagram, Some(&changed))?;
@@ -2047,6 +2049,61 @@ fn transition_label_margins(
             margin.iter().any(|&m| m > 0.01).then_some((node, margin))
         })
         .collect()
+}
+
+/// Room around the lifelines of a communication diagram for the messages along their links:
+/// a link with arrows is long enough for them (one in the middle, more at 0.3 and 0.7 of its
+/// length), and the labels beside it have room across it.
+fn message_margins(
+    model: &Model,
+    view: &View,
+    diagram: Id,
+    direction: Direction,
+    measure: &dyn TextMeasure,
+) -> HashMap<Id, [f32; 4]> {
+    let scene = scene::build_geometry(model, diagram, measure);
+    // Arrows and the widest label per link.
+    let mut links: HashMap<Id, (usize, f32)> = HashMap::new();
+    for p in view.presentations() {
+        let Shape::Arrow { link, .. } = p.shape else { continue };
+        let width = scene
+            .edges
+            .iter()
+            .find(|e| e.id == p.id)
+            .and_then(|e| e.labels.first())
+            .map_or(0.0, |l| scene::label_width(&l.text, measure));
+        let entry = links.entry(link).or_default();
+        entry.0 += 1;
+        entry.1 = entry.1.max(width);
+    }
+    let mut margins: HashMap<Id, [f32; 4]> = HashMap::new();
+    for (link, (count, width)) in links {
+        let Some((source, target)) = view.get(link).and_then(|p| p.endpoints()) else {
+            continue;
+        };
+        let length = if count > 1 { 250.0 } else { 110.0 };
+        let margin = match direction {
+            // Labels left and right of a line running down.
+            Direction::Down => {
+                let along = ((length - LAYER_GAP) / 2.0).max(0.0);
+                let beside = ((45.0 + width - 50.0 - NODE_GAP / 2.0) / 2.0).max(0.0);
+                [beside, along, beside, along]
+            }
+            // Labels above and below a line running right, as wide as the line is long.
+            Direction::Right => {
+                let along = ((length.max(width + 20.0) - LAYER_GAP) / 2.0).max(0.0);
+                let beside = ((45.0 + scene::LABEL_HEIGHT - 15.0 - NODE_GAP / 2.0) / 2.0).max(0.0);
+                [along, beside, along, beside]
+            }
+        };
+        for node in [source, target] {
+            let m = margins.entry(node).or_insert([0.0; 4]);
+            for (a, b) in m.iter_mut().zip(margin) {
+                *a = a.max(b);
+            }
+        }
+    }
+    margins
 }
 
 /// Generalization trees share their triangle, as Astah's shared style draws them: where two or

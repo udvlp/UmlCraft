@@ -4,6 +4,8 @@
 //! - [`Op`] is a primitive, validated, invertible change; [`Model::apply`] returns the inverse.
 //! - [`Document`] groups ops into undoable transactions via [`Tx`].
 
+pub mod crud;
+pub mod dfd;
 mod diagram;
 mod document;
 mod element;
@@ -14,7 +16,12 @@ mod id;
 mod model;
 mod op;
 pub mod sample;
+pub mod table;
+pub mod timing;
+pub mod trace;
 
+pub use crud::{Crud, CrudAccessProps, CrudGroup, CrudMatrixProps};
+pub use dfd::{DataFlowProps, DfdNotation, DfdProcessProps};
 pub use diagram::{
     Color, DiagramKind, EdgeLabels, LineShape, ParameterDirections, ParseColorError, Presentation,
     Regions, Shape, SharedStyle, Style, View,
@@ -24,7 +31,7 @@ pub use element::{
     ActivityEdgeProps, ActivityNodeKind, ActivityNodeProps, Aggregation, AssociationEnd,
     AssociationProps, AttributeProps, ClassifierProps, CombinedFragmentProps, CommentProps,
     ConnectorEnd, ConnectorProps, ConstraintProps, DiagramProps, DirectedProps,
-    DurationConstraintProps, ElementData, ElementKind, ExtendProps, GeneralizationProps,
+    DurationConstraintProps, ElementData, ElementKind, ExtendProps, FlowShape, GeneralizationProps,
     IMPORTED_TAG, IncludeProps, InstanceKind, InstanceProps, InteractionOperandProps,
     InteractionOperator, InteractionUseProps, InternalTransitionProps, LifelineProps, LinkEnd,
     LinkProps, MessageGate, MessageProps, MessageSort, Multiplicity, Navigability, ObjectEffect,
@@ -44,6 +51,9 @@ pub use geometry::{Point, Rect, Size};
 pub use id::Id;
 pub use model::{Element, ElementRecord, Model, ModelRecords};
 pub use op::Op;
+pub use table::{RequirementTableProps, TableOrder};
+pub use timing::{LifelineTiming, StateChange, Tick, TimingProps};
+pub use trace::TraceabilityProps;
 
 /// Deepest type expression a model holds, e.g. 3 for `Map<String, List<Order>>`. JSON readers
 /// stop at a nesting limit of their own (serde_json: 128, about 40 levels of types), and no real

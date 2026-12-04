@@ -237,6 +237,10 @@ ICONS = {
     'notationChen': [path('M10 5L15 10L10 15L5 10Z'), path('M2.5 10H5M15 10H17.5')],
     'notationIe': [path('M2.5 10H17.5'), path('M5 7V13'), path('M17.5 6L12.5 10L17.5 14')],
     'notationIdef1x': [path('M2.5 10H13.5'), dot(15.5, 10, 2)],
+    # Data flow notations: DeMarco's process circle, Gane and Sarson's rounded box with its
+    # number and operation compartments.
+    'notationDemarco': [circle(10, 10, 7)],
+    'notationGaneSarson': [rect(4, 2.5, 12, 15, 2), path('M4 6H16M4 14H16')],
     # Structogram elements, drawn as Structorizer draws them
     'nsdInstruction': [rect(2.5, 5.5, 15, 9), path('M5.5 10H14.5')],
     'nsdCall': [rect(2.5, 5.5, 15, 9), path('M5 5.5V14.5M15 5.5V14.5')],
@@ -284,6 +288,73 @@ ICONS = {
     'verify': LOW_DEPENDENCY + [rect(2.5, 2.5, 6, 6, 1), path('M4 5.5L5.25 6.75L7.25 4.25')],
     'refine': LOW_DEPENDENCY + [circle(5, 5, 2.5), path('M7 7L9 9')],
     'trace': LOW_DEPENDENCY + [dot(3.5, 5.5, 1), dot(6.5, 5.5, 1), dot(9.5, 5.5, 1)],
+    # Flowcharts: the symbols as the shapes draw them, the icons simplified to a tower and a
+    # screen on its stand.
+    'flowProcess': [rect(2.5, 5.5, 15, 9)],
+    'flowPredefinedProcess': [rect(2.5, 5.5, 15, 9), path('M5 5.5V14.5M15 5.5V14.5')],
+    'flowManualOperation': [path('M2.5 5.5H17.5L15 14.5H5Z')],
+    'flowPreparation': [path('M5.5 5.5H14.5L17.5 10L14.5 14.5H5.5L2.5 10Z')],
+    'flowServer': [path('M4.5 5.5L10 3L15.5 5.5V15L10 17.5L4.5 15Z'),
+                   path('M4.5 5.5L10 8L15.5 5.5M10 8V17.5'), path('M6 10L8.5 11.2M6 12.5L8.5 13.7')],
+    'flowMachine': [rect(3.5, 3.5, 13, 9, 1), path('M10 12.5V15.5M6 16.5H14')],
+    'flowData': [path('M5.5 5.5H17.5L14.5 14.5H2.5Z')],
+    'flowStoredData': [path('M6 4.5H17.5C16 6 15.5 8 15.5 10C15.5 12 16 14 17.5 15.5H6'
+                            'C4 14 2.5 12 2.5 10C2.5 8 4 6 6 4.5Z')],
+    'flowInternalStorage': [rect(2.5, 4.5, 15, 11), path('M5.5 4.5V15.5M2.5 7.5H17.5')],
+    'flowSequentialStorage': [circle(10, 10, 6.5), path('M10 16.5H17.5')],
+    'flowDisk': [path('M5 5.5H15C16.38 5.5 17.5 7.5 17.5 10C17.5 12.5 16.38 14.5 15 14.5H5'
+                      'C3.62 14.5 2.5 12.5 2.5 10C2.5 7.5 3.62 5.5 5 5.5Z'),
+                 path('M15 5.5C13.62 5.5 12.5 7.5 12.5 10C12.5 12.5 13.62 14.5 15 14.5')],
+    'flowDatabase': [ellipse(10, 5, 6.5, 2),
+                     path('M3.5 5V15C3.5 16.1 6.41 17 10 17C13.59 17 16.5 16.1 16.5 15V5')],
+    'flowDocument': [path('M2.5 4.5H17.5V13.5C15 11.5 12.5 12 10 14C7.5 16 5 16.5 2.5 14.5Z')],
+    'flowManualInput': [path('M2.5 8.5L17.5 4.5V15.5H2.5Z')],
+    'flowCard': [path('M5.5 4.5H17.5V15.5H2.5V7.5Z')],
+    'flowDisplay': [path('M2.5 10L6.5 4.5H14.5C16.16 4.5 17.5 7 17.5 10C17.5 13 16.16 15.5 14.5 15.5'
+                         'H6.5Z')],
+    'flowDecision': [path('M10 4L17.5 10L10 16L2.5 10Z')],
+    'flowLoopStart': [path('M5.5 5.5H14.5L17.5 9V14.5H2.5V9Z')],
+    'flowLoopEnd': [path('M2.5 5.5H17.5V11L14.5 14.5H5.5L2.5 11Z')],
+    'flowOffPageConnector': [path('M4.5 3.5H15.5V12.5L10 16.5L4.5 12.5Z')],
+    # Data flow diagrams in DeMarco's notation: a process circle with its number, an external
+    # entity's box, a data store between two lines, an anchor's black square and a curved flow;
+    # the diagram a process and a store joined by a flow.
+    'dfdProcess': [circle(10, 10, 7), path('M7 9H13M7 12H11'), path('M10 4.5V6.5')],
+    'externalEntity': [rect(2.5, 6, 15, 8)],
+    'dataStore': [path('M2.5 6H17.5M2.5 14H17.5'), path('M5.5 10H14.5')],
+    'dfdAnchor': [rect(6.5, 6.5, 7, 7, extra=FILL)],
+    'dataFlow': [path('M2.5 14.5C6 4.5 12 4.5 16.5 9'), path('M12.5 9.5L16.5 9L16 5')],
+    'dataFlowDiagram': [circle(6.5, 7, 4.5), path('M10.5 13.5H17.5M10.5 17.5H17.5'),
+                        path('M8.5 11L12 13.5')],
+    # A requirement table: a header row over rows, split into an ID and a text column.
+    'requirementTable': [rect(2.5, 3.5, 15, 13, 1), path('M2.5 7.5H17.5M2.5 12H17.5'),
+                         path('M7.5 3.5V16.5')],
+    # A CRUD matrix: a grid whose first row and column hold the headers.
+    'crudMatrix': [rect(2.5, 2.5, 15, 15, 1), path('M2.5 7.5H17.5M2.5 12.5H17.5'),
+                   path('M7.5 2.5V17.5M12.5 2.5V17.5')],
+    # A mind map: a topic with branches to both sides.
+    'mindMap': [rect(6.5, 8, 7, 4, 2), path('M6.5 10C4.5 10 4.5 5.5 2.5 5.5M6.5 10'
+                                            'C4.5 10 4.5 14.5 2.5 14.5'),
+                path('M13.5 10C15.5 10 15.5 5.5 17.5 5.5M13.5 10C15.5 10 15.5 14.5 17.5 14.5')],
+    # A mind map's topic: a text over its line, a branch coming in from the left.
+    'topic': [path('M8.5 9.5H11.5M8.5 12.5H17.5'), path('M2.5 5.5C5.5 5.5 4.5 12.5 8.5 12.5')],
+    # A link between topics: a dashed curve with a filled arrowhead.
+    'topicLink': [path('M3 16.5C3 9.5 8 5.5 13.5 5.5', dash(2, 2)),
+                  path('M13 2.5L17.5 5.5L13 8.5Z', FILL)],
+    # A traceability map: an element, what it depends on to its left, what depends on it to
+    # its right.
+    'traceabilityMap': [rect(7.5, 7.5, 5, 5, 1), rect(1.5, 3.5, 3, 3, 0.5),
+                        rect(1.5, 13.5, 3, 3, 0.5), rect(15.5, 8.5, 3, 3, 0.5),
+                        path('M7.5 10L4.5 5M7.5 10L4.5 15M15.5 10H12.5')],
+    # A timing diagram: a state line stepping between levels over time.
+    'timingDiagram': [path('M2.5 14.5H6.5V5.5H11.5V10.5H15V14.5H17.5'), path('M2.5 17.5H17.5')],
+    # The communication diagram in the New diagram menu: two lifelines, their link and a
+    # message arrow above it.
+    'communication': [rect(2.5, 9.5, 5, 4, 1), rect(12.5, 9.5, 5, 4, 1), path('M7.5 11.5H12.5'),
+                      path('M6.5 6H12.5'), path('M10.5 4L12.5 6L10.5 8')],
+    # The flowchart in the New diagram menu: a decision between two processes.
+    'flowchart': [rect(6.5, 2.5, 7, 3.5), path('M10 6V7.5M10 7.5L13 10L10 12.5L7 10Z'),
+                  path('M10 12.5V14'), rect(6.5, 14, 7, 3.5)],
     'requiredInterface': [path('M2.5 9.5H11.5'),
                           path('M15.5 5.5C13.29 5.5 11.5 7.29 11.5 9.5'
                                'C11.5 11.71 13.29 13.5 15.5 13.5')],

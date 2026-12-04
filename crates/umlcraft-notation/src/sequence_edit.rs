@@ -307,7 +307,14 @@ impl Geometry {
                     }
                 }
                 // Free texts and lines stay where they are, as in Astah.
-                Shape::Edge { .. } | Shape::Text { .. } | Shape::Line { .. } => {}
+                Shape::Edge { .. }
+                | Shape::Arrow { .. }
+                | Shape::Text { .. }
+                | Shape::Topic { .. }
+                | Shape::TimingMessage { .. }
+                | Shape::TimingSpan { .. }
+                | Shape::TimingMark { .. }
+                | Shape::Line { .. } => {}
             }
         }
         Ok(g)

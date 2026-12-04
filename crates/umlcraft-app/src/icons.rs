@@ -60,7 +60,7 @@ pub fn tool_icon(tool: Tool) -> SharedString {
         Tool::Select => fluent("cursor"),
         Tool::Text => fluent("text_t"),
         Tool::Line => uml("freeLine"),
-        Tool::Node(_) | Tool::Edge(_) => uml(tool.key()),
+        Tool::Node(_) | Tool::Edge(_) | Tool::Topic | Tool::TopicLink => uml(tool.key()),
     }
 }
 
@@ -78,6 +78,14 @@ pub fn diagram_icon(kind: DiagramKind) -> SharedString {
         DiagramKind::CompositeStructure => NodeTool::Part,
         DiagramKind::EntityRelationship => return uml("erDiagram"),
         DiagramKind::Requirement => NodeTool::Requirement,
+        DiagramKind::Flowchart => return uml("flowchart"),
+        DiagramKind::Communication => return uml("communication"),
+        DiagramKind::DataFlow => return uml("dataFlowDiagram"),
+        DiagramKind::RequirementTable => return uml("requirementTable"),
+        DiagramKind::CrudMatrix => return uml("crudMatrix"),
+        DiagramKind::MindMap => return uml("mindMap"),
+        DiagramKind::TraceabilityMap => return uml("traceabilityMap"),
+        DiagramKind::Timing => return uml("timingDiagram"),
     }))
 }
 
@@ -105,6 +113,19 @@ pub fn own_icon(name: &str) -> SharedString {
 
 pub fn nsd_icon(name: &str) -> SharedString {
     uml(&format!("nsd{}{}", name[..1].to_uppercase(), &name[1..]))
+}
+
+/// [`kind_icon`] for an element: a flowchart's step shows its symbol.
+pub fn element_icon(e: &umlcraft_model::Element) -> Option<SharedString> {
+    match e.kind() {
+        ElementKind::ActivityNode(p) if p.node == umlcraft_model::ActivityNodeKind::Action => {
+            match umlcraft_model::FlowShape::of(&e.data().stereotypes) {
+                Some(shape) => Some(tool_icon(Tool::Node(NodeTool::Flow(shape)))),
+                None => kind_icon(e.kind()),
+            }
+        }
+        kind => kind_icon(kind),
+    }
 }
 
 /// The icon in front of a model element in the tree and the properties panel; members and other
@@ -185,6 +206,12 @@ pub fn kind_icon(kind: &ElementKind) -> Option<SharedString> {
         ElementKind::ErDomain(_) => node(N::Class),
         ElementKind::Requirement(_) => node(N::Requirement),
         ElementKind::TestCase(_) => node(N::TestCase),
+        ElementKind::DfdProcess(_) => node(N::DfdProcess),
+        ElementKind::ExternalEntity => node(N::ExternalEntity),
+        ElementKind::DataStore => node(N::DataStore),
+        ElementKind::DfdAnchor => node(N::DfdAnchor),
+        ElementKind::DataFlow(_) => edge(E::DataFlow),
+        ElementKind::CrudAccess(_) => Some(uml("crudMatrix")),
         // Elements no tool draws, with icons of their own.
         ElementKind::Model => Some(uml("model")),
         ElementKind::EnumerationLiteral => Some(uml("enumerationLiteral")),

@@ -28,16 +28,17 @@ use umlcraft_notation::scene::{
     Handle, LabelAlign, LineStyle, NodeShape, PORT_SIZE, Preview, Row, RowRole, Scene, TextMeasure,
 };
 use umlcraft_notation::sequence::SequenceLayout;
+use umlcraft_notation::timing::Layout as TimingLayout;
 
 use crate::align;
 use crate::dark_colors;
 use crate::nsd::NsdView;
 use crate::workspace::{EndChange, NewItem, Workspace};
 use crate::{
-    AddAttribute, AddExtensionPoint, AddLiteral, AddOperation, Cancel, ChangeRelationship,
-    ConnectAs, DeleteMember, DeleteSelection, LINE_SHAPES, MakeAssociationClass, RemoveFromDiagram,
-    ResetLabels, ResetLineEnds, SelectAll, SetAssociationEnd, SetLineShape, SetMemberType,
-    SetSharedStyle,
+    AddAttribute, AddExtensionPoint, AddLiteral, AddOperation, AddSiblingTopic, AddSubtopic,
+    Cancel, ChangeRelationship, ConnectAs, DeleteMember, DeleteSelection, EditTick, LINE_SHAPES,
+    MakeAssociationClass, RemoveFromDiagram, ResetLabels, ResetLineEnds, SelectAll,
+    SetAssociationEnd, SetLineShape, SetMemberType, SetSharedStyle, SetTimingState, ToggleFold,
 };
 
 const MIN_ZOOM: f32 = 0.25;
@@ -462,6 +463,33 @@ enum Drag {
         current: MPoint,
         message: bool,
     },
+    /// Timing diagrams: drawing a message (to the lane where it ends) or a duration constraint
+    /// (along the lane) with `tool` from `start` on the lane `lane`. Survives a click, so that
+    /// a second click can end it.
+    TimingLine {
+        tool: EdgeTool,
+        lane: Id,
+        start: MPoint,
+        current: MPoint,
+    },
+}
+
+/// What the context menu offers on a timing diagram, from where it was opened.
+struct TimingMenu {
+    /// The tick whose interval was clicked; none past the axis, where a tick is added.
+    tick: Option<usize>,
+    ticks: usize,
+    /// On a lane, right of the first tick: the lifeline, its states, which one it is in at
+    /// that tick and whether it changes there.
+    cell: Option<TimingCell>,
+}
+
+struct TimingCell {
+    lifeline: Id,
+    tick: u32,
+    states: Vec<String>,
+    current: Option<u32>,
+    changes: bool,
 }
 
 enum Editor {
@@ -490,6 +518,8 @@ struct InlineEdit {
     /// A requirement's identifier (`RowRole::RequirementId`) or text (`RequirementText`)
     /// typed in its row.
     requirement: Option<RowRole>,
+    /// A cell of a CRUD matrix: `element` is its data, `slot_of` its function.
+    crud: bool,
     editor: Editor,
     _subscription: Subscription,
 }
@@ -589,6 +619,8 @@ pub struct DiagramCanvas {
     /// mouse and the commands instead of drawing a diagram.
     structogram: Option<(Id, Entity<NsdView>)>,
     _structogram_watch: Option<Subscription>,
+    /// Where the parts of the timing diagram shown are, measured as the scene was.
+    timing: Option<Rc<TimingLayout>>,
 }
 
 /// Space between the canvas's corner and a structogram, at 100 % and when fitted.
@@ -718,6 +750,7 @@ impl DiagramCanvas {
             offer: None,
             structogram: None,
             _structogram_watch: None,
+            timing: None,
         }
     }
 
@@ -855,6 +888,7 @@ impl DiagramCanvas {
         self.offer = None;
         self.structogram = None;
         self._structogram_watch = None;
+        self.timing = None;
         cx.notify();
     }
 
@@ -998,6 +1032,14 @@ impl DiagramCanvas {
     /// relationship's line (not another anchor), as in Astah. An activation bar, state
     /// invariant or termination stands for its lifeline. Duration and time constraints go on
     /// messages only, constraints between associations on association lines only.
+    /// The mind map topic under `p`.
+    fn topic_at(&self, p: MPoint, cx: &App) -> Option<Id> {
+        let ws = self.workspace.read(cx);
+        let view = ws.active_diagram.and_then(|d| ws.doc.model().view(d))?;
+        self.node_at(p)
+            .filter(|&id| view.get(id).is_some_and(|q| matches!(q.shape, Shape::Topic { .. })))
+    }
+
     fn connect_target(&self, tool: EdgeTool, p: MPoint, cx: &App) -> Option<Id> {
         let ws = self.workspace.read(cx);
         let model = ws.doc.model();
@@ -1046,6 +1088,84 @@ impl DiagramCanvas {
             .is_some_and(|p| matches!(p.shape, umlcraft_model::Shape::Line { .. }))
     }
 
+    /// The lane of the timing diagram shown at `p`, as its presentation.
+    fn timing_lane_at(&self, p: MPoint) -> Option<Id> {
+        self.timing.as_ref()?.lane_at(p.y).map(|l| l.presentation)
+    }
+
+    /// The time on the axis of the timing diagram shown at `x`, to a tenth of a tick.
+    fn timing_time_at(&self, x: f32) -> f32 {
+        self.timing.as_ref().map_or(0.0, |l| crate::timing::snap_time(l.time_at(x)))
+    }
+
+    /// Whether `presentation` is a message of the timing diagram shown: it moves along the
+    /// axis when dragged.
+    fn is_timing_message(&self, presentation: Id) -> bool {
+        self.timing.is_some() && self.scene.edge(presentation).is_some_and(|e| e.fixed)
+    }
+
+    /// The state row of a lane at `p` on the timing diagram shown, right of the first tick:
+    /// the lifeline, the tick whose interval holds `p` and the state.
+    fn timing_cell(&self, p: MPoint) -> Option<(Id, u32, u32)> {
+        match self.timing.as_ref()?.cell_at(p)? {
+            (lane, Some(tick), Some(state)) => Some((lane.lifeline, tick, state)),
+            _ => None,
+        }
+    }
+
+    /// What the context menu offers on the timing diagram shown, opened at `p`.
+    fn timing_menu(&self, p: MPoint, cx: &App) -> Option<TimingMenu> {
+        let layout = self.timing.as_ref()?;
+        let ws = self.workspace.read(cx);
+        ws.active_timing()?;
+        let first = layout.ticks.first().copied().unwrap_or(layout.end);
+        let tick = (p.x >= first && p.x < layout.end).then(|| layout.time_at(p.x).floor() as usize);
+        let cell = layout.cell_at(p).and_then(|(lane, tick, _)| {
+            let tick = tick?;
+            let timing = umlcraft_notation::timing::lifeline_timing(ws.doc.model(), lane.lifeline)?;
+            Some(TimingCell {
+                lifeline: lane.lifeline,
+                tick,
+                states: timing.states.clone(),
+                current: timing.at(tick).map(|c| c.state),
+                changes: timing.changes.iter().any(|c| c.tick == tick),
+            })
+        });
+        Some(TimingMenu { tick, ticks: layout.ticks.len(), cell })
+    }
+
+    /// Ends a message or duration constraint drawn on the timing diagram shown from `start`
+    /// on lane `lane` at `end`: a message goes to the lane there, a duration constraint
+    /// along its own lane, at the height it started.
+    fn finish_timing_line(
+        &mut self,
+        tool: EdgeTool,
+        lane: Id,
+        start: MPoint,
+        end: MPoint,
+        cx: &mut Context<Self>,
+    ) {
+        let (from, to) = (self.timing_time_at(start.x), self.timing_time_at(end.x));
+        if tool == EdgeTool::DurationConstraint {
+            if from == to {
+                return;
+            }
+            let created = self.workspace.update(cx, |ws, cx| {
+                ws.tool = Tool::Select;
+                cx.notify();
+                ws.add_timing_duration(lane, from, to, start.y)
+            });
+            // Its text is typed over at once.
+            self.edit_when_drawn = created;
+        } else if let Some(target) = self.timing_lane_at(end) {
+            self.update_workspace(cx, |ws| {
+                ws.connect_timing(tool, lane, target, from, to);
+                ws.tool = Tool::Select;
+            });
+        }
+        cx.notify();
+    }
+
     fn on_left_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_edit(cx);
         self.focus_handle.focus(window, cx);
@@ -1081,6 +1201,12 @@ impl DiagramCanvas {
             cx.notify();
             return;
         }
+        // The second click of a message or duration constraint on a timing diagram ends it.
+        if let Some(Drag::TimingLine { tool, lane, start, .. }) = self.drag.clone() {
+            self.drag = None;
+            self.finish_timing_line(tool, lane, start, p, cx);
+            return;
+        }
         let (tool, selection) = {
             let ws = self.workspace.read(cx);
             (ws.tool, ws.selection.clone())
@@ -1088,6 +1214,25 @@ impl DiagramCanvas {
         let extend = ev.modifiers.shift || ev.modifiers.control;
 
         match tool {
+            // On a timing diagram, messages and duration constraints are drawn on the lanes,
+            // a time constraint goes where a lane is clicked.
+            Tool::Edge(edge_tool) if self.timing.is_some() && edge_tool != EdgeTool::NoteAnchor => {
+                self.drag = None;
+                if let Some(lane) = self.timing_lane_at(p) {
+                    if edge_tool == EdgeTool::TimeConstraint {
+                        let at = self.timing_time_at(p.x);
+                        let created = self.workspace.update(cx, |ws, cx| {
+                            ws.tool = Tool::Select;
+                            cx.notify();
+                            ws.add_timing_time(lane, at)
+                        });
+                        self.edit_when_drawn = created;
+                    } else {
+                        self.drag =
+                            Some(Drag::TimingLine { tool: edge_tool, lane, start: p, current: p });
+                    }
+                }
+            }
             Tool::Node(node_tool) => {
                 // A port goes where it is clicked, on the border there.
                 let origin = match node_tool {
@@ -1135,6 +1280,33 @@ impl DiagramCanvas {
                 let start = snap_point(p);
                 self.drag = Some(Drag::FreeLine { start, current: start });
             }
+            // A subtopic of the topic clicked, else a floating topic; its text is edited at once.
+            Tool::Topic => {
+                let parent = self.topic_at(p, cx);
+                let created = self.workspace.update(cx, |ws, cx| {
+                    ws.tool = Tool::Select;
+                    cx.notify();
+                    match parent {
+                        Some(parent) => ws.add_subtopic(parent),
+                        None => ws.add_floating_topic(snap_point(p)),
+                    }
+                });
+                self.edit_when_drawn = created;
+                cx.notify();
+            }
+            Tool::TopicLink => match (self.drag.clone(), self.topic_at(p, cx)) {
+                (Some(Drag::Connect { source, .. }), Some(target)) => {
+                    self.drag = None;
+                    self.update_workspace(cx, |ws| {
+                        ws.link_topics(source, target);
+                        ws.tool = Tool::Select;
+                    });
+                }
+                (_, Some(source)) => {
+                    self.drag = Some(Drag::Connect { source, start: p, current: p });
+                }
+                _ => self.drag = None,
+            },
             // Found and lost messages have one lifeline: a click on it draws them. A time
             // constraint has one message.
             Tool::Edge(
@@ -1175,6 +1347,18 @@ impl DiagramCanvas {
                     )
                 {
                     self.open_end_editor(hit, window, cx);
+                    return;
+                }
+                // On a state row of a timing diagram's lane, a double click puts the lifeline
+                // into that state from the tick there on; with Shift its line moves from there
+                // gradually to the next change.
+                if ev.click_count == 2
+                    && let Some((lifeline, tick, state)) = self.timing_cell(p)
+                {
+                    let gradual = ev.modifiers.shift;
+                    self.update_workspace(cx, |ws| {
+                        ws.set_timing_state(lifeline, tick, Some(state), gradual);
+                    });
                     return;
                 }
                 if ev.click_count == 2 && self.start_edit_at(p, window, cx) {
@@ -1267,8 +1451,12 @@ impl DiagramCanvas {
                         let reorder = self.reorderable(id, cx).filter(|_| selected && !extend);
                         if let Some(element) = reorder {
                             self.drag = Some(Drag::Reorder { element, start: p, current: p });
-                        } else if (self.scene.node(id).is_some() || self.is_free_line(id, cx))
+                        } else if (self.scene.node(id).is_some()
+                            || self.is_free_line(id, cx)
+                            || self.is_timing_message(id))
                             && selected
+                            // The rows of a table stay where the table puts them.
+                            && !self.workspace.read(cx).active_is_derived()
                         {
                             let reselect =
                                 (already && !extend && selection.len() > 1).then_some(id);
@@ -1844,7 +2032,21 @@ impl DiagramCanvas {
             })
         };
         let reading = canvas.read(cx).workspace.read(cx).cardinality_reading();
+        let timing = {
+            let this = canvas.read(cx);
+            this.right_click.and_then(|p| this.timing_menu(p, cx))
+        };
         let mut menu = menu.action_context(focus);
+        if let Some(timing) = timing {
+            menu = Self::timing_entries(menu, timing, window, cx);
+        }
+        if canvas.read(cx).workspace.read(cx).selected_topic().is_some() {
+            menu = menu
+                .menu(t!("menu.add_subtopic"), Box::new(AddSubtopic))
+                .menu(t!("menu.add_sibling_topic"), Box::new(AddSiblingTopic))
+                .menu(t!("menu.toggle_fold"), Box::new(ToggleFold))
+                .separator();
+        }
         if er_owner {
             menu = menu.menu(t!("menu.add_attribute"), Box::new(AddAttribute)).separator();
         }
@@ -1968,6 +2170,53 @@ impl DiagramCanvas {
             .menu(t!("menu.select_all"), Box::new(SelectAll))
     }
 
+    /// The context menu's entries on a timing diagram: on a lane, the states to put its
+    /// lifeline into from the tick clicked on; anywhere, inserting and removing ticks.
+    fn timing_entries(
+        mut menu: PopupMenu,
+        timing: TimingMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        if let Some(cell) = timing.cell {
+            let (lifeline, tick, current) = (cell.lifeline, cell.tick, cell.current);
+            let states = Rc::new(cell.states);
+            for (key, continuous) in
+                [("menu.set_state", false), ("menu.set_state_continuous", true)]
+            {
+                if states.is_empty() {
+                    break;
+                }
+                let states = states.clone();
+                menu = menu.submenu(t!(key), window, cx, move |menu, _, _| {
+                    states.iter().enumerate().fold(menu, |menu, (i, name)| {
+                        let state = Some(i as u32);
+                        let action = SetTimingState { lifeline, tick, state, continuous };
+                        let checked = !continuous && current == state;
+                        menu.menu_with_check(name.clone(), checked, Box::new(action))
+                    })
+                });
+            }
+            if cell.changes {
+                let action = SetTimingState { lifeline, tick, state: None, continuous: false };
+                menu = menu.menu(t!("menu.clear_state"), Box::new(action));
+            }
+            if !states.is_empty() || cell.changes {
+                menu = menu.separator();
+            }
+        }
+        menu = match timing.tick {
+            Some(index) => menu
+                .menu(t!("menu.insert_tick"), Box::new(EditTick { index, remove: false }))
+                .menu(t!("menu.remove_tick"), Box::new(EditTick { index, remove: true })),
+            None => {
+                let index = timing.ticks;
+                menu.menu(t!("menu.append_tick"), Box::new(EditTick { index, remove: false }))
+            }
+        };
+        menu.separator()
+    }
+
     fn on_middle_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_handle.focus(window, cx);
         self.drag = Some(Drag::Pan { last: ev.position });
@@ -2008,7 +2257,8 @@ impl DiagramCanvas {
             | Drag::ConstraintLabel { current, .. }
             | Drag::LineConstraint { current, .. }
             | Drag::KeywordLabel { current, .. }
-            | Drag::HandleLine { current, .. } => *current = p,
+            | Drag::HandleLine { current, .. }
+            | Drag::TimingLine { current, .. } => *current = p,
             Drag::RegionLine { current, .. }
             | Drag::FreeLine { current, .. }
             | Drag::LineEnd { current, .. }
@@ -2102,6 +2352,19 @@ impl DiagramCanvas {
                     }
                 });
             }
+            Some(Drag::Connect { source, start, current })
+                if self.workspace.read(cx).tool == Tool::TopicLink =>
+            {
+                match self.topic_at(p, cx) {
+                    Some(target) if target != source => self.update_workspace(cx, |ws| {
+                        ws.link_topics(source, target);
+                        ws.tool = Tool::Select;
+                    }),
+                    // Released on the source: wait for the second click.
+                    Some(_) => self.drag = Some(Drag::Connect { source, start, current }),
+                    None => {}
+                }
+            }
             Some(Drag::Connect { source, start, current }) => {
                 let tool = self.workspace.read(cx).tool;
                 let target = match tool {
@@ -2176,6 +2439,15 @@ impl DiagramCanvas {
                 self.update_workspace(cx, |ws| ws.move_region_line(presentation, index, offset));
             }
             Some(Drag::RightPan { start, panning: false, .. }) => self.open_context_menu(start, cx),
+            // Clicked without dragging: the next click ends it.
+            Some(Drag::TimingLine { tool, lane, start, current })
+                if start.distance(p) * self.zoom < CLICK_SLOP =>
+            {
+                self.drag = Some(Drag::TimingLine { tool, lane, start, current });
+            }
+            Some(Drag::TimingLine { tool, lane, start, .. }) => {
+                self.finish_timing_line(tool, lane, start, p, cx);
+            }
             _ => {}
         }
         cx.notify();
@@ -2238,7 +2510,7 @@ impl DiagramCanvas {
         // The rectangle of the row, and that of all rows of its text, for a text on several
         // lines.
         let (presentation, element, role, rect, whole) = match row {
-            Some((node, _)) if matches!(node.figure, Figure::Text) => {
+            Some((node, _)) if matches!(node.figure, Figure::Text | Figure::Topic { .. }) => {
                 let text = self.free_text(node.id, cx).unwrap_or_default();
                 let rect = node.rect;
                 self.workspace.update(cx, |ws, cx| {
@@ -2255,7 +2527,7 @@ impl DiagramCanvas {
                 } else {
                     row.rect
                 };
-                if row.role == RowRole::Slot {
+                if matches!(row.role, RowRole::Slot | RowRole::Crud) {
                     slot_of = node.element;
                 }
                 let whole = node
@@ -2308,6 +2580,15 @@ impl DiagramCanvas {
                 (r.text.clone(), true)
             }
             _ if role == RowRole::Member => (member_text(model, element), false),
+            // A CRUD cell's letters.
+            _ if role == RowRole::Crud => {
+                let function = slot_of.unwrap_or(element);
+                let access = umlcraft_notation::crud::accesses(model)
+                    .get(&(function, element))
+                    .copied()
+                    .unwrap_or_default();
+                (access.to_string(), false)
+            }
             // A slot shows as `name = value`; only the value is taken back.
             _ if role == RowRole::Slot => {
                 let value = slot_of
@@ -2339,6 +2620,11 @@ impl DiagramCanvas {
         {
             edit.requirement = Some(role);
         }
+        if let Some(edit) = &mut self.editing
+            && role == RowRole::Crud
+        {
+            edit.crud = true;
+        }
         true
     }
 
@@ -2346,7 +2632,8 @@ impl DiagramCanvas {
     fn free_text(&self, presentation: Id, cx: &App) -> Option<String> {
         let ws = self.workspace.read(cx);
         match &ws.doc.model().view(ws.active_diagram?)?.get(presentation)?.shape {
-            umlcraft_model::Shape::Text { text, .. } => Some(text.clone()),
+            umlcraft_model::Shape::Text { text, .. }
+            | umlcraft_model::Shape::Topic { text, .. } => Some(text.clone()),
             _ => None,
         }
     }
@@ -2414,6 +2701,7 @@ impl DiagramCanvas {
             new_member: None,
             end: None,
             requirement: None,
+            crud: false,
             editor: editor.0,
             _subscription: editor.1,
         });
@@ -2525,6 +2813,10 @@ impl DiagramCanvas {
             return;
         }
         let element = edit.element;
+        if let (true, Some(function)) = (edit.crud, edit.slot_of) {
+            self.update_workspace(cx, |ws| ws.set_crud(function, element, &text));
+            return;
+        }
         if let Some(role) = edit.requirement {
             let text_row = role == RowRole::RequirementText;
             self.update_workspace(cx, |ws| ws.set_requirement_field(element, text_row, &text));
@@ -2547,6 +2839,21 @@ impl DiagramCanvas {
             .on_action(cx.listener(|this, _: &ResetLineEnds, _, cx| {
                 let edges: Vec<Id> = this.selected_edges(cx).iter().map(|e| e.id).collect();
                 this.update_workspace(cx, |ws| ws.reset_line_ends(&edges));
+            }))
+            .on_action(cx.listener(|this, _: &AddSubtopic, _, cx| {
+                let Some(topic) = this.workspace.read(cx).selected_topic() else { return };
+                this.edit_when_drawn = this.workspace.update(cx, |ws, _| ws.add_subtopic(topic));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &AddSiblingTopic, _, cx| {
+                let Some(topic) = this.workspace.read(cx).selected_topic() else { return };
+                this.edit_when_drawn =
+                    this.workspace.update(cx, |ws, _| ws.add_sibling_topic(topic));
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFold, _, cx| {
+                let Some(topic) = this.workspace.read(cx).selected_topic() else { return };
+                this.update_workspace(cx, |ws| ws.update_topic(topic, |f, _, _| *f = !*f));
             }))
             .on_action(cx.listener(|this, _: &AddAttribute, window, cx| {
                 this.add_member_row(Compartment::Attributes, window, cx)
@@ -2594,6 +2901,20 @@ impl DiagramCanvas {
             }))
             .on_action(cx.listener(|this, a: &SetMemberType, _, cx| {
                 this.update_workspace(cx, |ws| ws.set_member_type(a.member, a.type_ref.clone()));
+            }))
+            .on_action(cx.listener(|this, a: &SetTimingState, _, cx| {
+                let a = a.clone();
+                this.update_workspace(cx, |ws| {
+                    ws.set_timing_state(a.lifeline, a.tick, a.state, a.continuous);
+                });
+            }))
+            .on_action(cx.listener(|this, a: &EditTick, _, cx| {
+                let a = a.clone();
+                this.update_workspace(cx, |ws| {
+                    if let Some(diagram) = ws.active_timing() {
+                        ws.edit_tick(diagram, a.index, a.remove);
+                    }
+                });
             }))
             .on_action(cx.listener(|this, a: &SetAssociationEnd, _, cx| {
                 this.update_workspace(cx, |ws| {
@@ -3028,9 +3349,11 @@ impl Painter<'_> {
     /// Paints a node's outline and its rows, except the row being edited in place.
     fn node(&mut self, node: &NodeShape, editing: Option<Id>) {
         self.node_fill = self.own_fill(node.fill);
+        self.edge_line = self.own_line(node.stroke);
         for primitive in draw::figure(node) {
             self.primitive(&primitive);
         }
+        self.edge_line = None;
         // The rows' own colors keep their contrast to the node's own fill.
         if !draw::rows_on_backdrop(node) {
             for row in &node.rows {
@@ -3233,6 +3556,15 @@ impl Render for DiagramCanvas {
         // A scene with a drag preview is not the plain one of this key.
         self.scene_key = if self.drag.is_none() { key } else { None };
         self.scene = scene.clone();
+        if !reuse {
+            let ws = self.workspace.read(cx);
+            let measure = FontMeasure::new(window, self.display);
+            self.timing = ws
+                .active_timing()
+                .filter(|_| structogram.is_none())
+                .and_then(|d| TimingLayout::of(ws.doc.model(), d, &measure))
+                .map(Rc::new);
+        }
         // After a member typed into an empty row, the next empty row opens below it.
         if let Some((node, compartment)) = self.new_member_when_drawn.take()
             && let Some(hit) = scene::compartment_of(&scene, node, compartment)
@@ -3242,9 +3574,9 @@ impl Render for DiagramCanvas {
         // A row just added from the context menu is edited as soon as it is drawn.
         if let Some(element) = self.edit_when_drawn.take() {
             let row = scene.nodes.iter().flat_map(|n| &n.rows).find(|r| r.element == Some(element));
-            let text = scene
-                .node(element)
-                .filter(|n| matches!(n.figure, Figure::Text | Figure::ErAttribute { .. }));
+            let text = scene.node(element).filter(|n| {
+                matches!(n.figure, Figure::Text | Figure::Topic { .. } | Figure::ErAttribute { .. })
+            });
             if let Some(at) = row.map(|r| r.rect.center()).or(text.map(|n| n.rect.center())) {
                 cx.defer_in(window, move |this, window, cx| {
                     this.select_when_drawn = true;
@@ -3597,6 +3929,16 @@ impl Render for DiagramCanvas {
                                         .map_or(*start, |n| scene::border_point(n.rect, *current));
                                     let s = p.c.selection;
                                     p.line(&[from, *current], 1.5, s, LineStyle::Dashed);
+                                }
+                                Some(Drag::TimingLine { tool, start, current, .. }) => {
+                                    // A duration constraint runs along its lane.
+                                    let end = if *tool == EdgeTool::DurationConstraint {
+                                        MPoint::new(current.x, start.y)
+                                    } else {
+                                        *current
+                                    };
+                                    let s = p.c.selection;
+                                    p.line(&[*start, end], 1.5, s, LineStyle::Dashed);
                                 }
                                 Some(Drag::Connect { source, current, .. }) => {
                                     if let Some(node) = scene.node(*source) {

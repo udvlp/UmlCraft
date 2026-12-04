@@ -384,14 +384,14 @@ fn files_nested_too_deep_are_refused() {
 /// A file of the previous version loads and is written as the current version, with nothing
 /// else changed.
 #[test]
-fn a_version_7_file_loads_unchanged() {
+fn a_version_8_file_loads_unchanged() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/order-system-v7.ucraft");
-    let v7 = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-    let (model, version) = from_str_versioned(&v7).unwrap();
-    assert_eq!(version, 7);
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/order-system-v8.ucraft");
+    let v8 = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+    let (model, version) = from_str_versioned(&v8).unwrap();
+    assert_eq!(version, 8);
     let current =
-        v7.replacen("\"formatVersion\": 7,", &format!("\"formatVersion\": {FORMAT_VERSION},"), 1);
+        v8.replacen("\"formatVersion\": 8,", &format!("\"formatVersion\": {FORMAT_VERSION},"), 1);
     assert_eq!(to_string(&model), current);
 }
 

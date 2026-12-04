@@ -330,10 +330,24 @@ fn packages(model: &Model) -> BTreeSet<String> {
         .collect()
 }
 
+/// Whether `id` lies in (or is) an interaction shown on a timing diagram, which the export
+/// drops with everything in it, as Astah's API cannot draw timing diagrams.
+fn in_timing_interaction(model: &Model, id: Id) -> bool {
+    std::iter::once(id).chain(model.ancestors(id)).any(|a| {
+        model.get(a).is_some_and(|e| matches!(e.kind(), ElementKind::Interaction))
+            && model.children(a).iter().any(|&c| {
+                model.get(c).and_then(|c| c.kind().as_diagram()) == Some(DiagramKind::Timing)
+            })
+    })
+}
+
 /// Named elements with their place in the ownership tree and their essentials.
 fn tree(model: &Model) -> BTreeSet<String> {
     let mut lines = BTreeSet::new();
     for e in model.elements() {
+        if in_timing_interaction(model, e.id()) {
+            continue;
+        }
         let detail = match e.kind() {
             ElementKind::Attribute(p) => format!(" : {}", type_text(model, &p.type_ref)),
             ElementKind::Operation(p) => format!("() : {}", type_text(model, &p.return_type)),
@@ -349,6 +363,20 @@ fn tree(model: &Model) -> BTreeSet<String> {
             ElementKind::Pseudostate(p) => format!(" {:?}", p.pseudostate),
             ElementKind::InternalTransition(p) => format!(" {}", p.label()),
             ElementKind::Region => String::new(),
+            // Astah's API cannot create data flow diagrams, requirement tables, CRUD matrices,
+            // traceability maps or timing diagrams; the export drops them.
+            ElementKind::Diagram(d)
+                if matches!(
+                    d.diagram,
+                    DiagramKind::DataFlow
+                        | DiagramKind::RequirementTable
+                        | DiagramKind::CrudMatrix
+                        | DiagramKind::TraceabilityMap
+                        | DiagramKind::Timing
+                ) =>
+            {
+                continue;
+            }
             // Astah's API creates every instance as an object; the classifier comes back.
             ElementKind::Instance(p) => {
                 format!(" : {}", p.classifier.map(|c| name(model, c)).unwrap_or_default())
@@ -476,6 +504,8 @@ fn diagram_contents(model: &Model) -> Contents {
         Some(DiagramKind::Class),
         Some(DiagramKind::UseCase),
         Some(DiagramKind::Activity),
+        // Flowcharts come back as activity diagrams with the same symbols.
+        Some(DiagramKind::Flowchart),
         Some(DiagramKind::StateMachine),
         // These come back as class diagrams, which the lines do not tell apart.
         Some(DiagramKind::Component),
@@ -556,6 +586,13 @@ fn diagram_contents(model: &Model) -> Contents {
                 Shape::Text { bounds, text } => {
                     format!("{}: text {text:?} at {:.0},{:.0}", d.name(), bounds.x, bounds.y)
                 }
+                Shape::Topic { text, .. } => format!("{}: topic {text:?}", d.name()),
+                // Timing diagrams are not exported, so none comes back.
+                Shape::TimingMessage { .. }
+                | Shape::TimingSpan { .. }
+                | Shape::TimingMark { .. } => {
+                    continue;
+                }
                 Shape::Line { from, to, dashed, start_arrow, end_arrow } => format!(
                     "{}: line {:.0},{:.0} → {:.0},{:.0} dashed {dashed} arrows {start_arrow} \
                      {end_arrow}",
@@ -569,6 +606,7 @@ fn diagram_contents(model: &Model) -> Contents {
                 Shape::Lifeline { .. }
                 | Shape::Activation { .. }
                 | Shape::Message { .. }
+                | Shape::Arrow { .. }
                 | Shape::Fragment { .. } => {
                     continue;
                 }
@@ -619,6 +657,7 @@ fn interactions(model: &Model) -> Vec<String> {
     let mut blocks: Vec<Vec<String>> = model
         .elements()
         .filter(|e| matches!(e.kind(), ElementKind::Interaction))
+        .filter(|e| !in_timing_interaction(model, e.id()))
         .map(|e| {
             let mut out = vec![format!("{} in {}", e.name(), path(model, e.id()))];
             walk(model, e.id(), 1, &mut out);
@@ -627,6 +666,62 @@ fn interactions(model: &Model) -> Vec<String> {
         .collect();
     blocks.sort();
     blocks.concat()
+}
+
+/// Mind maps: their topics depth first from the central topic and then the floating ones, each
+/// with its side, cloud and colors as drawn, then the links. Not where the topics stand, which
+/// follows from the tree, nor whether they are folded, which the API cannot set. Not the name
+/// either: Astah names a mind map like its central topic (see `tree`).
+fn mind_maps(model: &Model) -> BTreeSet<Vec<String>> {
+    use umlcraft_notation::mindmap::{CENTRAL_FILL, FLOATING_FILL, Tree};
+    let mut result = BTreeSet::new();
+    for d in model.elements().filter(|e| e.kind().as_diagram() == Some(DiagramKind::MindMap)) {
+        let view = model.view(d.id()).unwrap();
+        let tree = Tree::of(view);
+        let mut lines = Vec::new();
+        let central = tree.central();
+        let tops = central.into_iter().chain(
+            tree.topics().iter().filter(|t| t.is_top() && Some(t.id) != central).map(|t| t.id),
+        );
+        for top in tops {
+            let mut stack = vec![top];
+            while let Some(id) = stack.pop() {
+                let t = tree.get(id).unwrap();
+                let level = tree.level(id);
+                let mut line = format!("{}{:?}", "  ".repeat(level), t.text);
+                if t.is_top() {
+                    let fill = t.style.fill.unwrap_or(if t.floating {
+                        FLOATING_FILL
+                    } else {
+                        CENTRAL_FILL
+                    });
+                    let kind = if t.floating { "floating" } else { "central" };
+                    line +=
+                        &format!(" {kind} fill {fill} border {}", t.style.stroke.unwrap_or(fill));
+                } else if level == 1 {
+                    let side = if t.left { "left" } else { "right" };
+                    line += &format!(" {side} branch {}", tree.branch_color(id));
+                }
+                if t.boundary {
+                    line += " cloud";
+                }
+                if let Some(c) = t.style.font_color {
+                    line += &format!(" font {c}");
+                }
+                lines.push(line);
+                stack.extend(tree.children(id).iter().rev());
+            }
+        }
+        for p in view.presentations() {
+            if let Shape::Edge { source, target, .. } = p.shape
+                && let (Some(s), Some(t)) = (tree.get(source), tree.get(target))
+            {
+                lines.push(format!("link {:?} → {:?}", s.text, t.text));
+            }
+        }
+        result.insert(lines);
+    }
+    result
 }
 
 /// Exports `model` and imports the result again.
@@ -968,11 +1063,22 @@ fn round_trip_through_astah() {
     // Astah has no free-text types: the API turns type names into classes of the package.
     let mut expected = tree(original);
     expected.insert("Order System/domain/class Money".into());
+    // Astah names a mind map like its central topic.
+    let ideas = expected.iter().find(|l| l.ends_with("/diagram Ideas")).unwrap().clone();
+    expected.remove(&ideas);
+    expected.insert(ideas.replace("/diagram Ideas", "/diagram Shop"));
     expected.insert("Order System/domain/class String".into());
     pretty_assertions::assert_eq!(relationships(back), relationships(original));
     let shown = diagram_contents(back);
     let expected_shown = diagram_contents(original);
     pretty_assertions::assert_eq!(shown.lines, expected_shown.lines);
+    // A flowchart comes back as an activity diagram whose actions keep their symbols.
+    let chart =
+        back.elements().find(|e| e.name() == "Bill order" && e.kind().as_diagram().is_some());
+    let chart = chart.expect("the flowchart");
+    assert_eq!(chart.kind().as_diagram(), Some(DiagramKind::Activity));
+    let view = back.view(chart.id()).unwrap();
+    assert_eq!(view.presentations().iter().filter(|p| p.style.iconic).count(), 4);
     // Astah keeps UmlCraft's sizes, but may grow a node to fit its content (a use case with
     // extension points, for example). Instances it sizes by itself. A use case goes as wide as
     // UmlCraft draws it, which holds its extension points inside the ellipse.
@@ -996,9 +1102,100 @@ fn round_trip_through_astah() {
         }
     }
     pretty_assertions::assert_eq!(tree(back), expected);
+    pretty_assertions::assert_eq!(mind_maps(back), mind_maps(original));
     pretty_assertions::assert_eq!(interactions(back), interactions(original));
     // Astah keeps where lifelines and messages are.
     pretty_assertions::assert_eq!(sequence_geometry(back), sequence_geometry(original));
+}
+
+/// Mind maps go through Astah's mind map editor: the central topic under its own text, topics
+/// in order with their sides, line breaks, clouds and colors, floating topics with their
+/// branches, and links with the arrow where it was. Folding is left out (Astah folds only in its
+/// window), and an empty topic gets a space.
+#[test]
+fn mind_maps_through_astah() {
+    use umlcraft_notation::mindmap;
+    let (mut doc, _) = order_system();
+    let map = doc.model().elements().find(|e| e.name() == "Ideas").unwrap().id();
+    let topic = |doc: &Document, text: &str| {
+        let view = doc.model().view(map).unwrap();
+        let found = view
+            .presentations()
+            .iter()
+            .find(|p| matches!(&p.shape, Shape::Topic { text: t, .. } if t == text));
+        found.unwrap().id
+    };
+    let (central, payment) = (topic(&doc, "Shop"), topic(&doc, "Payment"));
+    let mut empty = None;
+    doc.edit("mind map", |tx| {
+        tx.update_presentation(map, central, |p| {
+            p.style.fill = Some(Color::rgb(0xFF, 0xCC, 0x00))
+        })?;
+        let card = mindmap::add_topic(tx, map, payment, "Credit\ncard", None, None)?;
+        mindmap::add_topic(tx, map, card, "Visa", None, None)?;
+        mindmap::add_topic(tx, map, card, "Amex", None, None)?;
+        tx.update_presentation(map, card, |p| {
+            if let Shape::Topic { folded, .. } = &mut p.shape {
+                *folded = true;
+            }
+        })?;
+        empty = Some(mindmap::add_topic(tx, map, payment, "", None, None)?);
+        // A main topic without a color of its own takes one by its place.
+        let returns = mindmap::add_topic(tx, map, central, "Returns", None, Some(false))?;
+        tx.update_presentation(map, returns, |p| {
+            p.style.stroke = None;
+            p.style.font_color = Some(Color::rgb(0xCC, 0x00, 0x00));
+        })?;
+        let refund = mindmap::add_topic(tx, map, returns, "Refund", None, None)?;
+        tx.update_presentation(map, refund, |p| {
+            if let Shape::Topic { boundary, .. } = &mut p.shape {
+                *boundary = true;
+            }
+        })?;
+        let later = mindmap::add_floating(tx, map, "Later", Point::new(600.0, 400.0))?;
+        let apps = mindmap::add_topic(tx, map, later, "Apps", None, Some(true))?;
+        mindmap::add_topic(tx, map, later, "Vouchers", None, Some(false))?;
+        mindmap::add_topic(tx, map, apps, "iOS", None, None)?;
+        mindmap::link(tx, map, apps, payment)?;
+        mindmap::tidy(tx, map, &ApproxMeasure)
+    })
+    .unwrap();
+    let Some((back, report)) = through_astah_reporting(doc.model(), "mindmap") else { return };
+    assert_eq!(report.dropped.get("foldedTopic"), Some(&1), "{:?}", report.dropped);
+    assert_eq!(report.dropped.get("renamed"), Some(&1), "{:?}", report.dropped);
+    // Astah keeps the diagram's name and the central topic's text the same: the drawing wins.
+    assert_eq!(report.dropped.get("mindMapName"), Some(&1), "{:?}", report.dropped);
+    assert!(!report.dropped.contains_key("mindMap"), "{:?}", report.dropped);
+    let named = back.elements().find(|e| e.kind().as_diagram() == Some(DiagramKind::MindMap));
+    assert_eq!(named.unwrap().name(), "Shop");
+    // The empty topic comes back with the space Astah took instead.
+    doc.edit("space", |tx| {
+        tx.update_presentation(map, empty.unwrap(), |p| {
+            if let Shape::Topic { text, .. } = &mut p.shape {
+                *text = " ".into();
+            }
+        })
+    })
+    .unwrap();
+    pretty_assertions::assert_eq!(mind_maps(&back), mind_maps(doc.model()));
+    // The floating topic keeps its place beside the central one.
+    let place = |model: &Model, text: &str| {
+        let d = model.elements().find(|e| e.kind().as_diagram() == Some(DiagramKind::MindMap));
+        let view = model.view(d.unwrap().id()).unwrap();
+        view.presentations()
+            .iter()
+            .find_map(|p| match &p.shape {
+                Shape::Topic { text: t, bounds, .. } if t == text => Some(*bounds),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let offset = |model: &Model| {
+        let (shop, later) = (place(model, "Shop"), place(model, "Later"));
+        (later.x - shop.x, later.y - shop.y)
+    };
+    let (want, got) = (offset(doc.model()), offset(&back));
+    assert!((want.0 - got.0).abs() < 1.0 && (want.1 - got.1).abs() < 1.0, "{got:?}, not {want:?}");
 }
 
 #[test]
@@ -1049,7 +1246,7 @@ fn display_settings_through_astah() {
     let sequence = back
         .elements()
         .find_map(|e| match e.kind() {
-            ElementKind::Diagram(p) if p.diagram == DiagramKind::Sequence => Some(*p),
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::Sequence => Some(p.clone()),
             _ => None,
         })
         .unwrap();

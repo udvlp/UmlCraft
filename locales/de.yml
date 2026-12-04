@@ -85,6 +85,8 @@ ribbon:
     chen: Chen
     ie: IE (Krähenfuß)
     idef1x: IDEF1X
+    demarco: DeMarco
+    gane_sarson: Gane/Sarson
   light: Hell
   dark: Dunkel
   copy_as_image: Als Bild kopieren
@@ -126,6 +128,15 @@ menu:
   delete_operation: Operation löschen
   delete_literal: Literal löschen
   add_attribute: Attribut hinzufügen
+  add_subtopic: Unterthema hinzufügen
+  add_sibling_topic: Thema danach hinzufügen
+  set_state: Zustand ab hier
+  set_state_continuous: Ab hier allmählich wechseln zu
+  clear_state: Zustandswechsel hier entfernen
+  insert_tick: Zeitpunkt davor einfügen
+  append_tick: Zeitpunkt am Ende anfügen
+  remove_tick: Zeitpunkt entfernen
+  toggle_fold: Auf- oder zuklappen
   add_operation: Operation hinzufügen
   add_literal: Literal hinzufügen
   add_extension_point: Erweiterungspunkt hinzufügen
@@ -202,6 +213,8 @@ tool:
   transition: Transition
   text: Text
   line: Linie
+  topic: Thema
+  topicLink: Verweis
   component: Komponente
   artifact: Artefakt
   node: Knoten
@@ -255,8 +268,35 @@ tool:
   verify: Prüft
   refine: Verfeinert
   trace: Verfolgt
+  flowProcess: Verarbeitung
+  flowPredefinedProcess: Vordefinierter Prozess
+  flowManualOperation: Manuelle Verarbeitung
+  flowPreparation: Vorbereitung
+  flowServer: Server
+  flowMachine: Rechner
+  flowData: Daten
+  flowStoredData: Gespeicherte Daten
+  flowInternalStorage: Interner Speicher
+  flowSequentialStorage: Sequenzieller Speicher
+  flowDisk: Magnetplatte
+  flowDatabase: Datenbank
+  flowDocument: Dokument
+  flowManualInput: Manuelle Eingabe
+  flowCard: Karte
+  flowDisplay: Anzeige
+  flowDecision: Verzweigung
+  flowLoopStart: Schleifenbeginn
+  flowLoopEnd: Schleifenende
+  flowOffPageConnector: Seitenverbinder
+  dfdProcess: Prozess
+  externalEntity: Externe Entität
+  dataStore: Datenspeicher
+  dfdAnchor: Anker
+  dataFlow: Datenfluss
 tool_tip:
   associationClass: "Eine Assoziation mit eigener Klasse: von einer Klasse zur anderen ziehen. Die Klasse hängt mit einer gestrichelten Linie an der Mitte der Linie"
+  topic: "Ein Klick auf ein Thema legt ein Unterthema an, einer auf die leere Fläche ein freies Thema. Einfg fügt dem gewählten Thema ein Unterthema an, Eingabe eines danach, Leertaste klappt es zu"
+  topicLink: "Ein Verweis von einem Thema auf ein anderes: vom ersten Thema zum zweiten ziehen"
   inputPin: "Ein Eingabe-Pin: auf oder nahe eine Aktion klicken. Er gehört zur Aktion und bleibt an ihrem Rand"
   outputPin: "Ein Ausgabe-Pin: auf oder nahe eine Aktion klicken. Er gehört zur Aktion und bleibt an ihrem Rand"
   activityParameter: "Eine Ein- oder Ausgabe der ganzen Aktivität: nahe den Rand des Rahmens klicken. Ohne Rahmen bekommt das Diagramm einen"
@@ -269,6 +309,12 @@ tool_tip:
   termination: "Beendet eine Lebenslinie mit einem Kreuz: auf die Lebenslinie klicken. Darunter sind keine Nachrichten mehr möglich"
   durationConstraint: "Wie lange es von einer Nachricht zu einer anderen dauern darf: von der ersten Nachricht zur zweiten ziehen"
   timeConstraint: "Wann eine Nachricht ankommen darf: auf die Nachricht klicken"
+  timing_lifeline: "Eine Bahn für eine neue Lebenslinie: ins Diagramm klicken"
+  timing_message: "Von der sendenden Bahn zum Sendezeitpunkt zur empfangenden Bahn zum Ankunftszeitpunkt ziehen"
+  timing_asyncMessage: "Von der sendenden Bahn zum Sendezeitpunkt zur empfangenden Bahn zum Ankunftszeitpunkt ziehen"
+  timing_reply: "Von der antwortenden Bahn zum Sendezeitpunkt zur empfangenden Bahn zum Ankunftszeitpunkt ziehen"
+  timing_durationConstraint: "Wie lange etwas dauern darf: auf einer Bahn vom Anfang bis zum Ende ziehen"
+  timing_timeConstraint: "Wann etwas geschehen darf: auf einer Bahn an diesem Zeitpunkt klicken"
   constraint: "Eine Einschränkung zwischen zwei Assoziationen, zunächst {xor} (ein Objekt nimmt an einer teil, nie an beiden): von der Linie der einen Assoziation zur Linie der anderen ziehen"
   foundMessage: "Eine Nachricht von außerhalb des Diagramms, etwa der erste Aufruf einer Sequenz: auf die Lebenslinie klicken, die sie empfängt. Den Punkt ziehen ändert Länge und Seite"
   lostMessage: "Eine Nachricht, deren Empfänger das Diagramm nicht zeigt, zunächst eine Antwort: auf die Lebenslinie klicken, die sie sendet. Den Punkt ziehen ändert Länge und Seite"
@@ -293,6 +339,33 @@ tool_tip:
   verify: "Von einem Testfall zu der Anforderung ziehen, die er prüft"
   refine: "Von dem, was eine Anforderung genauer fasst (Anwendungsfall, Aktivität …), zur Anforderung ziehen"
   trace: "Von einer Anforderung zu einer anderen ziehen, auf die sie zurückgeht"
+  flowProcess: "Ein Schritt des Programms oder Ablaufs"
+  flowPredefinedProcess: "Ein anderswo beschriebener Schritt, etwa ein Unterprogramm"
+  flowManualOperation: "Ein Schritt, der von Hand erledigt wird"
+  flowPreparation: "Vorbereitung für die folgenden Schritte"
+  flowServer: "Ein Server, den der Ablauf nutzt"
+  flowMachine: "Ein Rechner, auf dem der Ablauf läuft"
+  flowData: "Daten, die hinein- oder hinausgehen"
+  flowStoredData: "Für später gespeicherte Daten"
+  flowInternalStorage: "Daten im Arbeitsspeicher"
+  flowSequentialStorage: "Daten auf Band, der Reihe nach gelesen"
+  flowDisk: "Daten auf einer Magnetplatte"
+  flowDatabase: "Daten in einer Datenbank"
+  flowDocument: "Ein Dokument, das hinein- oder hinausgeht"
+  flowManualInput: "Von Hand eingegebene Daten"
+  flowCard: "Eine Lochkarte"
+  flowDisplay: "Ausgabe auf dem Bildschirm"
+  flowDecision: "Eine Frage, deren Antworten in verschiedene Richtungen führen"
+  flowLoopStart: "Der Beginn einer Schleife mit ihrer Bedingung"
+  flowLoopEnd: "Das Ende einer Schleife"
+  flowOffPageConnector: "Setzt das Diagramm auf einer anderen Seite fort"
+  dfdProcess: "Ein Prozess: was mit den Daten geschieht. Seine Nummer steht in den Eigenschaften"
+  externalEntity: "Jemand oder etwas außerhalb des Systems, von dem Daten kommen oder zu dem sie gehen"
+  dataStore: "Daten, die aufbewahrt werden. Ein zweites Mal im Diagramm gezeigt, ist er als Kopie markiert"
+  dfdAnchor: "Wo ein Fluss dieses Diagramm zu dem Prozess verlässt, den es verfeinert"
+  dataFlow: "Von der Herkunft der Daten zu ihrem Ziel ziehen; ein Ende ist ein Prozess. Der Name sind die Daten"
+  notation_demarco: "Prozesse als Kreise, Datenspeicher zwischen zwei Linien"
+  notation_gane_sarson: "Prozesse als abgerundete Kästen mit Nummer und Ausführendem, Datenspeicher rechts offen"
 diagram:
   class: Klassendiagramm
   object: Objektdiagramm
@@ -305,6 +378,14 @@ diagram:
   compositeStructure: Kompositionsstrukturdiagramm
   entityRelationship: ER-Diagramm
   requirement: Anforderungsdiagramm
+  flowchart: Flussdiagramm
+  communication: Kommunikationsdiagramm
+  dataFlow: Datenflussdiagramm
+  requirementTable: Anforderungstabelle
+  crudMatrix: CRUD-Matrix
+  mindMap: Mindmap
+  traceabilityMap: Traceability-Map
+  timing: Timing-Diagramm
 panel:
   model: Modell
   properties: Eigenschaften
@@ -483,6 +564,46 @@ prop:
   er_action_no_action: NO ACTION
   identifier: Kennung
   requirement_text: Text
+  dfd_operation: Ausführender
+  dfd_detail: Verfeinerung
+  dfd_no_detail: keine
+  both_ways: In beide Richtungen
+  table_show_id: ID zeigen
+  table_show_name: Name zeigen
+  table_show_text: Text zeigen
+  table_order: Reihenfolge
+  table_order_structure: Wie im Modell
+  table_order_id_ascending: ID aufsteigend
+  table_order_id_descending: ID absteigend
+  table_order_name_ascending: Name aufsteigend
+  table_order_name_descending: Name absteigend
+  table_order_text_ascending: Text aufsteigend
+  table_order_text_descending: Text absteigend
+  table_subpackages: Unterpakete einbeziehen
+  table_levels: Verschachtelte Ebenen
+  table_levels_all: Alle
+  crud_row_groups: Zeilen nach Diagramm gruppieren
+  crud_column_groups: Spalten nach Diagramm gruppieren
+  crud_row_totals: Summenzeile
+  crud_column_totals: Summenspalte
+  crud_process_ids: Prozessnummern
+  crud_hint: "Diagramme, Anwendungsfälle, Prozesse, Entitäten oder Klassen aus dem Modellbaum auf die Matrix ziehen; Doppelklick auf eine Zelle, um ihre Buchstaben (C, R, U, D) einzugeben"
+  topic_folded: Unterthemen zugeklappt
+  topic_cloud: Wolke darum
+  topic_left: Links vom zentralen Thema
+  trace_root: Beginnt bei
+  trace_depth: Schritte
+  trace_targets: Wovon es abhängt (links)
+  trace_sources: Was davon abhängt (rechts)
+  trace_diagrams: Eigene Diagramme
+  trace_hint: "Ein Element aus dem Modellbaum auf die Map ziehen, damit sie dort beginnt"
+  timing_states: Zustände (einer pro Zeile, von oben nach unten)
+  timing_ticks: Zeitpunkte (durch Kommas oder Leerzeichen getrennt)
+  timing_unit: Einheit
+  timing_show_unit: Einheit hinter den Zahlen anzeigen
+  timing_hint: "Ein Doppelklick auf die Zeile eines Zustands in einer Bahn setzt ihn ab dem Zeitpunkt dort; mit Umschalt geht die Linie allmählich zum nächsten Wechsel über. Ein Rechtsklick auf eine Bahn bietet Zustände und Zeitpunkte an."
+  send_time: Gesendet bei (Zeitpunkt)
+  receive_time: Empfangen bei (Zeitpunkt)
 template_kind:
   type: Typ
   value: Wert
@@ -658,6 +779,15 @@ export_dropped:
   diagramFrame: Rahmen von Kompositionsstrukturdiagrammen
   sharedGeneralization: Gemeinsamer Stil von Generalisierungen (als getrennte Linien exportiert)
   socket: Sockets von Schnittstellen (Astah zeichnet sie nur an Ports)
+  flowchart: Flussdiagramme (als Aktivitätsdiagramme mit denselben Symbolen exportiert)
+  communication: Kommunikationsdiagramme (Astahs API kann sie nicht zeichnen)
+  dataFlow: Datenflussdiagramme (Astahs API kann sie nicht anlegen)
+  requirementTable: Anforderungstabellen (Astahs API kann sie nicht anlegen)
+  crudMatrix: CRUD-Matrizen (Astahs API kann sie nicht anlegen)
+  foldedTopic: Zugeklappte Themen in Mindmaps (aufgeklappt übernommen)
+  mindMapName: Mindmaps nach ihrem zentralen Thema benannt (Astah hält beide gleich)
+  traceabilityMap: Traceability-Maps (Astahs API kann sie nicht anlegen)
+  timing: Timing-Diagramme
   portOutsideHost: Ports, die nicht auf dem Rand einer Klasse oder eines Parts liegen
   partOutsideClass: Parts, die nicht in ihrer Klasse gezeichnet sind
 settings:
@@ -741,6 +871,8 @@ skipped:
   deep_method: Methoden, zu tief verschachtelt für ein Struktogramm
 new_name:
   systemBoundary: System
+  topic: Thema
+  floating_topic: Freies Thema
 kind:
   model: Projekt
   associationClass: Assoziationsklasse
@@ -795,6 +927,7 @@ kind:
   pseudostate: Pseudozustand
   transition: Transition
   text: Text
+  topic: Thema
   region: Region
   internalTransition: Interne Transition
   initialPseudostate: Startzustand
@@ -850,6 +983,32 @@ kind:
   constraint: Einschränkung
   requirement: Anforderung
   testCase: Testfall
+  flowProcess: Verarbeitung
+  flowPredefinedProcess: Vordefinierter Prozess
+  flowManualOperation: Manuelle Verarbeitung
+  flowPreparation: Vorbereitung
+  flowServer: Server
+  flowMachine: Rechner
+  flowData: Daten
+  flowStoredData: Gespeicherte Daten
+  flowInternalStorage: Interner Speicher
+  flowSequentialStorage: Sequenzieller Speicher
+  flowDisk: Magnetplatte
+  flowDatabase: Datenbank
+  flowDocument: Dokument
+  flowManualInput: Manuelle Eingabe
+  flowCard: Karte
+  flowDisplay: Anzeige
+  flowDecision: Verzweigung
+  flowLoopStart: Schleifenbeginn
+  flowLoopEnd: Schleifenende
+  flowOffPageConnector: Seitenverbinder
+  dfdProcess: Prozess
+  externalEntity: Externe Entität
+  dataStore: Datenspeicher
+  dfdAnchor: Anker
+  dataFlow: Datenfluss
+  crudAccess: CRUD-Zugriff
 error:
   pin_outside: Ein Pin gehört an eine Aktion. Auf oder nahe den Rand einer Aktion klicken.
   stub_outside: Ein Stummelzustand gehört in einen Unterautomatenzustand. In einen Unterautomatenzustand klicken.

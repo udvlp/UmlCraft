@@ -11,7 +11,7 @@ use umlcraft_model::{
 };
 
 use crate::scene::{self, TextMeasure};
-use crate::{autoroute, composite, er_layout, sequence_edit, state_edit};
+use crate::{autoroute, composite, er_layout, mindmap, sequence_edit, state_edit};
 
 /// An automatically sized box: where it is, its bounds, the size its content needs, and the
 /// content.
@@ -37,10 +37,12 @@ fn fitted_boxes(model: &Model, measure: &dyn TextMeasure) -> Vec<FittedBox> {
         .collect()
 }
 
-/// The texts of the duration and time constraints of all diagrams, by diagram and presentation.
+/// The texts of the duration and time constraints of all sequence diagrams, by diagram and
+/// presentation.
 fn constraint_texts(model: &Model) -> HashMap<(Id, Id), String> {
     model
         .views()
+        .filter(|&(diagram, _)| model.diagram_kind(diagram) == Some(DiagramKind::Sequence))
         .flat_map(|(diagram, view)| {
             view.presentations().iter().filter_map(move |p| {
                 let e = model.get(p.element?)?;
@@ -83,6 +85,7 @@ pub fn apply<R>(
     let routes = autoroute::snapshots(doc.model());
     let lifelines = sequence_edit::lifeline_centers(doc.model());
     let ports = composite::snapshots(doc.model());
+    let maps = mindmap::fingerprints(doc.model());
     let label = label.into();
     // Debug builds say what an edit broke, to catch it where it happens.
     #[cfg(debug_assertions)]
@@ -135,6 +138,10 @@ pub fn apply<R>(
         for diagram in sequences {
             sequence_edit::tidy(tx, diagram)?;
         }
+        // Topics of changed mind maps take the size of their text and their place in the tree.
+        mindmap::tidy_changed(tx, &maps, measure)?;
+        let timings = crate::timing::diagrams(tx.model());
+        crate::timing::tidy(tx, &timings, measure)?;
         autoroute::follow(tx, &routes)?;
         Ok(result)
     });
@@ -209,6 +216,8 @@ pub fn set_node_bounds(tx: &mut Tx<'_>, diagram: Id, nodes: &[(Id, Rect)]) -> Re
     er_layout::follow_nodes(tx, diagram, &before)?;
     match kind {
         Some(DiagramKind::Sequence) => sequence_edit::tidy(tx, diagram),
+        Some(DiagramKind::MindMap) => mindmap::after_drag(tx, diagram, nodes),
+        Some(DiagramKind::Timing) => crate::timing::after_drag(tx, diagram),
         Some(DiagramKind::StateMachine) => {
             let moved: Vec<Id> =
                 nodes.iter().map(|&(p, _)| p).filter(|p| !resized.contains(p)).collect();
@@ -225,8 +234,10 @@ pub fn set_node_bounds(tx: &mut Tx<'_>, diagram: Id, nodes: &[(Id, Rect)]) -> Re
 /// activity diagrams an activity, state machine diagrams a state machine.
 pub fn behavior_of(kind: DiagramKind) -> Option<ElementKind> {
     match kind {
-        DiagramKind::Sequence => Some(ElementKind::Interaction),
-        DiagramKind::Activity => Some(ElementKind::Activity),
+        DiagramKind::Sequence | DiagramKind::Communication | DiagramKind::Timing => {
+            Some(ElementKind::Interaction)
+        }
+        DiagramKind::Activity | DiagramKind::Flowchart => Some(ElementKind::Activity),
         DiagramKind::StateMachine => Some(ElementKind::StateMachine),
         DiagramKind::Class
         | DiagramKind::UseCase
@@ -234,7 +245,12 @@ pub fn behavior_of(kind: DiagramKind) -> Option<ElementKind> {
         | DiagramKind::Deployment
         | DiagramKind::CompositeStructure
         | DiagramKind::EntityRelationship
-        | DiagramKind::Requirement => None,
+        | DiagramKind::Requirement
+        | DiagramKind::DataFlow
+        | DiagramKind::RequirementTable
+        | DiagramKind::CrudMatrix
+        | DiagramKind::MindMap
+        | DiagramKind::TraceabilityMap => None,
     }
 }
 
@@ -245,12 +261,22 @@ pub fn create_diagram(tx: &mut Tx<'_>, owner: Id, kind: DiagramKind, name: &str)
     match behavior_of(kind) {
         Some(behavior) => {
             let behavior = tx.create(owner, ElementData::new(name, behavior))?;
-            tx.create(behavior, diagram)
+            let diagram = tx.create(behavior, diagram)?;
+            if kind == DiagramKind::Timing {
+                crate::timing::start(tx, diagram)?;
+            }
+            Ok(diagram)
         }
         // A requirement diagram starts with its frame, as in Astah and SysML.
         None if kind == DiagramKind::Requirement => {
             let diagram = tx.create(owner, diagram)?;
             tx.add_node(diagram, Some(diagram), REQUIREMENT_FRAME)?;
+            Ok(diagram)
+        }
+        // A mind map starts with its central topic, named like the diagram.
+        None if kind == DiagramKind::MindMap => {
+            let diagram = tx.create(owner, diagram)?;
+            mindmap::start(tx, diagram, name)?;
             Ok(diagram)
         }
         None => tx.create(owner, diagram),

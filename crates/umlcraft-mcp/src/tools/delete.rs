@@ -24,6 +24,10 @@ pub(super) fn delete_element(host: &mut dyn Host, args: &Value) -> Outcome {
         return Ok(Reply::json(json!({ "deleted": what })));
     }
     let shown = model.views().find_map(|(d, v)| v.get(id).map(|p| (d, p.element)));
+    let central = shown.and_then(|(d, _)| umlcraft_notation::mindmap::tree(model, d)?.central());
+    if central == Some(id) {
+        return Err("a mind map keeps its central topic; delete the diagram instead".into());
+    }
     match shown {
         Some((diagram, None)) => {
             change(host, "delete_element", |tx| {
@@ -41,6 +45,11 @@ pub(super) fn remove_from_diagram(host: &mut dyn Host, args: &Value) -> Outcome 
     let (diagram, _) = diagram_arg(host, args, "diagram")?;
     let model = host.document().model();
     let presentation = on_diagram(model, diagram, id_arg(args, "id")?)?;
+    if umlcraft_notation::mindmap::tree(model, diagram).and_then(|t| t.central())
+        == Some(presentation)
+    {
+        return Err("a mind map keeps its central topic; delete the diagram instead".into());
+    }
     change(host, "remove_from_diagram", |tx| {
         tx.remove_presentation(diagram, presentation)?;
         sequence_edit::tidy_all(tx)

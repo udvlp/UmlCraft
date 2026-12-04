@@ -17,7 +17,10 @@ pub(super) fn create_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
     if notation.is_some() && kind != DiagramKind::EntityRelationship {
         return Err("only ER diagrams take `notation`".into());
     }
+    update::check_trace_root(host.document().model(), args)?;
     set_diagram_settings(&mut ElementKind::diagram(kind), args)?;
+    let crud =
+        update::CrudChanges::parse(host.document().model(), &ElementKind::diagram(kind), args)?;
     let diagram = change_measured(host, "create_diagram", |tx, measure| {
         let diagram = if objects {
             edit::create_object_diagram(tx, owner, &name)?
@@ -29,15 +32,35 @@ pub(super) fn create_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
         if let Some(notation) = notation {
             er::set_notation(tx, diagram, notation, measure)?;
         }
+        if let Some(crud) = &crud {
+            crud.apply(tx, diagram)?;
+        }
         Ok(diagram)
     })?;
     host.show_diagram(diagram);
-    Ok(Reply::json(json!({ "diagram": diagram, "kind": key, "name": name })))
+    let mut reply = json!({ "diagram": diagram, "kind": key, "name": name });
+    // A mind map starts with its central topic, which its first topics branch off.
+    if let Some(central) =
+        umlcraft_notation::mindmap::tree(host.document().model(), diagram).and_then(|t| t.central())
+    {
+        reply["central"] = json!(central);
+    }
+    // A timing diagram starts with its time axis.
+    if let Some(p) = umlcraft_notation::timing::props(host.document().model(), diagram) {
+        reply["ticks"] = json!(p.ticks.iter().map(|t| t.label.as_str()).collect::<Vec<_>>());
+    }
+    Ok(Reply::json(reply))
 }
 
 pub(super) fn create_element(host: &mut dyn Host, args: &Value) -> Outcome {
     let (diagram, kind) = diagram_arg(host, args, "diagram")?;
+    if kind == DiagramKind::MindMap && opt_str(args, "tool") == Some("topic") {
+        return topics::create_topic(host, diagram, args);
+    }
     let tool = node_tool(host.document().model(), diagram, kind, str_arg(args, "tool")?)?;
+    if kind == DiagramKind::Timing && matches!(tool, NodeTool::Lifeline) {
+        return timing::create_lifeline(host, diagram, args);
+    }
     // A use case without a place goes into the system boundary, if there is one, which grows
     // to hold it: a script that makes the boundary and then its use cases gets them in it.
     let unplaced = opt_num(args, "x").is_none() && opt_num(args, "y").is_none();
@@ -244,7 +267,13 @@ pub(super) fn show_element(host: &mut dyn Host, args: &Value) -> Outcome {
 
 pub(super) fn connect(host: &mut dyn Host, args: &Value) -> Outcome {
     let (diagram, kind) = diagram_arg(host, args, "diagram")?;
+    if kind == DiagramKind::MindMap && opt_str(args, "tool") == Some("topicLink") {
+        return topics::link_topics(host, diagram, args);
+    }
     let tool = edge_tool(host.document().model(), diagram, kind, str_arg(args, "tool")?)?;
+    if kind == DiagramKind::Timing && tool != EdgeTool::NoteAnchor {
+        return timing::connect(host, diagram, tool, args);
+    }
     // A constraint between associations is drawn in braces; given with them, they go.
     let name = opt_str(args, "name").map(|n| match tool {
         EdgeTool::Constraint => unbraced(n),
@@ -283,7 +312,9 @@ pub(super) fn connect(host: &mut dyn Host, args: &Value) -> Outcome {
         _ => None,
     };
     let edge = change(host, "connect", |tx| {
-        let edge = if tool.message_sort().is_some() {
+        // Communication diagrams draw messages along links, without a place in a sequence.
+        let sequence = !umlcraft_notation::communication::is_communication(tx.model(), diagram);
+        let edge = if tool.message_sort().is_some() && sequence {
             // What a lifeline sends after it was called belongs to that call until it answers,
             // however far below the call it is drawn: a client gives the heights in the order
             // of the interaction, not to start new activations.

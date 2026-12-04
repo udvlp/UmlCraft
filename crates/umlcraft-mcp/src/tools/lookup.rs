@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 10] = [
+pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 18] = [
     ("class", DiagramKind::Class),
     ("use_case", DiagramKind::UseCase),
     ("sequence", DiagramKind::Sequence),
@@ -13,6 +13,31 @@ pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 10] = [
     ("composite_structure", DiagramKind::CompositeStructure),
     ("entity_relationship", DiagramKind::EntityRelationship),
     ("requirement", DiagramKind::Requirement),
+    ("flowchart", DiagramKind::Flowchart),
+    ("communication", DiagramKind::Communication),
+    ("data_flow", DiagramKind::DataFlow),
+    ("requirement_table", DiagramKind::RequirementTable),
+    ("crud_matrix", DiagramKind::CrudMatrix),
+    ("mind_map", DiagramKind::MindMap),
+    ("traceability_map", DiagramKind::TraceabilityMap),
+    ("timing", DiagramKind::Timing),
+];
+
+/// How requirement tables sort their rows, as `table_order` names them.
+pub(super) const TABLE_ORDERS: [(&str, umlcraft_model::TableOrder); 7] = [
+    ("structure", umlcraft_model::TableOrder::Structure),
+    ("id", umlcraft_model::TableOrder::IdAscending),
+    ("id_descending", umlcraft_model::TableOrder::IdDescending),
+    ("name", umlcraft_model::TableOrder::NameAscending),
+    ("name_descending", umlcraft_model::TableOrder::NameDescending),
+    ("text", umlcraft_model::TableOrder::TextAscending),
+    ("text_descending", umlcraft_model::TableOrder::TextDescending),
+];
+
+/// The notations of data flow diagrams, as `dfd_notation` names them.
+pub(super) const DFD_NOTATIONS: [(&str, umlcraft_model::DfdNotation); 2] = [
+    ("de_marco", umlcraft_model::DfdNotation::DeMarco),
+    ("gane_sarson", umlcraft_model::DfdNotation::GaneSarson),
 ];
 
 pub(super) fn diagram_key(kind: DiagramKind) -> &'static str {
@@ -119,6 +144,22 @@ pub(super) fn diagram_arg(
 pub(super) fn on_diagram(model: &Model, diagram: Id, id: Id) -> Result<Id, String> {
     let view = model.view(diagram).ok_or_else(|| format!("{diagram} is not a diagram"))?;
     if view.get(id).is_some() {
+        return Ok(id);
+    }
+    // The rows of a requirement table are the requirements themselves, the rows and columns
+    // of a CRUD matrix the elements on its axes.
+    let listed = match model.diagram_kind(diagram) {
+        Some(DiagramKind::RequirementTable) => {
+            umlcraft_notation::table::requirements(model, diagram).iter().any(|&(r, _)| r == id)
+        }
+        Some(DiagramKind::CrudMatrix) => umlcraft_notation::crud::props(model, diagram)
+            .is_some_and(|p| p.references().any(|r| r == id)),
+        Some(DiagramKind::TraceabilityMap) => {
+            umlcraft_notation::trace::entries(model, diagram).iter().any(|e| e.element == id)
+        }
+        _ => false,
+    };
+    if listed {
         return Ok(id);
     }
     let mut shown = view.presentations_of(id);

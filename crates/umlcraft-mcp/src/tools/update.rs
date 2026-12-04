@@ -9,6 +9,18 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
     let drawn_on = (!model.contains(id))
         .then(|| model.views().find_map(|(d, v)| v.get(id).map(|_| d)))
         .flatten();
+    let topic = drawn_on
+        .and_then(|d| model.view(d)?.get(id))
+        .is_some_and(|p| matches!(p.shape, Shape::Topic { .. }));
+    if let (Some(diagram), true) = (drawn_on, topic) {
+        return topics::update_topic(host, diagram, id, args);
+    }
+    // A message or constraint of a timing diagram changes through its element.
+    if let Some(element) = drawn_on.and_then(|_| timing::is_timed(model, id)) {
+        let mut args = args.clone();
+        args["id"] = json!(element.to_string());
+        return update_element(host, &args);
+    }
     if let Some(diagram) = drawn_on {
         let keys = args.as_object().into_iter().flat_map(|a| a.keys().map(String::as_str));
         let other =
@@ -97,6 +109,7 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
     }
     let mut settings = kind.clone();
     set_properties(model, &mut settings, args)?;
+    check_trace_root(model, args)?;
     set_diagram_settings(&mut settings, args)?;
     uml::set_ends(&mut settings, args)?;
     if let Some(classifier) = uml::classifier(model, args)? {
@@ -160,6 +173,7 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
         match &mut settings {
             ElementKind::Requirement(p) => p.identifier = identifier,
             ElementKind::TestCase(p) => p.identifier = identifier,
+            ElementKind::DfdProcess(p) => p.identifier = identifier,
             _ => return Err(format!("a {} has no `identifier`", kind.type_name())),
         }
     }
@@ -240,6 +254,8 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
     // multiplicity, return type), and `settings`, taken before, would undo that.
     let kind_changed = settings != kind;
     let sequences = sequences_near(model, id);
+    let crud_changes = CrudChanges::parse(model, &kind, args)?;
+    let timing_changes = timing::Changes::parse(model, id, &kind, args)?;
     change_measured(host, "update_element", |tx, measure| {
         if let Some(n) = regions {
             let diagram = shown.first().map(|&(d, _)| d);
@@ -321,6 +337,12 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
         if let (Some(route), Some((diagram, line))) = (&route, routed) {
             route.apply(tx, diagram, line)?;
         }
+        if let Some(changes) = &crud_changes {
+            changes.apply(tx, id)?;
+        }
+        if let Some(changes) = &timing_changes {
+            changes.apply(tx)?;
+        }
         // As `tidy_all` does: a diagram that cannot be tidied stays as it was.
         for &diagram in &sequences {
             let _ = tx.attempt(|tx| sequence_edit::tidy(tx, diagram));
@@ -339,6 +361,20 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
             reply["text"] = json!(p.text);
         }
         Some(ElementKind::TestCase(p)) => reply["identifier"] = json!(p.identifier),
+        Some(ElementKind::DfdProcess(p)) => {
+            reply["identifier"] = json!(p.identifier);
+            reply["operation"] = json!(p.operation);
+            reply["detail"] = json!(p.detail);
+        }
+        Some(ElementKind::DataFlow(p)) => reply["both_ways"] = json!(p.both_ways),
+        Some(ElementKind::Lifeline(_))
+        | Some(ElementKind::Message(_))
+        | Some(ElementKind::DurationConstraint(_))
+        | Some(ElementKind::TimeConstraint(_))
+            if timing_changes.is_some() =>
+        {
+            timing::describe_element(model, id, &mut reply);
+        }
         Some(ElementKind::Extend(p)) => {
             reply["condition"] = json!(p.condition);
             reply["extension_points"] = json!(p.extension_points);
@@ -503,6 +539,18 @@ pub(super) fn set_submachine(
 /// The settings of a diagram in `args`: what a sequence diagram numbers, shows and frames;
 /// whether a state machine diagram draws simple states as UML does.
 pub(super) fn set_diagram_settings(kind: &mut ElementKind, args: &Value) -> Result<(), String> {
+    if let Some(notation) = pick(args, "dfd_notation", &DFD_NOTATIONS)? {
+        match kind {
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::DataFlow => {
+                p.dfd_notation = notation;
+            }
+            _ => return Err("only data flow diagrams take `dfd_notation`".into()),
+        }
+    }
+    set_table_settings(kind, args)?;
+    set_crud_settings(kind, args)?;
+    set_trace_settings(kind, args)?;
+    timing::set_axis(kind, args)?;
     if let Some(on) = bool_arg(args, "simple_states")? {
         match kind {
             ElementKind::Diagram(p) if p.diagram == DiagramKind::StateMachine => {
@@ -528,6 +576,187 @@ pub(super) fn set_diagram_settings(kind: &mut ElementKind, args: &Value) -> Resu
     }
     if let Some(on) = bool_arg(args, "frame")? {
         p.hide_frame = !on;
+    }
+    Ok(())
+}
+
+/// The flags of a CRUD matrix, as `update_element` and `create_diagram` name them.
+const CRUD_FLAGS: [&str; 6] = [
+    "row_groups",
+    "column_groups",
+    "row_totals",
+    "column_totals",
+    "process_ids",
+    "crud_physical_names",
+];
+
+/// The settings of traceability maps.
+const TRACE_KEYS: [&str; 5] = ["root", "depth", "show_targets", "show_sources", "show_diagrams"];
+
+/// Writes a traceability map's settings; [`check_trace_root`] checks the root first.
+fn set_trace_settings(kind: &mut ElementKind, args: &Value) -> Result<(), String> {
+    let Some(key) = TRACE_KEYS.into_iter().find(|k| args.get(k).is_some()) else { return Ok(()) };
+    let t = match kind {
+        ElementKind::Diagram(p) if p.diagram == DiagramKind::TraceabilityMap => &mut p.trace,
+        _ => return Err(format!("only traceability maps take `{key}`")),
+    };
+    if args.get("root").is_some() {
+        t.root = opt_id(args, "root")?;
+    }
+    if let Some(depth) = opt_num(args, "depth") {
+        let max = umlcraft_model::trace::MAX_DEPTH;
+        if !(1.0..=f32::from(max)).contains(&depth) || depth.fract() != 0.0 {
+            return Err(format!("`depth` is a whole number from 1 to {max}"));
+        }
+        t.depth = depth as u8;
+    }
+    for (key, field) in [
+        ("show_targets", &mut t.targets),
+        ("show_sources", &mut t.sources),
+        ("show_diagrams", &mut t.diagrams),
+    ] {
+        if let Some(on) = bool_arg(args, key)? {
+            *field = on;
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a traceability map's `root` that is no element a map can start at.
+pub(super) fn check_trace_root(model: &Model, args: &Value) -> Result<(), String> {
+    let Some(root) = opt_id(args, "root")? else { return Ok(()) };
+    let e = model.get(root).ok_or_else(|| format!("no element {root}"))?;
+    if !umlcraft_notation::trace::can_start_at(e.kind()) {
+        return Err(format!("a traceability map cannot start at a {}", e.kind().type_name()));
+    }
+    Ok(())
+}
+
+/// Writes a CRUD matrix's flags.
+fn set_crud_settings(kind: &mut ElementKind, args: &Value) -> Result<(), String> {
+    let Some(key) = CRUD_FLAGS.into_iter().find(|k| args.get(k).is_some()) else { return Ok(()) };
+    let c = match kind {
+        ElementKind::Diagram(p) if p.diagram == DiagramKind::CrudMatrix => &mut p.crud,
+        _ => return Err(format!("only CRUD matrices take `{key}`")),
+    };
+    for (key, field) in [
+        ("row_groups", &mut c.row_groups),
+        ("column_groups", &mut c.column_groups),
+        ("row_totals", &mut c.row_totals),
+        ("column_totals", &mut c.column_totals),
+        ("process_ids", &mut c.process_ids),
+        ("crud_physical_names", &mut c.physical_names),
+    ] {
+        if let Some(on) = bool_arg(args, key)? {
+            *field = on;
+        }
+    }
+    Ok(())
+}
+
+/// What `update_element` changes on a CRUD matrix's axes and cells.
+#[derive(Default)]
+pub(super) struct CrudChanges {
+    add: Vec<Id>,
+    remove: Vec<Id>,
+    cells: Vec<(Id, Id, umlcraft_model::Crud)>,
+}
+
+impl CrudChanges {
+    /// `add_to_axes`, `remove_from_axes` and `cells` of `args`, checked against the model.
+    pub(super) fn parse(
+        model: &Model,
+        kind: &ElementKind,
+        args: &Value,
+    ) -> Result<Option<Self>, String> {
+        let keys = ["add_to_axes", "remove_from_axes", "cells"];
+        let Some(key) = keys.into_iter().find(|k| args.get(k).is_some()) else { return Ok(None) };
+        if !matches!(kind, ElementKind::Diagram(p) if p.diagram == DiagramKind::CrudMatrix) {
+            return Err(format!("only CRUD matrices take `{key}`"));
+        }
+        let existing = |id: Id| -> Result<Id, String> {
+            model.contains(id).then_some(id).ok_or_else(|| format!("no element {id}"))
+        };
+        let ids = |key: &str| -> Result<Vec<Id>, String> {
+            ids_arg(args, key)?.unwrap_or_default().into_iter().map(existing).collect()
+        };
+        let mut changes =
+            Self { add: ids("add_to_axes")?, remove: ids("remove_from_axes")?, ..Self::default() };
+        for cell in args.get("cells").and_then(Value::as_array).into_iter().flatten() {
+            let function = existing(id_arg(cell, "function")?)?;
+            let data = existing(id_arg(cell, "data")?)?;
+            if !model.get(function).is_some_and(|e| e.kind().is_crud_function()) {
+                return Err(format!("{function} is no use case, process or action"));
+            }
+            if !model.get(data).is_some_and(|e| e.kind().is_crud_data()) {
+                return Err(format!("{data} is no ER entity, class or data store"));
+            }
+            let value = opt_str(cell, "access").unwrap_or_default();
+            changes.cells.push((function, data, umlcraft_model::Crud::parse(value)));
+        }
+        Ok(Some(changes))
+    }
+
+    /// Makes the changes to the matrix `diagram`. Elements that fit neither axis, or are on it
+    /// already, are refused.
+    pub(super) fn apply(&self, tx: &mut Tx<'_>, diagram: Id) -> Result<(), ModelError> {
+        use umlcraft_notation::crud;
+        let model = tx.model().clone();
+        let mut refused = None;
+        crud::set_props(tx, diagram, |p| {
+            for &id in &self.add {
+                if !crud::add_to_axes(&model, p, id) {
+                    refused.get_or_insert(id);
+                }
+            }
+            for &id in &self.remove {
+                crud::remove_from_axes(p, id);
+            }
+        })?;
+        if let Some(id) = refused {
+            return Err(ModelError::Invalid(format!(
+                "{id} is on the axes already, or neither a function nor data"
+            )));
+        }
+        for &(function, data, access) in &self.cells {
+            crud::set_access(tx, function, data, access)?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes a requirement table's `table_columns`, `table_order`, `subpackages` and `levels`.
+fn set_table_settings(kind: &mut ElementKind, args: &Value) -> Result<(), String> {
+    let keys = ["table_columns", "table_order", "subpackages", "levels"];
+    let Some(key) = keys.into_iter().find(|k| args.get(k).is_some()) else { return Ok(()) };
+    let t = match kind {
+        ElementKind::Diagram(p) if p.diagram == DiagramKind::RequirementTable => {
+            &mut p.requirement_table
+        }
+        _ => return Err(format!("only requirement tables take `{key}`")),
+    };
+    if let Some(columns) = args.get("table_columns") {
+        let columns = columns.as_array().ok_or("`table_columns` is a list")?;
+        let mut shown = [false; 3];
+        for c in columns {
+            match c.as_str() {
+                Some("id") => shown[0] = true,
+                Some("name") => shown[1] = true,
+                Some("text") => shown[2] = true,
+                _ => return Err(format!("`table_columns` holds id, name and text, not {c}")),
+            }
+        }
+        [t.show_id, t.show_name, t.show_text] = shown;
+    }
+    if let Some(order) = pick(args, "table_order", &TABLE_ORDERS)? {
+        t.order = order;
+    }
+    if let Some(on) = bool_arg(args, "subpackages")? {
+        t.subpackages = on;
+    }
+    if let Some(levels) = args.get("levels") {
+        let n = levels.as_u64().ok_or("`levels` is a number; 0 lists all")?;
+        t.levels = u8::try_from(n).ok().filter(|&n| n > 0);
     }
     Ok(())
 }
@@ -574,7 +803,38 @@ pub(super) fn set_properties(
             _ => return Err(refuse("covered")),
         }
     }
-    let message_keys = ["sort", "arguments", "return_value", "operation"];
+    // Data flow diagrams: a process's operation and detail diagram, a flow both ways.
+    if let ElementKind::DfdProcess(p) = kind {
+        if let Some(operation) = opt_str(args, "operation") {
+            p.operation = operation.trim().to_owned();
+        }
+        if let Some(detail) = opt_str(args, "detail") {
+            p.detail = match detail.trim() {
+                "" => None,
+                text => {
+                    let detail = parse_id(text)?;
+                    let dfd = matches!(
+                        model.get(detail).map(|e| e.kind()),
+                        Some(ElementKind::Diagram(d)) if d.diagram == DiagramKind::DataFlow
+                    );
+                    if !dfd {
+                        return Err(format!("{detail} is no data flow diagram"));
+                    }
+                    Some(detail)
+                }
+            };
+        }
+    } else if args.get("detail").is_some() {
+        return Err(refuse("detail"));
+    }
+    match (bool_arg(args, "both_ways")?, &mut *kind) {
+        (Some(on), ElementKind::DataFlow(p)) => p.both_ways = on,
+        (Some(_), _) => return Err(refuse("both_ways")),
+        (None, _) => {}
+    }
+    let process = matches!(kind, ElementKind::DfdProcess(_));
+    let message_keys = ["sort", "arguments", "return_value", "operation", "activator"];
+    let message_keys = message_keys.into_iter().filter(|&k| !(process && k == "operation"));
     let Some(key) = message_keys.into_iter().find(|k| args.get(k).is_some()) else {
         return Ok(());
     };
@@ -600,6 +860,20 @@ pub(super) fn set_properties(
                     return Err(format!("{operation} is no operation"));
                 }
                 Some(operation)
+            }
+        };
+    }
+    // Communication diagrams: the message whose handling sends this one; empty for none.
+    if let Some(activator) = opt_str(args, "activator") {
+        p.activator = match activator.trim() {
+            "" => None,
+            text => {
+                let activator = parse_id(text)?;
+                if !matches!(model.get(activator).map(|e| e.kind()), Some(ElementKind::Message(_)))
+                {
+                    return Err(format!("{activator} is no message"));
+                }
+                Some(activator)
             }
         };
     }

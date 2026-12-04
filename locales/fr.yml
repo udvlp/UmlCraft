@@ -85,6 +85,8 @@ ribbon:
     chen: Chen
     ie: IE (patte de corbeau)
     idef1x: IDEF1X
+    demarco: DeMarco
+    gane_sarson: Gane/Sarson
   light: Clair
   dark: Sombre
   copy_as_image: Copier comme image
@@ -126,6 +128,15 @@ menu:
   delete_operation: Supprimer l'opération
   delete_literal: Supprimer le littéral
   add_attribute: Ajouter un attribut
+  add_subtopic: Ajouter un sous-sujet
+  add_sibling_topic: Ajouter un sujet après
+  set_state: État à partir d'ici
+  set_state_continuous: Passer progressivement d'ici à
+  clear_state: Supprimer le changement d'état ici
+  insert_tick: Insérer une graduation avant
+  append_tick: Ajouter une graduation à la fin
+  remove_tick: Supprimer la graduation
+  toggle_fold: Replier ou déplier
   add_operation: Ajouter une opération
   add_literal: Ajouter un littéral
   add_extension_point: Ajouter un point d'extension
@@ -202,6 +213,8 @@ tool:
   transition: Transition
   text: Texte
   line: Ligne
+  topic: Sujet
+  topicLink: Lien
   component: Composant
   artifact: Artefact
   node: Nœud
@@ -255,8 +268,35 @@ tool:
   verify: Vérifie
   refine: Raffine
   trace: Trace
+  flowProcess: Traitement
+  flowPredefinedProcess: Processus prédéfini
+  flowManualOperation: Opération manuelle
+  flowPreparation: Préparation
+  flowServer: Serveur
+  flowMachine: Machine
+  flowData: Données
+  flowStoredData: Données stockées
+  flowInternalStorage: Mémoire interne
+  flowSequentialStorage: Mémoire séquentielle
+  flowDisk: Disque
+  flowDatabase: Base de données
+  flowDocument: Document
+  flowManualInput: Saisie manuelle
+  flowCard: Carte
+  flowDisplay: Affichage
+  flowDecision: Décision
+  flowLoopStart: Début de boucle
+  flowLoopEnd: Fin de boucle
+  flowOffPageConnector: Renvoi de page
+  dfdProcess: Processus
+  externalEntity: Entité externe
+  dataStore: Stockage de données
+  dfdAnchor: Ancre
+  dataFlow: Flux de données
 tool_tip:
   associationClass: "Une association dotée de sa propre classe : faites glisser d'une classe à l'autre. La classe est reliée au milieu de la ligne par une ligne pointillée"
+  topic: "Un clic sur un sujet ajoute un sous-sujet, un clic sur le fond un sujet flottant. Inser ajoute un sous-sujet au sujet sélectionné, Entrée un sujet après lui, Espace le replie"
+  topicLink: "Un lien d'un sujet vers un autre : glisser du premier sujet au second"
   inputPin: "Une broche d'entrée : cliquez sur une action ou à proximité. Elle appartient à l'action et reste sur son bord"
   outputPin: "Une broche de sortie : cliquez sur une action ou à proximité. Elle appartient à l'action et reste sur son bord"
   activityParameter: "Une entrée ou une sortie de l'activité entière : cliquez près du bord du cadre. Sans cadre, le diagramme en reçoit un"
@@ -269,6 +309,12 @@ tool_tip:
   termination: "Termine une ligne de vie par une croix : cliquez sur la ligne de vie. Aucun message n'est possible en dessous"
   durationConstraint: "Le temps que peut prendre le passage d'un message à un autre : faites glisser du premier message au second"
   timeConstraint: "Le moment où un message peut arriver : cliquez sur le message"
+  timing_lifeline: "Un couloir pour une nouvelle ligne de vie : cliquez dans le diagramme"
+  timing_message: "Glissez du couloir émetteur, au moment de l'envoi, au couloir récepteur, au moment de l'arrivée"
+  timing_asyncMessage: "Glissez du couloir émetteur, au moment de l'envoi, au couloir récepteur, au moment de l'arrivée"
+  timing_reply: "Glissez du couloir qui répond, au moment de l'envoi, au couloir récepteur, au moment de l'arrivée"
+  timing_durationConstraint: "Combien de temps quelque chose peut durer : glissez le long d'un couloir du début à la fin"
+  timing_timeConstraint: "Le moment où quelque chose peut arriver : cliquez sur un couloir à ce moment"
   constraint: "Une contrainte entre deux associations, par défaut {xor} (un objet participe à l'une d'elles, jamais aux deux) : faites glisser de la ligne d'une association à celle de l'autre"
   foundMessage: "Un message venant de l'extérieur du diagramme, comme le premier appel d'une séquence : cliquez sur la ligne de vie qui le reçoit. Faites glisser le point pour changer sa longueur et son côté"
   lostMessage: "Un message dont le diagramme ne montre pas le destinataire, par défaut un retour : cliquez sur la ligne de vie qui l'envoie. Faites glisser le point pour changer sa longueur et son côté"
@@ -293,6 +339,33 @@ tool_tip:
   verify: "Faites glisser d'un cas de test vers l'exigence qu'il vérifie"
   refine: "Faites glisser de ce qui précise une exigence (cas d'utilisation, activité …) vers l'exigence"
   trace: "Faites glisser d'une exigence vers une autre dont elle découle"
+  flowProcess: "Une étape du programme ou du processus"
+  flowPredefinedProcess: "Une étape décrite ailleurs, comme un sous-programme"
+  flowManualOperation: "Une étape faite à la main"
+  flowPreparation: "La préparation des étapes qui suivent"
+  flowServer: "Un serveur utilisé par le processus"
+  flowMachine: "Un ordinateur sur lequel tourne le processus"
+  flowData: "Des données qui entrent ou sortent"
+  flowStoredData: "Des données gardées pour plus tard"
+  flowInternalStorage: "Des données en mémoire"
+  flowSequentialStorage: "Des données sur bande, lues dans l’ordre"
+  flowDisk: "Des données sur un disque"
+  flowDatabase: "Des données dans une base de données"
+  flowDocument: "Un document qui entre ou sort"
+  flowManualInput: "Des données saisies à la main"
+  flowCard: "Une carte perforée"
+  flowDisplay: "Une sortie à l’écran"
+  flowDecision: "Une question dont les réponses mènent à des chemins différents"
+  flowLoopStart: "Le début d’une boucle, avec sa condition"
+  flowLoopEnd: "La fin d’une boucle"
+  flowOffPageConnector: "Continue le diagramme sur une autre page"
+  dfdProcess: "Un processus : ce qui est fait des données. Son numéro se saisit dans les propriétés"
+  externalEntity: "Quelqu’un ou quelque chose hors du système, d’où viennent ou où vont les données"
+  dataStore: "Des données conservées. Montré une seconde fois sur le diagramme, il est marqué comme copie"
+  dfdAnchor: "Où un flux quitte ce diagramme vers le processus qu’il détaille"
+  dataFlow: "Glisser de l’origine des données vers leur destination ; une extrémité est un processus. Son nom désigne les données"
+  notation_demarco: "Processus en cercles, stockages entre deux lignes"
+  notation_gane_sarson: "Processus en boîtes arrondies avec numéro et exécutant, stockages ouverts à droite"
 diagram:
   class: Diagramme de classes
   object: Diagramme d'objets
@@ -305,6 +378,14 @@ diagram:
   compositeStructure: Diagramme de structure composite
   entityRelationship: Diagramme entité-association
   requirement: Diagramme d'exigences
+  flowchart: Organigramme
+  communication: Diagramme de communication
+  dataFlow: Diagramme de flux de données
+  requirementTable: Tableau des exigences
+  crudMatrix: Matrice CRUD
+  mindMap: Carte mentale
+  traceabilityMap: Carte de traçabilité
+  timing: Diagramme de timing
 panel:
   model: Modèle
   properties: Propriétés
@@ -483,6 +564,46 @@ prop:
   er_action_no_action: NO ACTION
   identifier: Identifiant
   requirement_text: Texte
+  dfd_operation: Exécutant
+  dfd_detail: Diagramme détaillé
+  dfd_no_detail: aucun
+  both_ways: Dans les deux sens
+  table_show_id: Afficher l’ID
+  table_show_name: Afficher le nom
+  table_show_text: Afficher le texte
+  table_order: Ordre
+  table_order_structure: Comme dans le modèle
+  table_order_id_ascending: ID croissant
+  table_order_id_descending: ID décroissant
+  table_order_name_ascending: Nom croissant
+  table_order_name_descending: Nom décroissant
+  table_order_text_ascending: Texte croissant
+  table_order_text_descending: Texte décroissant
+  table_subpackages: Inclure les sous-paquetages
+  table_levels: Niveaux imbriqués
+  table_levels_all: Tous
+  crud_row_groups: Grouper les lignes par diagramme
+  crud_column_groups: Grouper les colonnes par diagramme
+  crud_row_totals: Ligne de total
+  crud_column_totals: Colonne de total
+  crud_process_ids: Numéros des processus
+  crud_hint: "Glisser des diagrammes, cas d’utilisation, processus, entités ou classes de l’arbre du modèle sur la matrice ; double-cliquer sur une cellule pour saisir ses lettres (C, R, U, D)"
+  topic_folded: Sous-sujets repliés
+  topic_cloud: Nuage autour
+  topic_left: À gauche du sujet central
+  trace_root: Part de
+  trace_depth: Étapes
+  trace_targets: Ce dont il dépend (à gauche)
+  trace_sources: Ce qui en dépend (à droite)
+  trace_diagrams: Ses diagrammes
+  trace_hint: "Glisser un élément de l'arbre du modèle sur la carte pour qu'elle parte de lui"
+  timing_states: États (un par ligne, de haut en bas)
+  timing_ticks: Graduations (séparées par des virgules ou des espaces)
+  timing_unit: Unité
+  timing_show_unit: Afficher l'unité après les nombres
+  timing_hint: "Un double-clic sur la ligne d'un état dans un couloir le fixe à partir de la graduation à cet endroit ; avec Maj, la ligne passe progressivement au changement suivant. Un clic droit sur un couloir propose états et graduations."
+  send_time: Envoyé à (graduation)
+  receive_time: Reçu à (graduation)
 template_kind:
   type: type
   value: valeur
@@ -658,6 +779,15 @@ export_dropped:
   diagramFrame: Cadres des diagrammes de structure composite
   sharedGeneralization: Style partagé des généralisations (exportées comme lignes séparées)
   socket: Demi-cercles des interfaces requises (Astah ne les dessine qu'aux ports)
+  flowchart: Organigrammes (exportés comme diagrammes d'activité avec les mêmes symboles)
+  communication: Diagrammes de communication (l’API d’Astah ne sait pas les dessiner)
+  dataFlow: Diagrammes de flux de données (l’API d’Astah ne peut pas les créer)
+  requirementTable: Tableaux des exigences (l’API d’Astah ne peut pas les créer)
+  crudMatrix: Matrices CRUD (l’API d’Astah ne peut pas les créer)
+  foldedTopic: Sujets repliés des cartes mentales (repris dépliés)
+  mindMapName: Cartes mentales nommées d'après leur sujet central (Astah garde les deux identiques)
+  traceabilityMap: Cartes de traçabilité (l'API d'Astah ne peut pas les créer)
+  timing: Diagrammes de timing
   portOutsideHost: Ports qui ne sont pas sur le bord d'une classe ou d'une partie
   partOutsideClass: Parties non dessinées à l'intérieur de leur classe
 settings:
@@ -741,6 +871,8 @@ skipped:
   deep_method: méthodes imbriquées trop profondément pour un structogramme
 new_name:
   systemBoundary: Système
+  topic: Sujet
+  floating_topic: Sujet flottant
 kind:
   model: Projet
   associationClass: Classe d'association
@@ -795,6 +927,7 @@ kind:
   pseudostate: Pseudo-état
   transition: Transition
   text: Texte
+  topic: Sujet
   region: Région
   internalTransition: Transition interne
   initialPseudostate: Pseudo-état initial
@@ -850,6 +983,32 @@ kind:
   constraint: Contrainte
   requirement: Exigence
   testCase: Cas de test
+  flowProcess: Traitement
+  flowPredefinedProcess: Processus prédéfini
+  flowManualOperation: Opération manuelle
+  flowPreparation: Préparation
+  flowServer: Serveur
+  flowMachine: Machine
+  flowData: Données
+  flowStoredData: Données stockées
+  flowInternalStorage: Mémoire interne
+  flowSequentialStorage: Mémoire séquentielle
+  flowDisk: Disque
+  flowDatabase: Base de données
+  flowDocument: Document
+  flowManualInput: Saisie manuelle
+  flowCard: Carte
+  flowDisplay: Affichage
+  flowDecision: Décision
+  flowLoopStart: Début de boucle
+  flowLoopEnd: Fin de boucle
+  flowOffPageConnector: Renvoi de page
+  dfdProcess: Processus
+  externalEntity: Entité externe
+  dataStore: Stockage de données
+  dfdAnchor: Ancre
+  dataFlow: Flux de données
+  crudAccess: Accès CRUD
 error:
   pin_outside: Une broche se place sur une action. Cliquez sur le bord d'une action ou à proximité.
   stub_outside: Un état souche se place dans un état sous-machine. Cliquez à l'intérieur d'un état sous-machine.

@@ -8,12 +8,20 @@ use umlcraft_notation::scene::Figure;
 use umlcraft_notation::{labels, sequence};
 
 mod class_diagrams;
+mod communication_diagrams;
+mod crud_matrices;
+mod data_flow_diagrams;
 mod er_diagrams;
+mod flowcharts;
 mod general;
+mod mind_maps;
 mod requirement_diagrams;
+mod requirement_tables;
 mod sequence_diagrams;
 mod states_activities;
 mod structogram_tools;
+mod timing_diagrams;
+mod traceability_maps;
 
 fn ok(reply: Reply) -> Value {
     assert!(!reply.is_error, "{reply:?}");

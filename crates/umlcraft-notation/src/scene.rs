@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 use umlcraft_model::{
     ActivityNodeKind, ActivityNodeProps, Aggregation, AssociationEnd, Cardinality, CardinalityMax,
     CardinalityMin, Color, DiagramKind, DiagramProps, EdgeLabels, Element, ElementKind, ErDisplay,
-    Id, InstanceKind, LineShape, LinkEnd, MessageSort, Model, Multiplicity, Navigability, Point,
-    Presentation, PseudostateKind, Qualifier, Rect, Regions, Shape, Size, StateProps, Style,
-    TransitionProps, TypeRef, View,
+    FlowShape, Id, InstanceKind, LineShape, LinkEnd, MessageSort, Model, Multiplicity,
+    Navigability, Point, Presentation, PseudostateKind, Qualifier, Rect, Regions, Shape, Size,
+    StateProps, Style, TransitionProps, TypeRef, View,
 };
 
 use crate::labels::{self, FreeLabel, LabelKind};
@@ -157,6 +157,8 @@ pub struct NodeShape {
     pub rows: Vec<Row>,
     /// Fill color chosen for this presentation; unset, the default fill.
     pub fill: Option<Color>,
+    /// Line color of its own (a mind map topic's branch); unset, the theme's.
+    pub stroke: Option<Color>,
 }
 
 impl NodeShape {
@@ -197,7 +199,8 @@ impl NodeShape {
             Figure::Boundary
             | Figure::Fragment { .. }
             | Figure::Partition { .. }
-            | Figure::Frame { .. } => {
+            | Figure::Frame { .. }
+            | Figure::TimingFrame { .. } => {
                 let inner = self.rect.inflate(-2.0 * tolerance.max(3.0));
                 !inner.contains(p) || self.rows.iter().any(|r| r.rect.contains(p))
             }
@@ -241,10 +244,14 @@ impl NodeShape {
             Figure::Lifeline { .. }
                 | Figure::Activation
                 | Figure::Frame { .. }
+                | Figure::TimingFrame { .. }
+                | Figure::TimingSpan { .. }
+                | Figure::TimeTick { .. }
                 | Figure::Port { .. }
                 | Figure::Pin { .. }
                 | Figure::EntryPoint
                 | Figure::ExitPoint
+                | Figure::TableRow { .. }
         )
     }
 }
@@ -383,6 +390,25 @@ pub enum Figure {
     Frame {
         tab: Rect,
     },
+    /// Timing diagrams: the frame with its tab, 2 px lines across it at the lanes' edges
+    /// (`lanes`) and the ticks of the time axis at `ticks` across its bottom edge.
+    TimingFrame {
+        tab: Rect,
+        lanes: Vec<f32>,
+        ticks: Vec<f32>,
+    },
+    /// Timing diagrams: a lane, its name column and the lifeline's state line.
+    TimingLane {
+        name: Rect,
+        line: Vec<Point>,
+    },
+    /// Timing diagrams: a duration constraint's line at `y` from `left` to `right`, with an
+    /// open arrow and a bar at both ends.
+    TimingSpan {
+        y: f32,
+        left: f32,
+        right: f32,
+    },
     /// Combined fragment or interaction use: a frame with the operator in a tab at the top
     /// left and dashed lines between the operands. Interaction uses are filled.
     Fragment {
@@ -393,6 +419,28 @@ pub enum Figure {
     Note,
     /// Activity diagrams: an action, drawn with rounded corners.
     Action,
+    /// Flowcharts: an action drawn as the symbol of its stereotype.
+    Flow(FlowShape),
+    /// Data flow diagrams: a process, external entity, data store or anchor in the diagram's
+    /// notation; whether it is a copy (shown a second time on the diagram).
+    Dfd(crate::dfd::DfdFigure, umlcraft_model::DfdNotation, bool),
+    /// Mind maps: a topic at `level` (0: the central or a floating topic, drawn as a filled
+    /// box with rounded corners; deeper ones as their text over a line), with the curve of its
+    /// branch from the topic it branches off.
+    Topic {
+        level: usize,
+        branch: Option<[Point; 4]>,
+        /// A folded topic: the middle of the circle that marks it.
+        fold: Option<Point>,
+    },
+    /// Mind maps: a cloud around a topic and its subtopics, its outline.
+    Cloud(Vec<Point>),
+    /// Requirement tables and CRUD matrices: a row of cells, the lines between them at the
+    /// given x positions; a row seen through shows the colored cells below it.
+    TableRow {
+        separators: Vec<f32>,
+        see_through: bool,
+    },
     /// Initial node: a filled circle.
     Initial,
     /// Activity final node: a ring around a filled circle.
@@ -558,7 +606,10 @@ impl Figure {
             | Self::Lollipop
             | Self::Socket { .. }
             | Self::UseCase { .. }
-            | Self::ErAttribute { .. } => Outline::Ellipse,
+            | Self::ErAttribute { .. }
+            | Self::Dfd(crate::dfd::DfdFigure::Process, umlcraft_model::DfdNotation::DeMarco, _) => {
+                Outline::Ellipse
+            }
             Self::Diamond | Self::ErRelationship { .. } => Outline::Diamond,
             Self::ErIsA => Outline::Triangle,
             _ => Outline::Rect,
@@ -662,6 +713,13 @@ pub enum RowRole {
     RequirementId,
     /// A requirement's `text = …`, on one or more rows.
     RequirementText,
+    /// A process's number (data flow diagrams).
+    Identifier,
+    /// A process's operation (data flow diagrams in Gane and Sarson's notation).
+    Operation,
+    /// A cell of a CRUD matrix: what the node's function does with the row's element, the
+    /// column's data.
+    Crud,
 }
 
 /// One line of text inside or below a node.
@@ -1478,6 +1536,14 @@ fn build_with(
     place_labels: bool,
 ) -> Scene {
     let Some(view) = model.view(diagram) else { return Scene::empty() };
+    match model.diagram_kind(diagram) {
+        Some(DiagramKind::RequirementTable) => return crate::table::scene(model, diagram, measure),
+        Some(DiagramKind::CrudMatrix) => return crate::crud::scene(model, diagram, measure),
+        Some(DiagramKind::TraceabilityMap) => {
+            return crate::trace::scene(model, diagram, measure);
+        }
+        _ => {}
+    }
     let diagram_kind = model.get(diagram).map(|d| d.kind());
     let props = match diagram_kind {
         Some(ElementKind::Diagram(p)) => Some(p),
@@ -1485,6 +1551,7 @@ fn build_with(
     };
     let kind = props.map(|p| p.diagram);
     let listing = diagram_kind.and_then(ErListing::of);
+    let dfd = diagram_kind.map_or(Default::default(), crate::dfd::notation_of);
     let reading =
         props.map_or(crate::er::CardinalityReading::LookAcross, crate::er::CardinalityReading::of);
     // IE and IDEF1X list the attributes in their owners' boxes.
@@ -1500,15 +1567,27 @@ fn build_with(
         .filter(|p| !listed(p))
         .filter_map(|p| {
             let bounds = preview.rect(p.id, p.bounds()?);
-            Some(layout_node(model, p, bounds, kind, listing, measure))
+            Some(match p.shape {
+                Shape::Topic { .. } => crate::mindmap::node(view, p, bounds, measure),
+                _ => layout_node(model, p, bounds, kind, listing, dfd, measure),
+            })
         })
         .collect();
+    if kind == Some(DiagramKind::DataFlow) {
+        crate::dfd::mark_copies(&mut nodes);
+        for node in &mut nodes {
+            if let Figure::Dfd(_, umlcraft_model::DfdNotation::DeMarco, true) = node.figure {
+                node.rows.push(crate::dfd::copy_mark(node.rect, node.element, measure));
+            }
+        }
+    }
     if props.is_some_and(|p| p.simple_states) {
         for node in &mut nodes {
             simplify_state(model, node);
         }
     }
     let is_sequence = kind == Some(DiagramKind::Sequence);
+    let is_timing = kind == Some(DiagramKind::Timing);
     if kind == Some(DiagramKind::CompositeStructure) {
         place_port_names(&mut nodes);
     }
@@ -1519,9 +1598,11 @@ fn build_with(
             nodes.retain(|n| n.element != Some(diagram));
         }
         (Some(layout), messages)
+    } else if is_timing {
+        (None, crate::timing::arrange(model, diagram, view, &mut nodes, measure))
     } else {
         package_frame(model, diagram, &mut nodes, measure);
-        if kind == Some(DiagramKind::Activity) {
+        if kind.is_some_and(DiagramKind::is_activity) {
             activity_borders(model, diagram, view, preview, &mut nodes);
         }
         if kind == Some(DiagramKind::StateMachine) {
@@ -1593,6 +1674,13 @@ fn build_with(
     edges.extend(anchors);
     edges.extend(view.presentations().iter().filter_map(|p| free_line(p, preview)));
     edges.extend(messages);
+    if kind == Some(DiagramKind::Communication) {
+        let arrows = crate::communication::arrows(model, diagram, view, &edges, measure);
+        edges.extend(arrows);
+    }
+    if kind == Some(DiagramKind::MindMap) {
+        crate::mindmap::decorate(view, &mut nodes, &mut edges);
+    }
     for label in edges.iter_mut().flat_map(|e| &mut e.labels) {
         label.text = single_line(&label.text);
     }
@@ -1920,7 +2008,7 @@ fn keywords_away_from_notes(
 fn package_frame(model: &Model, diagram: Id, nodes: &mut [NodeShape], measure: &dyn TextMeasure) {
     const MARGIN: f32 = 15.0;
     let Some(index) = nodes.iter().position(|n| n.element == Some(diagram)) else { return };
-    let activity = model.diagram_kind(diagram) == Some(DiagramKind::Activity);
+    let activity = model.diagram_kind(diagram).is_some_and(DiagramKind::is_activity);
     // Activity parameter nodes and the entry and exit points of a state machine sit on the
     // frame, wherever it ends.
     let on_frame = |n: &NodeShape| {
@@ -1955,8 +2043,11 @@ fn package_frame(model: &Model, diagram: Id, nodes: &mut [NodeShape], measure: &
     // Astah's keywords and where the name after them starts, measured.
     let (keyword, name_x, name) = match d.and_then(|d| d.kind().as_diagram()) {
         Some(DiagramKind::UseCase) => ("uc", 26.0, own_name().to_owned()),
-        Some(DiagramKind::Activity) => ("act", 29.34, own_name().to_owned()),
+        Some(DiagramKind::Activity | DiagramKind::Flowchart) => {
+            ("act", 29.34, own_name().to_owned())
+        }
         Some(DiagramKind::StateMachine) => ("stm", 34.0, own_name().to_owned()),
+        Some(DiagramKind::Communication) => ("sd", 27.0, own_name().to_owned()),
         Some(DiagramKind::Component) => ("cmp", 37.0, owner_name().to_owned()),
         // SysML's header: `req [package] Package [Diagram]`, the package left out at the root.
         Some(DiagramKind::Requirement) => {
@@ -1985,12 +2076,16 @@ fn layout_node(
     bounds: Rect,
     kind: Option<DiagramKind>,
     listing: Option<ErListing>,
+    dfd: umlcraft_model::DfdNotation,
     measure: &dyn TextMeasure,
 ) -> NodeShape {
     let element = p.element.and_then(|e| model.get(e));
     let composite = kind == Some(DiagramKind::CompositeStructure);
     let (rect, figure, rows) = match (element, &p.shape) {
         (_, Shape::Text { text, .. }) => layout_text(text, &p.style, bounds, measure),
+        (Some(e), Shape::Node { .. }) if e.kind().is_data_flow_node() => {
+            crate::dfd::layout(e, &p.style, bounds, dfd, measure)
+        }
         (Some(e), _) if listing.is_some() && matches!(e.kind(), ElementKind::ErIsA(_)) => {
             layout_er_subtype(model, e, &p.style, bounds, listing.unwrap_or_default(), measure)
         }
@@ -2006,6 +2101,12 @@ fn layout_node(
         (Some(e), _) if composite && matches!(e.kind(), ElementKind::Class(_)) => {
             layout_structured(model, e, &p.style, bounds, measure)
         }
+        (Some(e), Shape::Node { .. })
+            if kind == Some(DiagramKind::Communication)
+                && matches!(e.kind(), ElementKind::Lifeline(_)) =>
+        {
+            crate::communication::layout_lifeline(model, e.id(), &p.style, bounds, measure)
+        }
         (Some(e), _) if composite && matches!(e.kind(), ElementKind::Attribute(_)) => {
             layout_part(model, e, &p.style, bounds, measure)
         }
@@ -2019,6 +2120,7 @@ fn layout_node(
         figure,
         rows: colored(rows, &p.style),
         fill: p.style.fill,
+        stroke: None,
     }
 }
 
@@ -2159,6 +2261,14 @@ fn layout_element(
         }
         // The sequence layout places lifelines.
         ElementKind::Lifeline(_) => (bounds, Figure::Other, Vec::new()),
+        ElementKind::ActivityNode(p)
+            if style.iconic
+                && p.node == ActivityNodeKind::Action
+                && FlowShape::of(&e.data().stereotypes).is_some() =>
+        {
+            let shape = FlowShape::of(&e.data().stereotypes).unwrap_or(FlowShape::Process);
+            layout_flow(e, shape, bounds, measure)
+        }
         ElementKind::ActivityNode(p) => layout_activity_node(model, e, p, bounds, measure),
         ElementKind::State(p) => layout_state(model, e, p, regions, style, bounds, measure),
         ElementKind::Component(_) | ElementKind::Artifact(_) | ElementKind::Node(_) => {
@@ -2293,6 +2403,48 @@ fn name_below(
     let h = lines.first().map_or(0.0, |l| line_height(l.size));
     stacked(lines, Rect::new(x - w / 2.0, top, w, h), LabelAlign::Center)
 }
+
+/// Flowchart shapes keep their width and wrap their names in their label area, Astah's way;
+/// they grow wider only for a word that does not fit and higher for the lines. The lines stand
+/// left-aligned in a block centered in the label area. Icons keep their size and show the name
+/// below.
+fn layout_flow(
+    e: &Element,
+    shape: FlowShape,
+    bounds: Rect,
+    measure: &dyn TextMeasure,
+) -> (Rect, Figure, Vec<Row>) {
+    use crate::flow::{self, TextPlace};
+    let h = line_height(FONT_SIZE);
+    let min = flow::min_size(shape);
+    let line = |text: String| Line::new(text, FONT_SIZE, RowRole::Name, Some(e.id()));
+    let TextPlace::Inside { fx, .. } = flow::text_place(shape) else {
+        let r = at_least(bounds, min.width, min.height);
+        let lines = Line::broken(e.name(), FONT_SIZE, RowRole::Name, Some(e.id())).split();
+        let top = r.bottom() + flow::BELOW_BASELINE - crate::draw::baseline(FONT_SIZE);
+        return (r, Figure::Flow(shape), name_below(lines, r.center().x, top, r.width, measure));
+    };
+    let width = bounds.width.max(min.width);
+    let lines: Vec<Line> =
+        wrap(e.name(), width * fx, FONT_SIZE, measure).into_iter().map(line).collect();
+    let w = widest(&lines, measure);
+    let n = lines.len().max(1) as f32;
+    let needed = flow::needed(shape, w, (n - 1.0) * h + FLOW_TEXT_HEIGHT);
+    let (width, height) = (width.max(needed.width), bounds.height.max(needed.height));
+    let r = if shape == FlowShape::OffPageConnector {
+        let side = width.max(height);
+        Rect::new(bounds.x, bounds.y, side, side)
+    } else {
+        Rect::new(bounds.x, bounds.y, width, height)
+    };
+    let area = flow::label_area(shape, r);
+    let top = area.center().y - h * n / 2.0;
+    let rows = stacked(lines, Rect::new(area.center().x - w / 2.0, top, w, h), LabelAlign::Left);
+    (r, Figure::Flow(shape), rows)
+}
+
+/// The height Astah gives a line of text when it sizes a flowchart shape.
+const FLOW_TEXT_HEIGHT: f32 = 14.1328125;
 
 /// Height of a swimlane's name block; Astah's is 35 px.
 pub const PARTITION_HEADER: f32 = 35.0;
@@ -3112,7 +3264,7 @@ fn region_shapes(r: Rect, top: f32, layout: &Regions, regions: &[Id]) -> Vec<Reg
 /// Heights do not depend on the font, so an estimate of text widths will do.
 pub fn state_regions(model: &Model, p: &Presentation) -> Vec<RegionShape> {
     let Some(bounds) = p.bounds() else { return Vec::new() };
-    match layout_node(model, p, bounds, None, None, &ApproxMeasure).figure {
+    match layout_node(model, p, bounds, None, None, Default::default(), &ApproxMeasure).figure {
         Figure::State { regions, .. } => regions,
         _ => Vec::new(),
     }
@@ -3121,7 +3273,7 @@ pub fn state_regions(model: &Model, p: &Presentation) -> Vec<RegionShape> {
 /// The outline lines to node `p` end at. It does not depend on the font.
 pub fn outline_of(model: &Model, p: &Presentation) -> Outline {
     let Some(bounds) = p.bounds() else { return Outline::Rect };
-    layout_node(model, p, bounds, None, None, &ApproxMeasure).figure.outline()
+    layout_node(model, p, bounds, None, None, Default::default(), &ApproxMeasure).figure.outline()
 }
 
 /// Region shapes' dividing lines, as offsets from the state's top (or left) edge in the form
@@ -4549,6 +4701,13 @@ fn edge_for(line: LineParts<'_>, measure: &dyn TextMeasure) -> EdgeShape {
                 label = join_label(label, format!("[{guard}]"));
             }
         }
+        // The name is the data that flows.
+        Some(ElementKind::DataFlow(p)) => {
+            edge.target_marker = EndMarker::OpenArrow;
+            if p.both_ways {
+                edge.source_marker = EndMarker::OpenArrow;
+            }
+        }
         Some(ElementKind::Transition(p)) => {
             edge.target_marker = EndMarker::OpenArrow;
             // Astah puts the guard (and what follows) on a line below the trigger.
@@ -4965,7 +5124,7 @@ pub fn border_point(rect: Rect, toward: Point) -> Point {
 
 /// Where the line from `inside` (a point in `rect`) toward `toward` leaves the rectangle; `toward`
 /// itself if it lies inside too.
-fn border_point_from(rect: Rect, inside: Point, toward: Point) -> Point {
+pub(crate) fn border_point_from(rect: Rect, inside: Point, toward: Point) -> Point {
     let (dx, dy) = (toward.x - inside.x, toward.y - inside.y);
     let exit = |d: f32, pos: f32, low: f32, high: f32| {
         if d > 0.0 {

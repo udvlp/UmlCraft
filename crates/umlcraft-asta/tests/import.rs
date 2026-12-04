@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use common::{asta_files, astah_home, skip};
 use umlcraft_model::{
-    ActivityNodeKind, DiagramKind, ElementKind, InstanceKind, MessageGate, Model, Point,
+    ActivityNodeKind, DiagramKind, ElementKind, FlowShape, InstanceKind, MessageGate, Model, Point,
     PseudostateKind, Shape, TransitionProps, TypeRef,
 };
 
@@ -63,8 +63,8 @@ fn sample_model() {
             assert!(b.x >= 0.0 && b.y >= 0.0 && b.width > 0.0 && b.height > 0.0, "{b:?}");
         }
     }
-    // The matrix and the mind map have no counterpart.
-    assert!(imported.skipped.contains_key("UMatrixDiagramImp"));
+    assert!(!imported.skipped.contains_key("UMindMapDiagramImp"), "{:?}", imported.skipped);
+    assert_eq!(diagrams(model, DiagramKind::MindMap).len(), 1);
 }
 
 #[test]
@@ -210,14 +210,419 @@ fn sample_project() {
     assert_eq!(umlcraft_format::from_str(&json).unwrap(), *model);
 }
 
+/// Astah's communication diagram: lifelines, the links between them and messages numbered by
+/// their order and nesting, each drawn beside its link.
+#[test]
+fn sample_communication_diagram() {
+    use umlcraft_notation::communication;
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let imported = umlcraft_asta::import(&path).unwrap();
+    let model = &imported.model;
+    let [diagram] = diagrams(model, DiagramKind::Communication)[..] else { panic!("one") };
+    let interaction = diagram.owner().unwrap();
+    assert!(matches!(model.get(interaction).unwrap().kind(), ElementKind::Interaction));
+    let children = model.children(interaction);
+    let count = |pred: &dyn Fn(&ElementKind) -> bool| {
+        children.iter().filter(|&&c| pred(model.get(c).unwrap().kind())).count()
+    };
+    assert_eq!(count(&|k| matches!(k, ElementKind::Lifeline(_))), 5);
+    assert_eq!(count(&|k| matches!(k, ElementKind::Link(_))), 7);
+    assert_eq!(count(&|k| matches!(k, ElementKind::Message(_))), 9);
+    let mut numbers: Vec<String> =
+        communication::numbers(model, interaction).into_values().collect();
+    numbers.sort();
+    assert_eq!(numbers, ["1", "2", "2.1", "3", "3.1", "3.1.1", "3.1.2", "3.1.2.1", "3.1.2.2"]);
+    let view = model.view(diagram.id()).unwrap();
+    let arrows = view.presentations().iter().filter(|p| matches!(p.shape, Shape::Arrow { .. }));
+    assert_eq!(arrows.count(), 9);
+    let iconic = view.presentations().iter().filter(|p| p.style.iconic).count();
+    assert_eq!(iconic, 4);
+}
+
+#[test]
+fn sample_timing_diagram() {
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let imported = umlcraft_asta::import(&path).unwrap();
+    let model = &imported.model;
+    model.check().unwrap();
+    assert!(!imported.skipped.contains_key("UTimingDiagramImp"), "{:?}", imported.skipped);
+    let [diagram] = diagrams(model, DiagramKind::Timing)[..] else { panic!("one") };
+    assert_eq!(diagram.name(), "User Accepted");
+    let interaction = diagram.owner().unwrap();
+    assert!(matches!(model.get(interaction).unwrap().kind(), ElementKind::Interaction));
+    let ElementKind::Diagram(props) = diagram.kind() else { unreachable!() };
+    let labels: Vec<&str> = props.timing.ticks.iter().map(|t| t.label.as_str()).collect();
+    assert_eq!(labels, ["0", "1", "2", "", "", "t", "", ""]);
+    let widths: Vec<u16> = props.timing.ticks.iter().map(|t| t.width).collect();
+    assert_eq!(widths, [50, 50, 50, 127, 50, 50, 50, 50]);
+    assert_eq!(props.timing.unit, "s");
+    assert!(!props.timing.unit_visible);
+
+    // The lanes, top to bottom: their lifelines, states and timelines.
+    let view = model.view(diagram.id()).unwrap();
+    let lanes: Vec<_> = view
+        .presentations()
+        .iter()
+        .filter(|p| matches!(p.shape, Shape::Node { .. }))
+        .filter_map(|p| {
+            let e = model.get(p.element?)?;
+            let ElementKind::Lifeline(l) = e.kind() else { return None };
+            Some((p, l))
+        })
+        .collect();
+    assert_eq!(lanes.len(), 2);
+    let represents = |i: usize| model.get(lanes[i].1.represents.unwrap()).unwrap().name();
+    assert_eq!((represents(0), represents(1)), ("User", "ACSystem"));
+    assert_eq!(lanes[0].1.timing.states, ["WaitAccess", "WaitCard", "Idle"]);
+    assert_eq!(lanes[1].1.timing.states, ["NoCard", "HasCard"]);
+    let changes = |i: usize| -> Vec<(u32, u32)> {
+        lanes[i].1.timing.changes.iter().map(|c| (c.tick, c.state)).collect()
+    };
+    assert_eq!(changes(0), [(0, 2), (2, 1), (4, 0), (6, 2)]);
+    assert_eq!(changes(1), [(0, 0), (3, 1), (5, 0)]);
+    assert!((lanes[0].0.bounds().unwrap().height - 171.33).abs() < 0.01);
+    assert_eq!(lanes[0].0.style.stroke, "#3333ff".parse().ok());
+    // The states are no constraints of the lifeline.
+    let user = model.get(lanes[0].0.element.unwrap()).unwrap();
+    assert!(user.data().constraints.is_empty(), "{:?}", user.data().constraints);
+
+    // Messages, from left to right, with their times in ticks.
+    let mut messages: Vec<(&str, f32, f32, bool)> = view
+        .presentations()
+        .iter()
+        .filter_map(|p| match p.shape {
+            Shape::TimingMessage { source, send, receive, .. } => Some((
+                model.get(p.element?).unwrap().name(),
+                send,
+                receive,
+                source == lanes[0].0.id,
+            )),
+            _ => None,
+        })
+        .collect();
+    messages.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let names: Vec<&str> = messages.iter().map(|m| m.0).collect();
+    assert_eq!(names, ["Code", "CardOut", "OK"]);
+    // The interaction orders them by time too.
+    let in_model: Vec<&str> = model
+        .children(interaction)
+        .iter()
+        .map(|&c| model.get(c).unwrap())
+        .filter(|e| matches!(e.kind(), ElementKind::Message(_)))
+        .map(|e| e.name())
+        .collect();
+    assert_eq!(in_model, names);
+    let (_, send, receive, from_user) = messages[0];
+    assert!((send - 1.99).abs() < 1e-4 && (receive - 2.99).abs() < 1e-4, "{messages:?}");
+    assert!(from_user);
+    assert!(messages.iter().all(|m| m.1 < m.2), "{messages:?}");
+
+    // A duration constraint over two ticks and a time constraint at a tick.
+    let constraint_name = |p: &umlcraft_model::Presentation| model.get(p.element.unwrap()).unwrap();
+    let spans: Vec<_> = view
+        .presentations()
+        .iter()
+        .filter_map(|p| match p.shape {
+            Shape::TimingSpan { from, to, y } => Some((constraint_name(p), from, to, y)),
+            _ => None,
+        })
+        .collect();
+    let [(duration, from, to, y)] = spans[..] else { panic!("{spans:?}") };
+    assert_eq!((duration.name(), from, to), ("d..3*d", 2.0, 4.0));
+    assert!((y - 95.33).abs() < 0.01);
+    assert!(matches!(duration.kind(), ElementKind::DurationConstraint(_)));
+    let marks: Vec<_> = view
+        .presentations()
+        .iter()
+        .filter_map(|p| match p.shape {
+            Shape::TimingMark { lane, at, offset } => Some((constraint_name(p), lane, at, offset)),
+            _ => None,
+        })
+        .collect();
+    let [(time, lane, at, offset)] = marks[..] else { panic!("{marks:?}") };
+    assert_eq!((time.name(), lane, at), ("t..t+3", lanes[0].0.id, 6.0));
+    assert!((offset.x - 21.67).abs() < 0.01 && (offset.y + 33.07).abs() < 0.01);
+    let ElementKind::TimeConstraint(t) = time.kind() else { panic!("{:?}", time.kind()) };
+    assert_eq!(Some(t.message), lanes[0].0.element);
+}
+
+/// Astah's flowchart is an activity diagram whose actions show the symbol of their stereotype.
+#[test]
+fn sample_flowchart() {
+    use umlcraft_notation::scene::{self, ApproxMeasure, Figure, Preview};
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let model = umlcraft_asta::import(&path).unwrap().model;
+    let [diagram] = diagrams(&model, DiagramKind::Flowchart)[..] else { panic!("one flowchart") };
+    let activity = model.get(diagram.owner().unwrap()).unwrap();
+    assert!(matches!(activity.kind(), ElementKind::Activity));
+    let built = scene::build(&model, diagram.id(), &Preview::default(), &ApproxMeasure);
+    let shapes: Vec<FlowShape> = built
+        .nodes
+        .iter()
+        .filter_map(|n| match n.figure {
+            Figure::Flow(shape) => Some(shape),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shapes.len(), 20, "{shapes:?}");
+    assert!(shapes.contains(&FlowShape::Document), "{shapes:?}");
+    // The others are plain actions.
+    let actions = built.nodes.iter().filter(|n| matches!(n.figure, Figure::Action)).count();
+    assert_eq!(actions, 10);
+}
+
+/// Astah's data flow diagrams: a context diagram and its levels, the processes numbered and
+/// referring to the diagrams that detail them, external entities and data stores shared by all
+/// of them, a data store shown twice on one diagram, and anchors.
+#[test]
+fn sample_data_flow_diagrams() {
+    use umlcraft_model::{DfdNotation, DfdProcessProps};
+    use umlcraft_notation::dfd::DfdFigure;
+    use umlcraft_notation::scene::{self, ApproxMeasure, Figure, Preview};
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let imported = umlcraft_asta::import(&path).unwrap();
+    let model = &imported.model;
+    let dfds = diagrams(model, DiagramKind::DataFlow);
+    assert_eq!(dfds.len(), 4);
+    let count =
+        |pick: fn(&ElementKind) -> bool| model.elements().filter(|e| pick(e.kind())).count();
+    assert_eq!(count(|k| matches!(k, ElementKind::ExternalEntity)), 1);
+    assert_eq!(count(|k| matches!(k, ElementKind::DataStore)), 1);
+    assert_eq!(count(|k| matches!(k, ElementKind::DfdProcess(_))), 10);
+    assert_eq!(count(|k| matches!(k, ElementKind::DfdAnchor)), 3);
+    assert_eq!(count(|k| matches!(k, ElementKind::DataFlow(_))), 22);
+    // The context's process is detailed by the level below it.
+    let context = model
+        .elements()
+        .find(|e| matches!(e.kind(), ElementKind::DfdProcess(p) if p.identifier == "0"))
+        .unwrap();
+    let ElementKind::DfdProcess(DfdProcessProps { detail: Some(detail), .. }) = context.kind()
+    else {
+        panic!("the context process has a detail diagram")
+    };
+    assert_eq!(model.get(*detail).unwrap().name(), "00.Withdrawal service of saving account");
+    let level = dfds.iter().find(|d| d.name() == "1. Customer Certification").unwrap();
+    assert_eq!(umlcraft_notation::dfd::notation(model, level.id()), DfdNotation::DeMarco);
+    let built = scene::build(model, level.id(), &Preview::default(), &ApproxMeasure);
+    let figures: Vec<(DfdFigure, bool)> = built
+        .nodes
+        .iter()
+        .filter_map(|n| match n.figure {
+            Figure::Dfd(f, _, copy) => Some((f, copy)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(figures.iter().filter(|(f, _)| *f == DfdFigure::Process).count(), 4);
+    assert_eq!(figures.iter().filter(|(f, _)| *f == DfdFigure::Anchor).count(), 1);
+    // The account is shown twice: once as a copy.
+    let stores: Vec<bool> =
+        figures.iter().filter(|(f, _)| *f == DfdFigure::DataStore).map(|(_, c)| *c).collect();
+    assert_eq!(stores.len(), 2);
+    assert_eq!(stores.iter().filter(|&&c| c).count(), 1);
+    let labels: Vec<&str> =
+        built.edges.iter().flat_map(|e| e.labels.iter().map(|l| l.text.as_str())).collect();
+    assert!(labels.contains(&"Card, Password"), "{labels:?}");
+}
+
+/// Astah's requirement table keeps only its settings; its rows come from the requirements of
+/// its package.
+#[test]
+fn sample_requirement_table() {
+    use umlcraft_model::TableOrder;
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let imported = umlcraft_asta::import(&path).unwrap();
+    let model = &imported.model;
+    assert!(!imported.skipped.contains_key("UModelElementTableImp"), "{:?}", imported.skipped);
+    let [table] = diagrams(model, DiagramKind::RequirementTable)[..] else {
+        panic!("one requirement table")
+    };
+    assert_eq!(table.name(), "Requirement Table0");
+    assert!(model.view(table.id()).unwrap().presentations().is_empty());
+    let props = umlcraft_notation::table::props(model, table.id()).unwrap();
+    assert_eq!(props.order, TableOrder::IdAscending);
+    assert!(props.show_id && props.show_name && props.show_text && props.levels.is_none());
+    let ids: Vec<String> = umlcraft_notation::table::requirements(model, table.id())
+        .into_iter()
+        .map(|(id, _)| match model.get(id).unwrap().kind() {
+            ElementKind::Requirement(p) => p.identifier.clone(),
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(ids, ["A. 24241", "S6.2.1", "S7.4", "S7.4.2", "S7.4.3"]);
+}
+
+/// Astah's CRUD matrix: its axes come from the header cells, its letters from hidden
+/// dependencies of the use cases on the entities.
+#[test]
+fn sample_crud_matrix() {
+    use umlcraft_notation::crud;
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let imported = umlcraft_asta::import(&path).unwrap();
+    let model = &imported.model;
+    model.check().unwrap();
+    assert!(!imported.skipped.contains_key("UMatrixDiagramImp"), "{:?}", imported.skipped);
+    let [matrix] = diagrams(model, DiagramKind::CrudMatrix)[..] else { panic!("one matrix") };
+    let props = crud::props(model, matrix.id()).unwrap();
+    let names = |ids: &[umlcraft_model::Id]| -> Vec<String> {
+        ids.iter().map(|&id| model.get(id).unwrap().name().to_owned()).collect()
+    };
+    let [rows] = &props.rows[..] else { panic!("{:?}", props.rows) };
+    let [columns] = &props.columns[..] else { panic!("{:?}", props.columns) };
+    assert_eq!(model.get(rows.diagram.unwrap()).unwrap().name(), "UseCase Diagram");
+    assert_eq!(
+        names(&rows.members),
+        [
+            "Place Order",
+            "Supply Customer Data",
+            "Order Product",
+            "Arrange Payment",
+            "Request Catalog"
+        ]
+    );
+    assert_eq!(model.get(columns.diagram.unwrap()).unwrap().name(), "ER Diagram(IE)");
+    assert_eq!(names(&columns.members), ["Customer", "Order", "OrderDetail", "Product"]);
+    assert!(props.row_groups && props.column_totals && props.process_ids);
+    let cells: Vec<(String, String, String)> = crud::cells(model, matrix.id())
+        .into_iter()
+        .map(|(f, d, c)| {
+            (
+                model.get(f).unwrap().name().into(),
+                model.get(d).unwrap().name().into(),
+                c.to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(cells.len(), 12, "{cells:?}");
+    for want in [
+        ("Supply Customer Data", "Customer", "C"),
+        ("Place Order", "Order", "C"),
+        ("Order Product", "Product", "RU"),
+        ("Request Catalog", "Product", "R"),
+    ] {
+        let found = cells.iter().any(|(f, d, c)| (f.as_str(), d.as_str(), c.as_str()) == want);
+        assert!(found, "{want:?} in {cells:?}");
+    }
+}
+
+#[test]
+fn sample_mind_map() {
+    use umlcraft_model::Color;
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let imported = umlcraft_asta::import(&path).unwrap();
+    let model = &imported.model;
+    model.check().unwrap();
+    assert!(!imported.skipped.contains_key("UMindMapDiagramImp"), "{:?}", imported.skipped);
+    let [map] = diagrams(model, DiagramKind::MindMap)[..] else { panic!("one mind map") };
+    assert_eq!(map.name(), "Process & Artifact");
+    assert!(matches!(model.get(map.owner().unwrap()).unwrap().kind(), ElementKind::Package));
+    let view = model.view(map.id()).unwrap();
+    struct Topic<'a> {
+        id: umlcraft_model::Id,
+        text: &'a str,
+        parent: Option<umlcraft_model::Id>,
+        floating: bool,
+        left: bool,
+        folded: bool,
+        boundary: bool,
+        stroke: Option<Color>,
+        fill: Option<Color>,
+    }
+    let topics: Vec<Topic> = view
+        .presentations()
+        .iter()
+        .filter_map(|p| match &p.shape {
+            Shape::Topic { text, parent, floating, left, folded, boundary, bounds } => {
+                assert!(bounds.x >= 0.0 && bounds.y >= 0.0 && bounds.width > 0.0, "{bounds:?}");
+                Some(Topic {
+                    id: p.id,
+                    text,
+                    parent: *parent,
+                    floating: *floating,
+                    left: *left,
+                    folded: *folded,
+                    boundary: *boundary,
+                    stroke: p.style.stroke,
+                    fill: p.style.fill,
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(topics.len(), 49);
+    let text = |id| topics.iter().find(|t| t.id == id).unwrap().text;
+    let tops: Vec<&Topic> = topics.iter().filter(|t| t.parent.is_none()).collect();
+    let [central] = tops[..] else { panic!("one central topic, no floating ones") };
+    assert_eq!(central.text, "Process & Artifact");
+    assert!(!central.floating && central.fill.is_none() && central.stroke.is_none());
+    // Main topics in Astah's order (top to bottom on each side), with their side and branch
+    // color.
+    let main: Vec<(&str, bool, Option<Color>)> = topics
+        .iter()
+        .filter(|t| t.parent == Some(central.id))
+        .map(|t| (t.text, t.left, t.stroke))
+        .collect();
+    let rgb = |r, g, b| Some(Color::rgb(r, g, b));
+    assert_eq!(
+        main,
+        [
+            ("Analysis", false, rgb(0xFF, 0xA5, 0x00)),
+            ("Design", false, rgb(0x5A, 0xA1, 0x37)),
+            ("Research", true, rgb(0xFF, 0x33, 0x66)),
+            ("Test", true, rgb(0x33, 0x33, 0xFF)),
+            ("Implementation", true, rgb(0x33, 0x66, 0xFF)),
+        ]
+    );
+    // Subtopics in Astah's order; only main topics take a side or a color.
+    let research = topics.iter().find(|t| t.text == "Research").unwrap().id;
+    let below: Vec<&str> =
+        topics.iter().filter(|t| t.parent == Some(research)).map(|t| t.text).collect();
+    assert_eq!(below, ["Risk", "Cost", "Schedule", "Technology", "Term"]);
+    assert!(
+        topics
+            .iter()
+            .filter(|t| t.parent.is_some_and(|p| p != central.id))
+            .all(|t| !t.left && t.stroke.is_none())
+    );
+    // A cloud around every main topic, nothing folded.
+    let clouds: Vec<&str> = topics.iter().filter(|t| t.boundary).map(|t| t.text).collect();
+    assert_eq!(clouds, ["Analysis", "Design", "Research", "Test", "Implementation"]);
+    assert!(topics.iter().all(|t| !t.folded && !t.floating));
+    // Links between topics, the arrow at the target.
+    let mut links: Vec<(&str, &str)> = view
+        .presentations()
+        .iter()
+        .filter_map(|p| match &p.shape {
+            Shape::Edge { source, target, .. } if p.element.is_none() => {
+                Some((text(*source), text(*target)))
+            }
+            _ => None,
+        })
+        .collect();
+    links.sort();
+    assert_eq!(
+        links,
+        [
+            ("Analysis", "Design"),
+            ("Design", "Implementation"),
+            ("Implementation", "Test"),
+            ("Research", "Analysis"),
+        ]
+    );
+    // The free text beside the map.
+    assert!(view.presentations().iter().any(|p| matches!(
+        &p.shape,
+        Shape::Text { text, .. } if text == "MindMaps are available in Astah Professional only"
+    )));
+}
+
 #[test]
 fn sample_activity_diagram() {
     let Some(path) = astah_file("Sample.asta") else { return };
     let imported = umlcraft_asta::import(&path).unwrap();
     let model = &imported.model;
-    // Data flow diagrams and flowcharts are activity diagrams to Astah, but other notations.
-    assert_eq!(imported.skipped.get("DataFlowDiagram"), Some(&4));
-    assert_eq!(imported.skipped.get("Flowchart"), Some(&1));
+    // Data flow diagrams and flowcharts are activity diagrams to Astah; both are read.
+    assert_eq!(imported.skipped.get("DataFlowDiagram"), None);
+    assert_eq!(imported.skipped.get("Flowchart"), None);
 
     let [diagram] = diagrams(model, DiagramKind::Activity)[..] else { panic!("one activity") };
     let activity = model.get(diagram.owner().unwrap()).unwrap();

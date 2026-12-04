@@ -40,6 +40,8 @@ mod read;
 pub(crate) use read::png;
 mod schema;
 mod structograms;
+mod timing;
+mod topics;
 mod update;
 mod update_activity;
 mod update_er;

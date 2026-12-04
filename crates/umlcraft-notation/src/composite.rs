@@ -382,11 +382,9 @@ impl Borne {
 fn borne_kind(model: &Model, kind: Option<DiagramKind>, p: &Presentation) -> Option<Borne> {
     match (kind?, element_kind(model, p)?) {
         (DiagramKind::CompositeStructure, ElementKind::Port(_)) => Some(Borne::Port),
-        (DiagramKind::Activity, ElementKind::ActivityNode(n)) if n.node.is_pin() => {
-            Some(Borne::Pin)
-        }
-        (DiagramKind::Activity, ElementKind::ActivityNode(n))
-            if n.node == ActivityNodeKind::ActivityParameter =>
+        (k, ElementKind::ActivityNode(n)) if k.is_activity() && n.node.is_pin() => Some(Borne::Pin),
+        (k, ElementKind::ActivityNode(n))
+            if k.is_activity() && n.node == ActivityNodeKind::ActivityParameter =>
         {
             Some(Borne::Parameter)
         }
@@ -443,7 +441,10 @@ fn nodes_of(view: &View) -> Nodes {
 /// action's or state's, or the frame), if that is shown.
 pub fn borne_nodes(model: &Model, diagram: Id) -> std::collections::HashMap<Id, Option<Id>> {
     let kind = model.diagram_kind(diagram);
-    let bordered = matches!(kind, Some(DiagramKind::Activity | DiagramKind::StateMachine));
+    let bordered = matches!(
+        kind,
+        Some(DiagramKind::Activity | DiagramKind::Flowchart | DiagramKind::StateMachine)
+    );
     let Some(view) = model.view(diagram).filter(|_| bordered) else {
         return Default::default();
     };
@@ -564,7 +565,10 @@ fn bordered_views(model: &Model) -> impl Iterator<Item = (Id, &View, Option<Diag
         matches!(
             kind,
             Some(
-                DiagramKind::CompositeStructure | DiagramKind::Activity | DiagramKind::StateMachine
+                DiagramKind::CompositeStructure
+                    | DiagramKind::Activity
+                    | DiagramKind::Flowchart
+                    | DiagramKind::StateMachine
             )
         )
         .then_some((d, view, kind))

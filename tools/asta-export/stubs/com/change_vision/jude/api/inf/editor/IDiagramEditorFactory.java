@@ -11,4 +11,5 @@ public interface IDiagramEditorFactory {
     public abstract com.change_vision.jude.api.inf.editor.ERDiagramEditor getERDiagramEditor() throws com.change_vision.jude.api.inf.exception.InvalidUsingException;
     public abstract com.change_vision.jude.api.inf.editor.ActivityDiagramEditor getActivityDiagramEditor() throws com.change_vision.jude.api.inf.exception.InvalidUsingException;
     public abstract com.change_vision.jude.api.inf.editor.RequirementDiagramEditor getRequirementDiagramEditor() throws com.change_vision.jude.api.inf.exception.InvalidUsingException;
+    public abstract com.change_vision.jude.api.inf.editor.MindmapEditor getMindmapEditor() throws com.change_vision.jude.api.inf.exception.InvalidUsingException;
 }

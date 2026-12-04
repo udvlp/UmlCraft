@@ -13,7 +13,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
-use umlcraft_model::{DiagramKind, DiagramProps, ErNotation};
+use umlcraft_model::{DfdNotation, DiagramKind, DiagramProps, ErNotation};
 use umlcraft_notation::layout::{self, Direction};
 use umlcraft_notation::palette::{EdgeTool, NodeTool, Tool};
 
@@ -51,7 +51,7 @@ pub struct State {
 impl State {
     /// The kind of the diagram shown.
     pub fn diagram(&self) -> Option<DiagramKind> {
-        self.props.map(|p| p.diagram)
+        self.props.as_ref().map(|p| p.diagram)
     }
 }
 
@@ -194,7 +194,7 @@ pub fn tabs(state: &State) -> Vec<(RibbonTab, String)> {
         (RibbonTab::Home, t!("ribbon.tab.home").to_string()),
         (RibbonTab::View, t!("ribbon.tab.view").to_string()),
     ];
-    if let Some(p) = state.props {
+    if let Some(p) = &state.props {
         let key = match p.objects {
             true => crate::workspace::NewItem::ObjectDiagram.key(),
             false => diagram_key(p.diagram),
@@ -213,14 +213,19 @@ pub fn diagram_key(kind: DiagramKind) -> String {
 pub fn groups(tab: RibbonTab, state: &State) -> Vec<Group> {
     match tab {
         RibbonTab::Home => home(state),
-        RibbonTab::Diagram => match (state.props, state.structogram) {
+        RibbonTab::Diagram => match (&state.props, state.structogram) {
             (Some(p), _) => {
                 // On a sequence diagram: whether it shows message numbers, and whether flat ones.
                 let numbering = (p.diagram == DiagramKind::Sequence)
                     .then_some((!p.hide_message_numbers, p.flat_message_numbers));
-                let notation = (p.diagram == DiagramKind::EntityRelationship).then_some(p.notation);
-                let palette = umlcraft_notation::palette::diagram_palette(&p);
-                diagram(&palette, state.tool, numbering, notation)
+                let notation = match p.diagram {
+                    DiagramKind::EntityRelationship => notation_items(p.notation),
+                    DiagramKind::DataFlow => dfd_notation_items(p.dfd_notation),
+                    _ => Vec::new(),
+                };
+                let palette = umlcraft_notation::palette::diagram_palette(p);
+                let tips = if p.diagram == DiagramKind::Timing { "timing_" } else { "" };
+                diagram_with_tips(&palette, state.tool, numbering, notation, tips)
             }
             (None, Some(allowed)) => structogram(allowed),
             (None, None) => Vec::new(),
@@ -389,8 +394,8 @@ pub fn tool_group(tool: Tool) -> ToolGroup {
         Tool::Node(NodeTool::Note) | Tool::Edge(EdgeTool::NoteAnchor) | Tool::Text | Tool::Line => {
             ToolGroup::Notes
         }
-        Tool::Node(_) => ToolGroup::Elements,
-        Tool::Edge(_) => ToolGroup::Relations,
+        Tool::Node(_) | Tool::Topic => ToolGroup::Elements,
+        Tool::Edge(_) | Tool::TopicLink => ToolGroup::Relations,
     }
 }
 
@@ -401,11 +406,24 @@ pub fn tool_label(tool: Tool) -> String {
     }
 }
 
+#[cfg(test)]
 fn diagram(
     tools: &[Tool],
     current: Tool,
     numbering: Option<(bool, bool)>,
-    notation: Option<ErNotation>,
+    notation: Vec<Item>,
+) -> Vec<Group> {
+    diagram_with_tips(tools, current, numbering, notation, "")
+}
+
+/// [`diagram`], with the tools' tips looked up under `tool_tip.{tips}{key}` first: timing
+/// diagrams use the same tools in their own way (`timing_`).
+fn diagram_with_tips(
+    tools: &[Tool],
+    current: Tool,
+    numbering: Option<(bool, bool)>,
+    notation: Vec<Item>,
+    tips: &str,
 ) -> Vec<Group> {
     let items = |which: ToolGroup, size: Size| -> Vec<Item> {
         tools
@@ -421,8 +439,13 @@ fn diagram(
                 .size(size)
                 .selected(tool == current);
                 // Tools whose name alone does not say how they are used have a `tool_tip` text.
-                let tip = format!("tool_tip.{}", tool.key());
-                match crate::_rust_i18n_try_translate(&rust_i18n::locale(), tip) {
+                let locale = rust_i18n::locale();
+                let tip = |prefix: &str| {
+                    let key = format!("tool_tip.{prefix}{}", tool.key());
+                    crate::_rust_i18n_try_translate(&locale, key)
+                };
+                let own = (!tips.is_empty()).then(|| tip(tips)).flatten();
+                match own.or_else(|| tip("")) {
                     Some(tip) => item.tooltip(tip.into_owned()),
                     None => item,
                 }
@@ -458,7 +481,7 @@ fn diagram(
         ("relations", items(ToolGroup::Relations, Size::Small)),
         ("notes", items(ToolGroup::Notes, Size::Small)),
         ("numbering", numbering),
-        ("notation", notation.map_or_else(Vec::new, notation_items)),
+        ("notation", notation),
     ]
     .into_iter()
     .filter(|(_, items)| !items.is_empty())
@@ -482,6 +505,27 @@ fn notation_items(current: ErNotation) -> Vec<Item> {
         )
         .tooltip(t!(format!("tool_tip.notation_{key}")))
         .action(crate::SetErNotation { notation })
+        .size(Size::Small)
+        .selected(notation == current)
+    })
+    .collect()
+}
+
+/// The notations a data flow diagram can be drawn in, the current one checked.
+fn dfd_notation_items(current: DfdNotation) -> Vec<Item> {
+    [
+        (DfdNotation::DeMarco, "demarco", "notationDemarco"),
+        (DfdNotation::GaneSarson, "gane_sarson", "notationGaneSarson"),
+    ]
+    .into_iter()
+    .map(|(notation, key, icon)| {
+        Item::new(
+            format!("notation-{key}"),
+            icons::own_icon(icon),
+            t!(format!("ribbon.notation.{key}")),
+        )
+        .tooltip(t!(format!("tool_tip.notation_{key}")))
+        .action(crate::SetDfdNotation { notation })
         .size(Size::Small)
         .selected(notation == current)
     })
@@ -1171,14 +1215,22 @@ mod tests {
             [
                 "Aktivitätsdiagramm",
                 "Anforderungsdiagramm",
+                "Anforderungstabelle",
                 "Anwendungsfalldiagramm",
+                "CRUD-Matrix",
+                "Datenflussdiagramm",
                 "ER-Diagramm",
+                "Flussdiagramm",
                 "Klassendiagramm",
+                "Kommunikationsdiagramm",
                 "Komponentendiagramm",
                 "Kompositionsstrukturdiagramm",
+                "Mindmap",
                 "Objektdiagramm",
                 "Sequenzdiagramm",
                 "Struktogramm",
+                "Timing-Diagramm",
+                "Traceability-Map",
                 "Verteilungsdiagramm",
                 "Zustandsdiagramm",
             ]
@@ -1188,15 +1240,23 @@ mod tests {
             [
                 "Activity diagram",
                 "Class diagram",
+                "Communication diagram",
                 "Component diagram",
                 "Composite structure diagram",
+                "CRUD matrix",
+                "Data flow diagram",
                 "Deployment diagram",
                 "ER diagram",
+                "Flowchart",
+                "Mind map",
                 "Object diagram",
                 "Requirement diagram",
+                "Requirement table",
                 "Sequence diagram",
                 "State machine diagram",
                 "Structogram",
+                "Timing diagram",
+                "Traceability map",
                 "Use case diagram",
             ]
         );
@@ -1204,18 +1264,26 @@ mod tests {
         assert_eq!(
             sorted("fr"),
             [
+                "Carte de traçabilité",
+                "Carte mentale",
                 "Diagramme d'activité",
                 "Diagramme d'états-transitions",
                 "Diagramme d'exigences",
                 "Diagramme d'objets",
                 "Diagramme de cas d'utilisation",
                 "Diagramme de classes",
+                "Diagramme de communication",
                 "Diagramme de composants",
                 "Diagramme de déploiement",
+                "Diagramme de flux de données",
                 "Diagramme de séquence",
                 "Diagramme de structure composite",
+                "Diagramme de timing",
                 "Diagramme entité-association",
+                "Matrice CRUD",
+                "Organigramme",
                 "Structogramme",
+                "Tableau des exigences",
             ]
         );
     }
@@ -1233,7 +1301,7 @@ mod tests {
         });
         for p in every {
             let tools = palette::diagram_palette(&p);
-            let groups = diagram(&tools, Tool::Select, None, Some(p.notation));
+            let groups = diagram(&tools, Tool::Select, None, super::notation_items(p.notation));
             for tool in tools {
                 let id = format!("tool-{}", tool.key());
                 let found = groups.iter().flat_map(|g| &g.items).filter(|i| i.id == id).count();
@@ -1246,7 +1314,7 @@ mod tests {
     fn an_object_diagram_starts_its_groups_with_object_and_link() {
         let tools =
             palette::diagram_palette(&DiagramProps { objects: true, ..props(DiagramKind::Class) });
-        let groups = diagram(&tools, Tool::Select, None, None);
+        let groups = diagram(&tools, Tool::Select, None, Vec::new());
         let first = |id: &str| groups.iter().find(|g| g.id == id).map(|g| g.items[0].id.clone());
         assert_eq!(first("elements").as_deref(), Some("tool-object"));
         assert_eq!(first("relations").as_deref(), Some("tool-link"));
@@ -1342,7 +1410,7 @@ mod tests {
     fn labels_go_one_step_at_a_time() {
         let make = || {
             let tools = palette::diagram_palette(&props(DiagramKind::Class));
-            diagram(&tools, Tool::Select, None, None)
+            diagram(&tools, Tool::Select, None, Vec::new())
         };
         let measure = |text: &str, _| text.chars().count() as f32 * 7.0;
         let sizes = |groups: &[Group], id: &str| -> Vec<Size> {
@@ -1407,7 +1475,7 @@ mod tests {
     #[test]
     fn a_folded_group_shows_its_selected_tool() {
         let tools = palette::diagram_palette(&props(DiagramKind::Class));
-        let mut groups = diagram(&tools, Tool::Edge(EdgeTool::Generalization), None, None);
+        let mut groups = diagram(&tools, Tool::Edge(EdgeTool::Generalization), None, Vec::new());
         let relations = groups.iter_mut().find(|g| g.id == "relations").unwrap();
         let icon = relations.items.iter().find(|i| i.selected).unwrap().icon.clone();
         assert!(super::collapsed(relations));
@@ -1426,7 +1494,7 @@ mod tests {
         // gives the notes and relationships theirs back.
         let make = || {
             let tools = palette::diagram_palette(&props(DiagramKind::Activity));
-            diagram(&tools, Tool::Select, None, None)
+            diagram(&tools, Tool::Select, None, Vec::new())
         };
         let measure = |text: &str, _| text.chars().count() as f32 * 7.0;
         let mut bare = make();

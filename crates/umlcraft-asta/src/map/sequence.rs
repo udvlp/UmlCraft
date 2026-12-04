@@ -18,7 +18,11 @@ impl Importer<'_> {
                 continue;
             }
             let represents = self.r.obj(role, "base").and_then(|b| self.classifier(b));
-            let data = self.data(role, ElementKind::Lifeline(LifelineProps { represents }), &[]);
+            let data = self.data(
+                role,
+                ElementKind::Lifeline(LifelineProps { represents, ..Default::default() }),
+                &[],
+            );
             self.create(interaction, data, Some(role));
         }
 
@@ -198,6 +202,7 @@ impl Importer<'_> {
             arguments,
             return_value,
             guard,
+            activator: None,
         });
         let data = self.data(object, kind, &[]);
         self.create(container, data, Some(object));

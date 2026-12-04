@@ -80,6 +80,7 @@ const LISTED_PROBLEMS: usize = 20;
 struct TreeMeta {
     id: Id,
     kind: ElementKind,
+    icon: Option<SharedString>,
     is_root: bool,
 }
 
@@ -1768,10 +1769,10 @@ impl MainView {
         let ws = self.workspace.read(cx);
         let props =
             ws.active_diagram.and_then(|d| ws.doc.model().get(d)).and_then(|e| match e.kind() {
-                ElementKind::Diagram(p) => Some(*p),
+                ElementKind::Diagram(p) => Some(p.clone()),
                 _ => None,
             });
-        let diagram = props.map(|p| p.diagram);
+        let diagram = props.as_ref().map(|p| p.diagram);
         let structogram = self.active_structogram(cx).map(|view| view.read(cx).allowed());
         // A structogram's selection is its own; it pastes what the system's clipboard holds.
         let has_selection = match structogram {
@@ -2208,7 +2209,7 @@ impl MainView {
                     let meta = meta.get(&item.id);
                     let kind = meta.map(|m| m.kind.type_name()).unwrap_or_default();
                     // Members and other elements without an icon keep the names in line.
-                    let icon = match meta.and_then(|m| icons::kind_icon(&m.kind)) {
+                    let icon = match meta.and_then(|m| m.icon.clone()) {
                         Some(icon) => shell::icon(icon).size_4().into_any_element(),
                         None => div().size_4().into_any_element(),
                     };
@@ -2302,7 +2303,8 @@ impl MainView {
     /// The properties panel under a heading that names what it shows, like "CLASS".
     fn properties_area(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let ws = self.workspace.read(cx);
-        let kind = ws.shown_element().and_then(|id| ws.doc.model().get(id)).map(|e| e.kind());
+        let shown = ws.shown_element().and_then(|id| ws.doc.model().get(id));
+        let kind = shown.map(|e| e.kind());
         let structogram = self.properties.read(cx).structogram_heading(cx);
         let header = match kind {
             // The structogram's selected element, or the structogram itself.
@@ -2310,7 +2312,7 @@ impl MainView {
                 panel_header(None, structogram.unwrap_or_default().to_uppercase(), None, cx)
             }
             Some(kind) => panel_header(
-                icons::kind_icon(kind),
+                shown.and_then(icons::element_icon),
                 t!(format!("kind.{}", kind.type_name())).to_uppercase(),
                 None,
                 cx,
@@ -2475,7 +2477,15 @@ fn tree_item(
 ) -> TreeItem {
     let e = model.get(id).expect("tree only visits existing elements");
     let key = SharedString::from(id.to_string());
-    meta.insert(key.clone(), TreeMeta { id, kind: e.kind().clone(), is_root: id == model.root() });
+    meta.insert(
+        key.clone(),
+        TreeMeta {
+            id,
+            kind: e.kind().clone(),
+            icon: icons::element_icon(e),
+            is_root: id == model.root(),
+        },
+    );
     let children: Vec<TreeItem> = labels::tree_children(model, e)
         .into_iter()
         .map(|c| tree_item(model, c, folds, meta))
@@ -2852,6 +2862,14 @@ impl Render for MainView {
                 this.with_workspace(cx, move |ws| {
                     if let Some(diagram) = ws.active_diagram {
                         ws.set_er_notation(diagram, notation);
+                    }
+                })
+            }))
+            .on_action(cx.listener(|this, a: &crate::SetDfdNotation, _, cx| {
+                let notation = a.notation;
+                this.with_workspace(cx, move |ws| {
+                    if let Some(diagram) = ws.active_diagram {
+                        ws.set_dfd_notation(diagram, notation);
                     }
                 })
             }))

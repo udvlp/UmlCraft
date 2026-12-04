@@ -132,7 +132,10 @@ IE and IDEF1X notations (see [Entity-relationship diagrams](#entity-relationship
 Version 7 adds `{xor}` constraints, ER domains, keys, indexes, checks and column details, and
 the `simpleStates`, `lookHere` and `sharedChosen` settings; its migration does nothing either.
 Version 8 adds requirement diagrams with requirements and test cases (see
-[Requirement diagrams](#requirement-diagrams)); its migration does nothing.
+[Requirement diagrams](#requirement-diagrams)); its migration does nothing. Version 9 adds
+flowcharts, communication and data flow diagrams (see [Flowcharts](#flowcharts),
+[Communication diagrams](#communication-diagrams) and
+[Data flow diagrams](#data-flow-diagrams)); its migration does nothing either.
 Every addition to the schema gets a new version, even one older files need no migration for:
 an older UmlCraft ignores fields it does not know and would drop them on saving, but it
 refuses a file of a newer version. `tests/order-system.ucraft` is the golden file of the
@@ -1422,6 +1425,244 @@ export creates them with `BasicModelEditor.createRequirement`, `createTestCase` 
 `create…Dependency` methods (deriveReqt, copy and trace take the supplier first, satisfy,
 verify and refine the client), and draws them with `RequirementDiagramEditor`. The API draws
 no containment lines; the export reports them as dropped.
+
+## Flowcharts
+
+A flowchart (`DiagramKind::Flowchart`, file format 9) is an activity diagram drawn with
+flowchart symbols, as in Astah: it shows an activity (`DiagramKind::is_activity` covers both
+kinds wherever activity diagrams are treated alike), and each step is an action whose first
+stereotype names its symbol (`FlowShape`, with Astah's spellings: `flow_process`,
+`judgement`, `hand_inputting`, `roop_start` …) and whose presentation is iconic. A plain
+action stays a rounded box; the connector is the activity diagram's connector. The palette's
+`NodeTool::Flow(shape)` creates such an action.
+
+`umlcraft_notation::flow` holds the symbols: their smallest size, the part of the shape the
+name goes in (as fractions of its size, measured in Astah's SVG) and their outlines. The scene
+(`layout_flow`, `Figure::Flow`) keeps a symbol's width, breaks the name into lines in that
+area and grows the symbol downwards to hold them (Astah's rule: the area must hold the text);
+the lines stand left-aligned in a block centered in the area. The server and computer are
+icons of a fixed size with the name below.
+
+The `.asta` import reads activity diagrams tagged `jude.biz.flow_chart` as flowcharts and an
+`ActionStatePresentation` of notation 1 with a symbol's stereotype as iconic. The API can
+neither set that tagged value nor make a flowchart: the export writes an activity diagram,
+gives its actions their stereotype and `notation_type` `icon`, and reports `flowchart` as
+dropped.
+
+## Communication diagrams
+
+A communication diagram (`DiagramKind::Communication`, file format 9) shows an interaction,
+like a sequence diagram, and is owned by it: its lifelines are plain `Shape::Node` boxes (or
+the robustness icon of their type), the links between them are `Link` elements owned by the
+interaction, whose ends may be lifelines, and its messages are the interaction's `Message`
+elements in their order. A message carries no position; `MessageProps::activator` names the
+message whose handling sends it, which gives the numbers (`communication::numbers`: `1`,
+`2`, `2.1`, …, from the interaction's order and the activators).
+
+A message is drawn as `Shape::Arrow { link, ratio, backward }`: a 40 px arrow parallel to the
+link's routed line at `ratio` of its length, 20 px to the left of the direction it travels,
+with its label 45 px out on the same side (measured in Astah's SVG). The direction follows
+from the message's sender and the link's ends; only on a link from a lifeline to itself,
+whose ends are the same, does `backward` decide it. The arrows are added to the scene's edges
+after the links (`communication::arrows`), are attached to their link (deleting the link
+deletes them) and have no bounds of their own. `communication::connect_message` draws a
+message: it finds or makes the link and puts the arrow at the next free place along it (0.5,
+0.3, 0.7, …). Arranging leaves room on a link for its arrows and labels
+(`layout::message_margins`).
+
+The `.asta` import reads a `UCollaborationDiagramImp`: the collaboration's classifier roles
+become lifelines, its association roles links, and the interaction's messages are sorted by
+their stored number (`index`); a `MessageCLPresentation` becomes an arrow from its
+`pointRatio` and `direction`. Astah's API has no editor for communication diagrams, so the
+export leaves them and their interaction out and reports `communication` as dropped.
+
+## Data flow diagrams
+
+A data flow diagram (`DiagramKind::DataFlow`, file format 9) belongs to a package, as class
+diagrams do, and so do its elements (`umlcraft_model::dfd`): processes (`DfdProcess`, with
+their number, Gane and Sarson's operation and the data flow diagram that details them,
+`detail`, a weak reference), external entities, data stores, anchors (where a flow of a
+detail diagram leaves it for the level above) and data flows (`DataFlow`, a relationship
+whose name is the data, `both_ways` for an arrowhead at either end). A data flow has a
+process at one end at least (`EdgeTool::DataFlow`). External entities and data stores are
+named elements that several diagrams show; `show_element` may show them a second time on
+one diagram, and the scene marks all but the first presentation as a copy
+(`dfd::mark_copies`: an asterisk in DeMarco's notation, a second line in a Gane and Sarson
+store).
+
+`DiagramProps::dfd_notation` chooses DeMarco or Gane and Sarson; the scene lays out the nodes
+in it (`umlcraft_notation::dfd::layout`, `Figure::Dfd`) as measured in Astah's SVG: a
+DeMarco process is a circle that breaks its name to the width of the square inside it, also
+inside a word too long for a line, and grows until the name and the number above it fit; a
+Gane and Sarson process is a box with rounded corners and compartments for number, name and
+operation. External entities and stores are as wide as their name and 10 on each side when
+sized automatically. Flows end in open arrowheads.
+
+The `.asta` import reads the activity diagrams tagged `jude.dfd.diagram` (`map/dfd.rs`):
+processes are subactivity states tagged `jude.dfd.kind.processbox`, whose submachine's
+diagram becomes `detail`; external entities and data stores are tagged classifiers of the
+package, which the object flow states on the diagrams stand for; anchors are final states;
+flows are transitions whose guard is the data. Astah's API only reads data flow diagrams, so
+the export leaves them out and reports `dataFlow` as dropped.
+
+## Requirement tables
+
+A requirement table (`DiagramKind::RequirementTable`, file format 9) is the first diagram kind
+computed from the model (`DiagramKind::is_derived`): it keeps no presentations, only
+`DiagramProps::requirement_table` (`umlcraft_model::table`: which of the ID, name and text
+columns show, the order, whether subpackages count and how many levels of nested
+requirements are listed). `umlcraft_notation::table::requirements` finds the rows each time
+the scene is built: the requirements of the table's package, depth first, and of its
+subpackages, sorted as set; `table::scene` lays them out as Astah does (columns 150, 200 and
+350 wide, a 20 px grey header, rows 16 px a line plus 4, the text broken into lines), one
+node (`Figure::TableRow`) per row whose id and element are the requirement's, and a header
+node whose id is the table's. So a click on a row selects the requirement, and the rows'
+`RequirementId`, `Name` and `RequirementText` texts edit it in place as on a requirement
+box. The workspace takes an id that is no presentation of a derived diagram for the element
+itself (`workspace::shown_element`); rows cannot be moved or resized, and the palette offers
+no tools, not even free texts and lines.
+
+The `.asta` import reads `UModelElementTableImp` with its style map (`table.order`,
+`table.*.visibility`, `table.all.hierarchy`, `table.hierarchy.value`) and ignores its row
+presentations, which Astah keeps as a cache. Astah's API cannot make tables, so the export
+reports `requirementTable` as dropped.
+
+## CRUD matrices
+
+A CRUD matrix (`DiagramKind::CrudMatrix`, file format 9) is computed from the model like a
+requirement table. `DiagramProps::crud` (`umlcraft_model::crud::CrudMatrixProps`) keeps its
+axes, rows of functions and columns of data, each a list of groups (`CrudGroup`: the diagram
+the members came from, a weak reference, and the members in order), and what it shows of
+them (group lines, totals, process numbers, physical names). What a function does with data
+is not the matrix's but the model's: a `CrudAccess` element (C, R, U and D as `Crud`) with
+strong references to the function (a use case, data flow process or action,
+`ElementKind::is_crud_function`) and the data (an ER entity, class or data store,
+`is_crud_data`), in the function's package and hidden from the model tree, as Astah keeps
+them as hidden dependencies. So every matrix showing a pair shows the same letters.
+
+`umlcraft_notation::crud::scene` lays the matrix out: colored cells first (row headers,
+column headers, grey group and total cells), then a node per column header and a node per
+row lying over the cells (`Figure::TableRow { see_through }`), whose id and element are the
+row's function or group diagram. A row's cells are its texts of role `RowRole::Crud` with the
+column's data as element, so a double-click edits them in place (`Workspace::set_crud`,
+`crud::set_access`, which deletes an access cleared to nothing). Group and total cells are
+the union of the cells they stand for. Unlike Astah, column headers are written across, as
+GPUI draws no rotated text; each column is as wide as its header. A diagram or element
+dropped from the model tree goes onto the axes (`crud::add_to_axes`: use case, activity,
+flowchart and data flow diagrams as row groups, ER and class diagrams as column groups,
+single elements at the end of their axis); Delete takes the selected rows or columns off the
+axes and leaves the model alone.
+
+The `.asta` import reads `UMatrixDiagramImp`'s `rowHeaders` and `columnHeaders` (a header
+whose model is a diagram starts a group; hidden headers and the total are left out) and its
+style map, once every diagram exists (`map/crud.rs`), and turns hidden dependencies tagged
+`matrix_access_type` into `CrudAccess` elements. The export reports `crudMatrix` as dropped.
+
+## Mind maps
+
+A mind map (`DiagramKind::MindMap`, file format 9) belongs to a package, like a class
+diagram, and holds no model elements: its topics are presentations (`Shape::Topic`) with
+their text, the topic they branch off (`parent`, a presentation id) and whether they float,
+stand left of the central topic (main topics only), are folded or have a cloud. The central
+topic is the one without parent that does not float; a new mind map starts with it, named
+like the diagram (`edit::create_diagram`). Siblings are ordered as in the view, so moving a
+topic among them reorders presentations. A topic hangs on its parent (`View::holders`), so
+removing it removes its subtopics; the central topic cannot be deleted. Links are plain
+edges without element between two topics; a main topic's branch color is its
+`Style::stroke`.
+
+`umlcraft_notation::mindmap` lays the map out as Astah does (`tidy`): each topic as wide as
+its text plus 20 and a line plus 8 high, in 20 bold at the center, 16 for main topics and 12
+below; main topics 40 beside the central topic, subtopics 20 beside their parent, each block
+of siblings centered on its parent with gaps of 20, 10 and 5 by level (a single child leaves
+a gap below it), 13 more above and below a cloud. Only the central and floating topics keep
+the place they were given. `edit::apply` tidies a map after every edit that changed what its
+layout depends on (`fingerprints`), so a map imported with Astah's layout keeps it until it
+is changed, and a topic dragged away goes back; `after_drag` first moves a topic dropped on
+another below it and lets a main topic dropped across the central topic change sides.
+
+The scene draws topics as their own figure (`Figure::Topic`): the central and floating
+topics as filled boxes with rounded corners, the others as their text over a line in their
+branch's color (`NodeShape::stroke`), with the curve from the topic they branch off (a band
+from 5 to 2 px for main topics) and a small circle where a folded topic's subtopics would
+start. `decorate` drops topics hidden in folded ones, puts the clouds behind everything (nodes
+of their own whose ids are derived from the topic's, so that a click on them selects
+nothing) and draws links as dashed grey arrows.
+
+The `.asta` import reads `UMindMapDiagramImp` (`map/mindmap.rs`): the root topic and the
+floating topics with their subtopics in Astah's order, the side from `position`, the branch
+color from the line color of a main topic's edge, clouds from `MMBoundaryPresentation`s and
+links from `MMLinkPresentation`s, whose `servers[0]` carries the arrow. Topic icons,
+hyperlinks, fonts and link routes are left out. The export draws mind maps with
+`MindmapEditor`: topics in order with their side, floating topics at their offset from the
+central topic (which Astah puts at 200, 200), clouds, links and branch, fill and font colors.
+Astah keeps a map's name and its central topic's text as one value, so the map takes the
+topic's text (reported as `mindMapName` where they differed); folding fails in Astah's
+headless API (`foldedTopic`), and notes cannot be put on a mind map.
+
+## Traceability maps
+
+A traceability map (`DiagramKind::TraceabilityMap`, file format 9) is derived, like
+requirement tables and CRUD matrices: it has no presentations, only its settings
+(`TraceabilityProps` in `DiagramProps::trace`): the element it starts at (a weak reference,
+`RefRole::TraceRoot`, cleared when the element goes), how many relationships deep it goes
+(1 to 50) and whether it shows what the root depends on, what depends on it and the diagrams
+an element owns.
+
+`umlcraft_notation::trace` computes the map each time its scene is built. `Relations` turns
+every relationship into a step from the element that depends to the one it depends on:
+client to supplier (dependencies, realizations and the requirement relations), specific to
+general, including to included and extending to extended use case, and toward a navigable
+association end; an element also depends on the diagrams it owns. `entries` follows the
+steps from the root depth first, targets to the left and sources to the right, showing each
+element once where it is first reached, siblings by name. The scene lays the entries out as
+mind map topics (`mindmap::layout_tree`, `dress`), each node's id the element's, so a click
+selects the element, and the relationship's stereotype or type name as a keyword above the
+name. Attribute and parameter types, relationship topics and Astah's layout cache are left
+out.
+
+The `.asta` import recognizes a mind map tagged `jude.traceability_map` and reads the
+diagram's style map: `refer.id` names the start element by its Astah id (resolved once every
+element exists, `trace_roots`), `req.show.topic.hierarchy` the depth, `req.show.depend.to`,
+`req.show.depend.by` and `req.show.diagram` the sides. Astah's API cannot create
+traceability maps, so the export reports them as dropped.
+
+## Timing diagrams
+
+A timing diagram (`DiagramKind::Timing`, file format 9) shows an interaction, like a sequence
+diagram, and is owned by it; a new one gets an interaction of its own, as in Astah. The time
+axis belongs to the diagram (`TimingProps`: ticks with a label and the distance to the next
+tick, 50 by default, and a unit shown after numeric labels), the states to the lifeline
+(`LifelineTiming` in `LifelineProps::timing`: state names top to bottom and the changes, each
+"from tick n on, state i", optionally sloping to the next state instead of stepping). A
+lifeline therefore keeps its states on every timing diagram of its interaction.
+
+Lanes are lifeline presentations (`Shape::Node`) in view order. `umlcraft_notation::timing`
+lays them out (`Layout`): the frame at (10, 10), lanes stacked from 40 below its top across its
+full width, a name column (at least 40) and a column of state labels (at least 100) before the
+first tick, state rows 20 apart, the axis drawn as ticks across the frame's bottom edge with
+their labels below it. A lane is as high as stored but never lower than its states need;
+`edit::apply` keeps the stored bounds where the layout puts them (`tidy`), so a drag starts
+from what is shown, and `after_drag` reorders lanes dropped above one another. Astah writes the
+lifeline's name upwards; GPUI cannot rotate text, so UmlCraft writes it across and widens the
+name column.
+
+Messages (`Shape::TimingMessage`), duration constraints (`Shape::TimingSpan`) and time
+constraints (`Shape::TimingMark`) store times in ticks (2.5 is halfway from the third tick to
+the fourth); a message's ends sit on the state lines at those times, a duration constraint is
+a horizontal line with open arrows and bars at its ends, a time constraint a short line from
+the state line to its label. Duration and time constraints on timing diagrams refer to a
+lifeline (`RefRole::Constrained` accepts lifelines) rather than to messages, since Astah ties
+them to ticks and state invariants. Inserting or removing a tick moves later changes and times
+with it (`insert_tick`, `remove_tick`).
+
+The `.asta` import reads `UTimingDiagramImp`: tick constraints (tag `jude.uml.time_unit`)
+become ticks with widths from the tick presentations, state constraints (tag
+`jude.uml.state_condition`) a lifeline's states, the state invariants per lifeline and tick its
+changes (`jude.uml.continuous` for slopes), `TimingMessagePresentation`s messages at their
+segment's tick plus the stored ratio, duration constraints between two ticks and time
+constraints at a state invariant. Astah's API only reads timing diagrams, so the export drops
+them with their interaction and reports `timing`.
 
 ## MCP server
 

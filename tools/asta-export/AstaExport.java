@@ -36,6 +36,7 @@ import com.change_vision.jude.api.inf.editor.CompositeStructureModelEditor;
 import com.change_vision.jude.api.inf.editor.DiagramEditor;
 import com.change_vision.jude.api.inf.editor.ERDiagramEditor;
 import com.change_vision.jude.api.inf.editor.ERModelEditor;
+import com.change_vision.jude.api.inf.editor.MindmapEditor;
 import com.change_vision.jude.api.inf.editor.RequirementDiagramEditor;
 import com.change_vision.jude.api.inf.editor.SequenceDiagramEditor;
 import com.change_vision.jude.api.inf.editor.StateMachineDiagramEditor;
@@ -82,6 +83,7 @@ import com.change_vision.jude.api.inf.model.IInteractionOperand;
 import com.change_vision.jude.api.inf.model.IInteractionUse;
 import com.change_vision.jude.api.inf.model.ILifeline;
 import com.change_vision.jude.api.inf.model.IMessage;
+import com.change_vision.jude.api.inf.model.IMindMapDiagram;
 import com.change_vision.jude.api.inf.model.IModel;
 import com.change_vision.jude.api.inf.model.INamedElement;
 import com.change_vision.jude.api.inf.model.IObjectNode;
@@ -111,6 +113,13 @@ public final class AstaExport {
     private static final double FIRST_OPERAND_TOP = 25.09375;
     /// Where a boundary's name stands below its top.
     private static final double BOUNDARY_NAME_TOP = 7;
+    /// UmlCraft's colors of mind maps (`umlcraft_notation::mindmap`): the fill of the central
+    /// and of floating topics, which is also their border unless they set one, the branch
+    /// colors main topics take by their place among their siblings, and links.
+    private static final String CENTRAL_FILL = "#FFFF99";
+    private static final String FLOATING_FILL = "#FFFFCC";
+    private static final String[] BRANCH_COLORS = {"#66CCFF", "#FF9999", "#7ACC52", "#FF9929", "#E6E625", "#173A91"};
+    private static final String LINK_COLOR = "#999999";
 
     public static void main(String[] args) {
         if (args.length != 4) {
@@ -1004,6 +1013,13 @@ public final class AstaExport {
                 case "diagram" -> {
                     if ("entityRelationship".equals(text(e, "diagram"))) {
                         erDiagrams.add(child);
+                    } else if ("dataFlow".equals(text(e, "diagram"))
+                            || "requirementTable".equals(text(e, "diagram"))
+                            || "crudMatrix".equals(text(e, "diagram"))
+                            || "traceabilityMap".equals(text(e, "diagram"))) {
+                        // The API cannot make data flow diagrams, requirement tables, CRUD
+                        // matrices or traceability maps.
+                        drop(text(e, "diagram"));
                     } else {
                         diagrams.add(child);
                     }
@@ -1012,12 +1028,21 @@ public final class AstaExport {
                 case "erEntity", "erRelationship", "erIsA", "erDomain" -> erElements.add(child);
                 case "interaction" -> {
                     List<String> own = new ArrayList<>();
+                    boolean communication = false;
                     for (String d : children(child)) {
-                        if ("diagram".equals(type(elements.get(d)))) {
+                        if (!"diagram".equals(type(elements.get(d)))) {
+                            continue;
+                        }
+                        // The API cannot draw communication or timing diagrams.
+                        String kind = text(elements.get(d), "diagram");
+                        if ("communication".equals(kind) || "timing".equals(kind)) {
+                            drop(kind);
+                            communication = true;
+                        } else {
                             own.add(d);
                         }
                     }
-                    if (own.isEmpty()) {
+                    if (own.isEmpty() && !communication) {
                         drop("interaction");
                     }
                     diagrams.addAll(own);
@@ -1040,6 +1065,11 @@ public final class AstaExport {
                 // Comments, instances, links, system boundaries and connectors are created with
                 // their presentations on diagrams.
                 case "comment", "instance", "link", "systemBoundary", "connector" -> {
+                }
+                // The elements of data flow diagrams and the letters of CRUD matrices, which are
+                // reported with their diagrams.
+                case "dfdProcess", "externalEntity", "dataStore", "dfdAnchor", "dataFlow",
+                        "crudAccess" -> {
                 }
                 default -> drop(type);
             }
@@ -1630,8 +1660,14 @@ public final class AstaExport {
                 diagram = d;
                 current = sd;
             }
-            case "activity" -> {
+            case "activity", "flowchart" -> {
                 // An activity diagram brings its own activity, owned by the activity's owner.
+                // The API cannot mark one as a flowchart (Astah's tagged value
+                // `jude.biz.flow_chart`): a flowchart becomes an activity diagram showing the
+                // same symbols.
+                if ("flowchart".equals(kind)) {
+                    drop("flowchart");
+                }
                 String activity = owners.get(id);
                 Object activityOwner = created.get(owners.get(activity));
                 ActivityDiagramEditor ad = accessor.getDiagramEditorFactory().getActivityDiagramEditor();
@@ -1665,6 +1701,13 @@ public final class AstaExport {
                 stateDiagram(id, machine, sm);
                 diagram = d;
                 current = sm;
+            }
+            case "mindMap" -> {
+                MindmapEditor mm = accessor.getDiagramEditorFactory().getMindmapEditor();
+                IMindMapDiagram d = (IMindMapDiagram) begun(id, n -> mm.createMindmapDiagram((INamedElement) owner, n));
+                new MindMap(id, mm, d).build();
+                diagram = d;
+                current = mm;
             }
             default -> throw new IllegalStateException(kind);
         }
@@ -2118,6 +2161,14 @@ public final class AstaExport {
                 }
                 if (node == null) {
                     continue;
+                }
+                // A flowchart's action shows the symbol of its stereotype, given by now.
+                if (p.get("style") instanceof Map<?, ?> s && Boolean.TRUE.equals(s.get("iconic"))) {
+                    INodePresentation icon = node;
+                    attempt(element, () -> {
+                        icon.setProperty("notation_type", "icon");
+                        return null;
+                    });
                 }
                 try {
                     node.setLocation(at);
@@ -3180,6 +3231,201 @@ public final class AstaExport {
             presentation.setProperty(key, value);
         } catch (InvalidEditingException e) {
             drop("displayOption");
+        }
+    }
+
+    // ----- Mind maps --------------------------------------------------------------------------
+
+    /// The color a style sets under `key`, as Astah writes it (`#RRGGBB`, upper case, no alpha),
+    /// or null.
+    private static String hex(Map<String, Object> style, String key) {
+        return style != null && style.get(key) instanceof String c && c.length() >= 7
+            ? c.substring(0, 7).toUpperCase() : null;
+    }
+
+    /// Builds a mind map. Its topics are presentations without a model, and Astah lays them out
+    /// from the tree by itself: topics go in depth first, each after its older siblings, main
+    /// topics on their side. The central topic comes with the diagram, at a place it does not
+    /// let move; floating topics keep where they stand from it.
+    private final class MindMap {
+        private final String diagram;
+        private final MindmapEditor editor;
+        private final IMindMapDiagram shown;
+        /// Topic presentation → the topics branching off it, in order.
+        private final Map<String, List<Map<String, Object>>> children = new HashMap<>();
+        /// UmlCraft topic presentation → Astah topic.
+        private final Map<String, INodePresentation> made = new HashMap<>();
+        /// Topics the export tried to make, also those that failed (and were reported then).
+        private final Set<String> tried = new HashSet<>();
+        /// Main topics and their branch color, which Astah keeps on the line to them.
+        private final Map<INodePresentation, String> branches = new HashMap<>();
+
+        MindMap(String diagram, MindmapEditor editor, IMindMapDiagram shown) {
+            this.diagram = diagram;
+            this.editor = editor;
+            this.shown = shown;
+        }
+
+        void build() throws Exception {
+            List<Map<String, Object>> topics = new ArrayList<>();
+            List<Map<String, Object>> tops = new ArrayList<>();
+            for (Map<String, Object> p : view(diagram)) {
+                if (!"topic".equals(p.get("shape"))) {
+                    continue;
+                }
+                topics.add(p);
+                if (p.get("parent") instanceof String parent) {
+                    children.computeIfAbsent(parent, k -> new ArrayList<>()).add(p);
+                } else {
+                    tops.add(p);
+                }
+            }
+            // The central topic is the first without parent that is not floating.
+            Map<String, Object> central = null;
+            for (Map<String, Object> p : tops) {
+                if (!flag(p, "floating")) {
+                    central = p;
+                    break;
+                }
+            }
+            INodePresentation root = shown.getRoot();
+            Point2D origin = root.getLocation();
+            Map<String, Object> from = null;
+            if (central != null) {
+                tried.add((String) central.get("id"));
+                rename(root, central);
+                colors(root, central, CENTRAL_FILL);
+                branch(central, root, true);
+                from = rect(diagram, central);
+            }
+            for (Map<String, Object> p : tops) {
+                if (p == central) {
+                    continue;
+                }
+                Map<String, Object> r = rect(diagram, p);
+                Point2D at = from == null
+                    ? new Point2D.Double(num(r, "x"), num(r, "y"))
+                    : new Point2D.Double(origin.getX() + num(r, "x") - num(from, "x"),
+                        origin.getY() + num(r, "y") - num(from, "y"));
+                tried.add((String) p.get("id"));
+                INodePresentation topic = (INodePresentation) attempt(null, () -> editor.createFloatingTopic(label(p), at));
+                if (topic != null) {
+                    colors(topic, p, FLOATING_FILL);
+                    branch(p, topic, true);
+                }
+            }
+            // Topics below one that failed, and those whose topic above is not in the view.
+            for (Map<String, Object> p : topics) {
+                if (!tried.contains(p.get("id"))) {
+                    drop("presentation");
+                }
+            }
+            if (!branches.isEmpty()) {
+                for (IPresentation p : shown.getPresentations()) {
+                    if (p instanceof ILinkPresentation line && "Edge".equals(p.getType())
+                            && branches.get(line.getTarget()) instanceof String color) {
+                        option(p, "line.color", color);
+                    }
+                }
+            }
+            // Links between topics. Astah draws the arrow at the target, as UmlCraft does.
+            Set<Object> isTopic = new HashSet<>();
+            topics.forEach(p -> isTopic.add(p.get("id")));
+            for (Map<String, Object> p : view(diagram)) {
+                if (!"edge".equals(p.get("shape")) || p.get("element") != null
+                        || !isTopic.contains(p.get("source")) || !isTopic.contains(p.get("target"))) {
+                    continue;
+                }
+                INodePresentation source = made.get(p.get("source"));
+                INodePresentation target = made.get(p.get("target"));
+                if (source == null || target == null) {
+                    drop("presentation");
+                    continue;
+                }
+                attempt(null, () -> {
+                    ILinkPresentation link = editor.createMMLinkPresentation(source, target);
+                    option(link, "line.color", LINK_COLOR);
+                    return link;
+                });
+            }
+        }
+
+        /// The subtopics of `topic`, shown as `shape`, and theirs, in order.
+        private void branch(Map<String, Object> topic, INodePresentation shape, boolean top) {
+            String id = (String) topic.get("id");
+            made.put(id, shape);
+            Map<String, Object> style = (Map<String, Object>) topic.get("style");
+            if (hex(style, "fontColor") instanceof String c) {
+                option(shape, "font.color", c);
+            }
+            List<Map<String, Object>> below = children.getOrDefault(id, List.of());
+            // Astah folds topics only in its window: the API fails without it.
+            if (flag(topic, "folded") && !below.isEmpty()) {
+                drop("foldedTopic");
+            }
+            if (flag(topic, "boundary")) {
+                attempt(null, () -> {
+                    editor.setBoundaryVisibility(shape, true);
+                    return null;
+                });
+            }
+            for (int i = 0; i < below.size(); i++) {
+                Map<String, Object> child = below.get(i);
+                tried.add((String) child.get("id"));
+                INodePresentation shownChild = (INodePresentation) attempt(null, () -> top
+                    ? editor.createTopic(shape, label(child), flag(child, "left") ? "left" : "right")
+                    : editor.createTopic(shape, label(child)));
+                if (shownChild == null) {
+                    continue;
+                }
+                if (top) {
+                    // UmlCraft's branch color, also where it takes one by the topic's place.
+                    String color = hex((Map<String, Object>) child.get("style"), "stroke");
+                    branches.put(shownChild, color != null ? color : BRANCH_COLORS[i % BRANCH_COLORS.length]);
+                }
+                branch(child, shownChild, false);
+            }
+        }
+
+        /// A topic's text. Astah refuses empty ones: such a topic gets a space and counts as
+        /// renamed.
+        private String label(Map<String, Object> topic) {
+            String text = text(topic, "text");
+            if (text.isEmpty()) {
+                drop("renamed");
+                return " ";
+            }
+            return text;
+        }
+
+        /// The central topic's text. Astah keeps it as the diagram's name: renaming one renames
+        /// the other. The diagram takes the text, which is what the drawing shows, unless Astah
+        /// refuses it as a name (empty, a line break, taken); then the topic keeps the diagram's.
+        private void rename(INodePresentation root, Map<String, Object> central) {
+            String text = text(central, "text");
+            if (text.equals(root.getLabel())) {
+                return;
+            }
+            drop("mindMapName");
+            if (text.isEmpty()) {
+                return;
+            }
+            try {
+                root.setLabel(text);
+            } catch (InvalidEditingException e) {
+                // The topic keeps the diagram's name.
+            }
+        }
+
+        /// The fill and border of the central or a floating topic, which Astah would draw in its
+        /// own colors.
+        private void colors(INodePresentation topic, Map<String, Object> p, String defaultFill) {
+            Map<String, Object> style = (Map<String, Object>) p.get("style");
+            String fill = hex(style, "fill");
+            fill = fill != null ? fill : defaultFill;
+            String stroke = hex(style, "stroke");
+            option(topic, "fill.color", fill);
+            option(topic, "line.color", stroke != null ? stroke : fill);
         }
     }
 

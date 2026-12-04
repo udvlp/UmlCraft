@@ -26,10 +26,32 @@ pub enum DiagramKind {
     EntityRelationship,
     /// SysML: requirements, test cases and the relationships between them and other elements.
     Requirement,
+    /// An activity drawn with flowchart shapes: actions whose stereotype names their shape.
+    Flowchart,
+    /// The lifelines of an interaction as boxes, the links between them and numbered messages
+    /// along the links.
+    Communication,
+    /// Processes, external entities and data stores with the data flowing between them.
+    DataFlow,
+    /// SysML: the requirements of a package in rows of identifier, name and text. The rows
+    /// follow the model; the diagram stores only which columns and requirements to list.
+    RequirementTable,
+    /// Functions (use cases, processes, actions) against data (ER entities, classes) with
+    /// what each function creates, reads, updates or deletes.
+    CrudMatrix,
+    /// A central topic with topics branching off it to the left and right, floating topics
+    /// and links between topics. The topics are presentations, not model elements.
+    MindMap,
+    /// What an element depends on and what depends on it, followed through the model and
+    /// laid out like a mind map. The map stores only where it starts and how far it goes.
+    TraceabilityMap,
+    /// The states of an interaction's lifelines along a time axis, with the messages between
+    /// them and constraints on durations and points in time.
+    Timing,
 }
 
 impl DiagramKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 18] = [
         Self::Class,
         Self::UseCase,
         Self::Sequence,
@@ -40,7 +62,27 @@ impl DiagramKind {
         Self::CompositeStructure,
         Self::EntityRelationship,
         Self::Requirement,
+        Self::Flowchart,
+        Self::Communication,
+        Self::DataFlow,
+        Self::RequirementTable,
+        Self::CrudMatrix,
+        Self::MindMap,
+        Self::TraceabilityMap,
+        Self::Timing,
     ];
+
+    /// Whether diagrams of this kind are computed from the model rather than drawn: they keep
+    /// no presentations, and their contents cannot be moved or resized.
+    pub fn is_derived(self) -> bool {
+        matches!(self, Self::RequirementTable | Self::CrudMatrix | Self::TraceabilityMap)
+    }
+
+    /// Whether diagrams of this kind show an activity: activity diagrams and flowcharts, which
+    /// share their nodes, flows and partitions.
+    pub fn is_activity(self) -> bool {
+        matches!(self, Self::Activity | Self::Flowchart)
+    }
 }
 
 /// One visible item on a diagram. Presentations of a diagram are kept in z-order (back to front).
@@ -162,12 +204,17 @@ impl Presentation {
         match self.shape {
             Shape::Node { bounds, .. }
             | Shape::Fragment { bounds, .. }
-            | Shape::Text { bounds, .. } => Some(bounds),
+            | Shape::Text { bounds, .. }
+            | Shape::Topic { bounds, .. } => Some(bounds),
             Shape::Lifeline { head, .. } => Some(head),
             Shape::Edge { .. }
             | Shape::Activation { .. }
             | Shape::Message { .. }
-            | Shape::Line { .. } => None,
+            | Shape::Arrow { .. }
+            | Shape::Line { .. }
+            | Shape::TimingMessage { .. }
+            | Shape::TimingSpan { .. }
+            | Shape::TimingMark { .. } => None,
         }
     }
 
@@ -185,8 +232,13 @@ impl Presentation {
             | Shape::Lifeline { .. }
             | Shape::Activation { .. }
             | Shape::Fragment { .. }
+            | Shape::Arrow { .. }
             | Shape::Text { .. }
-            | Shape::Line { .. } => None,
+            | Shape::Topic { .. }
+            | Shape::Line { .. }
+            | Shape::TimingMessage { .. }
+            | Shape::TimingSpan { .. }
+            | Shape::TimingMark { .. } => None,
         }
     }
 
@@ -194,6 +246,11 @@ impl Presentation {
     pub fn is_attached_to(&self, presentation: Id) -> bool {
         match self.shape {
             Shape::Activation { lifeline, .. } => lifeline == presentation,
+            Shape::Arrow { link, .. } => link == presentation,
+            Shape::TimingMessage { source, target, .. } => {
+                source == presentation || target == presentation
+            }
+            Shape::TimingMark { lane, .. } => lane == presentation,
             _ => self.endpoints().is_some_and(|(s, t)| s == presentation || t == presentation),
         }
     }
@@ -234,8 +291,14 @@ impl Presentation {
             Shape::Message { y, end_y, gate_x, loop_x, labels: l, .. } => {
                 numbers(&[Some(*y), *end_y, *gate_x, *loop_x]) && labels(l)
             }
-            Shape::Text { bounds, .. } => rect(bounds),
+            Shape::Arrow { ratio, labels: l, .. } => ratio.is_finite() && labels(l),
+            Shape::Text { bounds, .. } | Shape::Topic { bounds, .. } => rect(bounds),
             Shape::Line { from, to, .. } => point(from) && point(to),
+            Shape::TimingMessage { send, receive, labels: l, .. } => {
+                numbers(&[Some(*send), Some(*receive)]) && labels(l)
+            }
+            Shape::TimingSpan { from, to, y } => numbers(&[Some(*from), Some(*to), Some(*y)]),
+            Shape::TimingMark { at, offset, .. } => at.is_finite() && point(offset),
         };
         shape
             && numbers(&[self.style.font_size])
@@ -320,9 +383,60 @@ pub enum Shape {
         #[serde(default, skip_serializing_if = "EdgeLabels::is_empty")]
         labels: EdgeLabels,
     },
+    /// Communication diagrams: a message's arrow beside the link presentation `link` it runs
+    /// along, at `ratio` of the link's length from the link's source end. Which way it points
+    /// follows from the message's sender.
+    Arrow {
+        link: Id,
+        ratio: f32,
+        /// On a link from a lifeline to itself: the arrow points against the link's way.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        backward: bool,
+        /// The name label, if placed by hand.
+        #[serde(default, skip_serializing_if = "EdgeLabels::is_empty")]
+        labels: EdgeLabels,
+    },
     /// A text of its own on the diagram, not tied to a model element (Astah's free text). It
     /// starts 10 right of the box's left edge, its first baseline 17 below the top.
     Text { bounds: Rect, text: String },
+    /// Mind maps: a topic branching off the topic presentation `parent`. The central topic
+    /// and floating topics have none; where the others stand follows from the tree
+    /// (`umlcraft_notation::mindmap::tidy`). Siblings are ordered as in the view.
+    Topic {
+        bounds: Rect,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent: Option<Id>,
+        /// A topic without parent that is not the central topic.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        floating: bool,
+        /// A main topic (one of the central topic's) on its left.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        left: bool,
+        /// Its subtopics are hidden.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        folded: bool,
+        /// A cloud is drawn around it and its subtopics.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        boundary: bool,
+    },
+    /// Timing diagrams: a message from lane presentation `source` to `target`, sent at time
+    /// `send` and received at `receive`. Times count in ticks: 2.5 is halfway from the third
+    /// tick to the fourth. The ends' heights follow from the lifelines' states then.
+    TimingMessage {
+        source: Id,
+        target: Id,
+        send: f32,
+        receive: f32,
+        /// The name label, if placed by hand.
+        #[serde(default, skip_serializing_if = "EdgeLabels::is_empty")]
+        labels: EdgeLabels,
+    },
+    /// Timing diagrams: a duration constraint's line at height `y` from time `from` to `to`.
+    TimingSpan { from: f32, to: f32, y: f32 },
+    /// Timing diagrams: a time constraint at time `at` on lane presentation `lane`; its line
+    /// runs from the lifeline's state line there to `offset` from it, where its label starts.
+    TimingMark { lane: Id, at: f32, offset: Point },
     /// A line of its own from `from` to `to`, not tied to a model element (Astah's free line).
     Line {
         from: Point,
@@ -669,6 +783,12 @@ impl View {
     pub(crate) fn holders(presentation: &Presentation) -> [Option<Id>; 2] {
         match presentation.shape {
             Shape::Activation { lifeline, .. } => [Some(lifeline), None],
+            // A topic goes with the topic it branches off.
+            Shape::Topic { parent, .. } => [parent, None],
+            // A timing diagram's message and time constraint go with their lanes.
+            Shape::TimingMessage { source, target, .. } if source == target => [Some(source), None],
+            Shape::TimingMessage { source, target, .. } => [Some(source), Some(target)],
+            Shape::TimingMark { lane, .. } => [Some(lane), None],
             _ => match presentation.endpoints() {
                 Some((s, t)) if s == t => [Some(s), None],
                 Some((s, t)) => [Some(s), Some(t)],

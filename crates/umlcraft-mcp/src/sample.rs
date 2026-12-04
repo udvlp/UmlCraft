@@ -16,6 +16,7 @@ use umlcraft_model::{
     RequirementProps, RequirementRelation, Result, Shape, SlotProps, StateProps, StructogramProps,
     TestCaseProps, TransitionProps, Tx, TypeRef, Visibility,
 };
+use umlcraft_model::{DataFlowProps, DfdProcessProps};
 use umlcraft_notation::scene::{self, TextMeasure};
 use umlcraft_notation::sequence_edit;
 use umlcraft_notation::{clipboard, er};
@@ -112,6 +113,298 @@ impl Builder<'_, '_> {
         self.database(database)?;
         let requirements = self.create(root, "requirements", ElementKind::Package)?;
         self.requirements(requirements, &domain, &cases)?;
+        self.billing(rental)?;
+        self.unlocking(rental, &domain)?;
+        self.dock_timing(rental, &domain)?;
+        self.ride_data(rental)?;
+        self.crud(database)?;
+        self.roadmap(root)?;
+        Ok(())
+    }
+
+    /// What comes next for Velo, as a mind map: main topics on both sides, subtopics, a
+    /// folded topic, a cloud, a floating topic and a link.
+    fn roadmap(&mut self, owner: Id) -> Result<()> {
+        use umlcraft_notation::mindmap;
+        let map = self.tx.create(
+            owner,
+            ElementData::new("Roadmap", ElementKind::diagram(DiagramKind::MindMap)),
+        )?;
+        let central = mindmap::start(self.tx, map, "Velo 2.0")?;
+        let tx = &mut *self.tx;
+        let mut add = |parent: Id, text: &str, left: Option<bool>| {
+            mindmap::add_topic(tx, map, parent, text, None, left)
+        };
+        let fleet = add(central, "Fleet", Some(false))?;
+        let cargo = add(fleet, "Cargo bikes", None)?;
+        add(fleet, "Scooters", None)?;
+        add(cargo, "Child seats", None)?;
+        let app = add(central, "App", Some(false))?;
+        add(app, "Reservations", None)?;
+        add(app, "Group rides", None)?;
+        let city = add(central, "City", Some(true))?;
+        add(city, "New districts", None)?;
+        add(city, "Bike lanes", None)?;
+        let money = add(central, "Pricing", Some(true))?;
+        add(money, "Monthly pass", None)?;
+        add(money, "Student discount", None)?;
+        let ideas = mindmap::add_floating(self.tx, map, "Ideas", Point::new(120.0, 520.0))?;
+        let ideas_child = mindmap::add_topic(self.tx, map, ideas, "Rain insurance", None, None)?;
+        mindmap::link(self.tx, map, ideas_child, money)?;
+        self.tx.update_presentation(map, cargo, |p| {
+            if let Shape::Topic { folded, .. } = &mut p.shape {
+                *folded = true;
+            }
+        })?;
+        self.tx.update_presentation(map, city, |p| {
+            if let Shape::Topic { boundary, .. } = &mut p.shape {
+                *boundary = true;
+            }
+        })?;
+        mindmap::tidy(self.tx, map, self.measure)
+    }
+
+    /// Which use cases create, read, update or delete which tables: the use case diagram's
+    /// cases against the database's entities.
+    fn crud(&mut self, owner: Id) -> Result<()> {
+        use umlcraft_model::Crud;
+        use umlcraft_notation::crud;
+        let named = |model: &umlcraft_model::Model, name: &str| {
+            model
+                .elements()
+                .find(|e| e.name() == name && matches!(e.kind(), ElementKind::Diagram(_)))
+                .map(|e| e.id())
+        };
+        let model = self.tx.model().clone();
+        let (Some(cases), Some(tables)) =
+            (named(&model, "Riding with Velo"), named(&model, "Database (IE)"))
+        else {
+            return Ok(());
+        };
+        let matrix = self.diagram(owner, "Who uses which table", DiagramKind::CrudMatrix)?;
+        crud::set_props(self.tx, matrix, |p| {
+            crud::add_to_axes(&model, p, cases);
+            crud::add_to_axes(&model, p, tables);
+        })?;
+        let Some(p) = crud::props(self.tx.model(), matrix).cloned() else { return Ok(()) };
+        let functions: Vec<Id> = p.rows.iter().flat_map(|g| g.members.clone()).collect();
+        let data: Vec<Id> = p.columns.iter().flat_map(|g| g.members.clone()).collect();
+        // A pattern of letters, enough to show groups and totals summing them up.
+        for (i, &f) in functions.iter().enumerate() {
+            for (j, &d) in data.iter().enumerate() {
+                let access = match (i + j) % 4 {
+                    0 => "R",
+                    1 if i == 0 => "CR",
+                    2 => "RU",
+                    _ => "",
+                };
+                crud::set_access(self.tx, f, d, Crud::parse(access))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The data of a ride, as a data flow diagram: the rider's request is checked against the
+    /// accounts, the ride kept, its fare billed to the payment provider.
+    fn ride_data(&mut self, owner: Id) -> Result<()> {
+        let d = self.diagram(owner, "Ride data", DiagramKind::DataFlow)?;
+        let process = |number: &str| {
+            ElementKind::DfdProcess(DfdProcessProps {
+                identifier: number.into(),
+                ..Default::default()
+            })
+        };
+        let mut nodes = Vec::new();
+        for (name, kind, (x, y, w, h)) in [
+            ("Rider", ElementKind::ExternalEntity, (40.0, 80.0, 70.0, 25.09375)),
+            ("Start a ride", process("1"), (220.0, 50.0, 90.0, 90.0)),
+            ("Accounts", ElementKind::DataStore, (220.0, 220.0, 80.0, 25.09375)),
+            ("Rides", ElementKind::DataStore, (420.0, 220.0, 60.0, 25.09375)),
+            ("Bill the ride", process("2"), (420.0, 50.0, 90.0, 90.0)),
+            ("Payment provider", ElementKind::ExternalEntity, (600.0, 80.0, 130.0, 25.09375)),
+        ] {
+            // External entities and data stores are as wide as their names, as new ones are.
+            let sized = !matches!(kind, ElementKind::DfdProcess(_));
+            let element = self.create(owner, name, kind)?;
+            let node = self.node(d, element, (x, y, w, h))?;
+            self.tx.update_presentation(d, node, |p| p.style.auto_size = sized)?;
+            nodes.push((element, node));
+        }
+        let [rider, start, accounts, rides, bill, provider] = nodes[..] else { unreachable!() };
+        for (from, to, data) in [
+            (rider, start, "Bike, account"),
+            (accounts, start, "Credit"),
+            (start, rides, "Ride"),
+            (rides, bill, "Ride"),
+            (bill, provider, "Fare"),
+        ] {
+            let kind = ElementKind::DataFlow(DataFlowProps {
+                source: from.0,
+                target: to.0,
+                both_ways: false,
+            });
+            let flow = self.tx.create(owner, ElementData::new(data, kind))?;
+            self.edge(d, Some(flow), from.1, to.1, &[])?;
+        }
+        Ok(())
+    }
+
+    /// How a bike is unlocked, as a communication diagram: the rider's app asks the station,
+    /// which checks the rider and opens the dock; the numbers show which call sends which.
+    fn unlocking(&mut self, owner: Id, domain: &Domain) -> Result<()> {
+        use umlcraft_notation::communication;
+        let interaction = self.create(owner, "Unlock a bike", ElementKind::Interaction)?;
+        let d = self.diagram(interaction, "Unlock a bike", DiagramKind::Communication)?;
+        let lifeline = |represents: Option<Id>| {
+            ElementKind::Lifeline(LifelineProps { represents, ..Default::default() })
+        };
+        let mut nodes = Vec::new();
+        for (name, represents, (x, y)) in [
+            ("app", None, (40.0, 60.0)),
+            ("station", Some(domain.station), (300.0, 60.0)),
+            ("rider", Some(domain.rider), (300.0, 260.0)),
+            ("dock", Some(domain.dock), (560.0, 60.0)),
+        ] {
+            let element = self.create(interaction, name, lifeline(represents))?;
+            nodes.push(self.node(d, element, (x, y, 120.0, 30.0))?);
+        }
+        let [app, station, rider, dock] = nodes[..] else { unreachable!() };
+        let mut messages = Vec::new();
+        for (name, from, to, activator) in [
+            ("unlock(bike)", app, station, None),
+            ("canRent()", station, rider, Some(0)),
+            ("open()", station, dock, Some(0)),
+            ("showRide()", station, app, None),
+        ] {
+            let arrow =
+                communication::connect_message(self.tx, d, MessageSort::Synchronous, from, to)?;
+            let message = self
+                .tx
+                .model()
+                .view_of(d)?
+                .get(arrow)
+                .and_then(|p| p.element)
+                .ok_or(ModelError::NotFound(arrow))?;
+            let (call, arguments) = umlcraft_notation::sequence::split_call(name);
+            let activator = activator.map(|i: usize| messages[i]);
+            self.tx.update(message, |data| {
+                data.name = call.to_owned();
+                if let ElementKind::Message(p) = &mut data.kind {
+                    p.arguments = arguments.unwrap_or_default().to_owned();
+                    p.activator = activator;
+                }
+            })?;
+            messages.push(message);
+        }
+        Ok(())
+    }
+
+    /// How a dock lets a bike go, as a timing diagram: the app waits while the dock unlocks;
+    /// the dock must open within two seconds and stays open until the bike is gone.
+    fn dock_timing(&mut self, owner: Id, domain: &Domain) -> Result<()> {
+        use umlcraft_notation::timing;
+        let d = umlcraft_notation::edit::create_diagram(
+            self.tx,
+            owner,
+            DiagramKind::Timing,
+            "Release a bike",
+        )?;
+        timing::set_props(self.tx, d, |p| {
+            *p = umlcraft_model::TimingProps::numbered(8);
+            p.unit = "s".into();
+            p.unit_visible = true;
+        })?;
+        let mut lanes = Vec::new();
+        for (name, represents, states, changes) in [
+            ("app", None, ["Idle", "Waiting", "Riding"], [(0, 0), (1, 1), (4, 2)]),
+            ("d4", Some(domain.dock), ["Locked", "Unlocking", "Open"], [(0, 0), (1, 1), (3, 2)]),
+        ] {
+            let (lifeline, lane) = timing::add_lifeline(self.tx, d, name, represents)?;
+            timing::set_states(self.tx, lifeline, states.map(str::to_owned).to_vec())?;
+            for (tick, state) in changes {
+                timing::set_state(self.tx, lifeline, tick, state, false)?;
+            }
+            lanes.push(lane);
+        }
+        let [app, dock] = lanes[..] else { unreachable!() };
+        let release =
+            timing::connect(self.tx, d, app, dock, 1.0, 1.5, MessageSort::Synchronous, "release")?;
+        self.tx.update(release, |data| {
+            if let ElementKind::Message(p) = &mut data.kind {
+                p.operation = Some(domain.release);
+            }
+        })?;
+        timing::connect(self.tx, d, dock, app, 3.0, 3.5, MessageSort::Reply, "opened")?;
+        // The duration's line below the dock's lowest state.
+        timing::tidy(self.tx, &[d], self.measure)?;
+        let layout = timing::Layout::of(self.tx.model(), d, self.measure);
+        let y = layout
+            .and_then(|l| l.lane(dock).map(|l| l.rect.bottom() - timing::SPAN_BAR / 2.0))
+            .unwrap_or(0.0);
+        timing::add_duration(self.tx, d, dock, 1.0, 3.0, y, "0..2 s")?;
+        timing::add_time_constraint(self.tx, d, app, 4.0, "t")?;
+        Ok(())
+    }
+
+    /// How a ride is billed, as a flowchart: the ride is read from the database, a discount
+    /// applies to subscribers, the invoice goes out as a document.
+    fn billing(&mut self, owner: Id) -> Result<()> {
+        use umlcraft_model::FlowShape::*;
+        let activity = self.create(owner, "Bill a ride", ElementKind::Activity)?;
+        let d = self.diagram(activity, "Bill a ride", DiagramKind::Flowchart)?;
+        let mut steps = Vec::new();
+        for (name, shape, (x, y, w, h)) in [
+            ("", None, (150.0, 40.0, 20.0, 20.0)),
+            ("Read the ride", Some(Database), (110.0, 90.0, 100.0, 50.0)),
+            ("Compute the fare", Some(Process), (100.0, 175.0, 120.0, 40.0)),
+            ("Subscriber?", Some(Decision), (100.0, 250.0, 120.0, 50.0)),
+            ("Apply the discount", Some(PredefinedProcess), (280.0, 255.0, 140.0, 40.0)),
+            ("Send the invoice", Some(Document), (100.0, 340.0, 120.0, 55.0)),
+            ("", None, (150.0, 440.0, 20.0, 20.0)),
+        ] {
+            let element = match shape {
+                Some(shape) => self.stereotyped(
+                    activity,
+                    name,
+                    ElementKind::activity_node(ActivityNodeKind::Action),
+                    shape.stereotype(),
+                )?,
+                None if steps.is_empty() => self.create(
+                    activity,
+                    name,
+                    ElementKind::activity_node(ActivityNodeKind::Initial),
+                )?,
+                None => self.create(
+                    activity,
+                    name,
+                    ElementKind::activity_node(ActivityNodeKind::ActivityFinal),
+                )?,
+            };
+            let node = self.node(d, element, (x, y, w, h))?;
+            if shape.is_some() {
+                self.tx.update_presentation(d, node, |p| p.style.iconic = true)?;
+            }
+            steps.push((element, node));
+        }
+        let [start, read, fare, subscriber, discount, invoice, done] = steps[..] else {
+            unreachable!()
+        };
+        for (from, to, guard, waypoints) in [
+            (start, read, "", vec![]),
+            (read, fare, "", vec![]),
+            (fare, subscriber, "", vec![]),
+            (subscriber, discount, "yes", vec![]),
+            (subscriber, invoice, "no", vec![]),
+            (discount, invoice, "", vec![(350.0, 365.0)]),
+            (invoice, done, "", vec![]),
+        ] {
+            let mut kind = ElementKind::flow(from.0, to.0);
+            if let ElementKind::ActivityEdge(p) = &mut kind {
+                p.guard = guard.into();
+            }
+            let flow = self.tx.create(activity, ElementData::new("", kind))?;
+            self.edge(d, Some(flow), from.1, to.1, &waypoints)?;
+        }
         Ok(())
     }
 
@@ -119,6 +412,8 @@ impl Builder<'_, '_> {
     /// verifying one, the class satisfying another and the use case refining the first.
     fn requirements(&mut self, owner: Id, domain: &Domain, cases: &UseCases) -> Result<()> {
         let d = self.diagram(owner, "Renting", DiagramKind::Requirement)?;
+        // The same requirements as a table, which lists them by itself.
+        self.diagram(owner, "Renting requirements", DiagramKind::RequirementTable)?;
         let requirement = |identifier: &str, text: &str| {
             ElementKind::Requirement(RequirementProps {
                 identifier: identifier.into(),
@@ -133,6 +428,13 @@ impl Builder<'_, '_> {
                 "A rider can rent a bike at any station with the app or the Velo card.",
             ),
         )?;
+        // What renting depends on and what depends on it, two steps far.
+        let mut trace = ElementKind::diagram(DiagramKind::TraceabilityMap);
+        if let ElementKind::Diagram(p) = &mut trace {
+            p.trace.root = Some(rent);
+            p.trace.depth = 2;
+        }
+        self.create(owner, "Renting trace", trace)?;
         let unlock = self.create(
             rent,
             "Quick unlock",
@@ -902,7 +1204,7 @@ impl Builder<'_, '_> {
             ("d4", dm.dock),
             ("gateway", parts.payment),
         ] {
-            let props = LifelineProps { represents: Some(represents) };
+            let props = LifelineProps { represents: Some(represents), ..Default::default() };
             lifelines.push(self.create(interaction, name, ElementKind::Lifeline(props))?);
         }
         let [ada, app, service, rental, dock, gateway] = lifelines[..] else { unreachable!() };

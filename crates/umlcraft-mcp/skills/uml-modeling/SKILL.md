@@ -27,13 +27,21 @@ everywhere, removing it from a diagram keeps it in the model.
 | Which objects exist at one moment, with which values? | `object` |
 | Who uses the system for what? | `use_case` |
 | Who calls whom, in which order? | `sequence` (see [sequence diagrams](references/sequence-diagrams.md)) |
+| Who talks to whom, with numbered messages along the links? | `communication` (see [communication diagrams](references/communication-diagrams.md)) |
 | Which steps, decisions and parallel flows? | `activity` |
+| Which steps and decisions, in classic flowchart symbols? | `flowchart` (see [flowcharts](references/flowcharts.md)) |
+| Where does data come from, which processes change it, where is it kept? | `data_flow` (see [data flow diagrams](references/data-flow-diagrams.md)) |
 | Which states does one thing go through? | `state_machine` |
+| When do a few things change state, and within which time limits? | `timing` (see [timing diagrams](references/timing-diagrams.md)) |
 | Which parts and interfaces make up the software? | `component` |
 | Which machines run which artifacts? | `deployment` |
 | Which parts and ports does a class hold inside? | `composite_structure` |
 | Which tables, keys and relationships? | `entity_relationship` (see [ER diagrams](references/er-diagrams.md)) |
 | What must the system do, and what satisfies and verifies it? | `requirement` (SysML; see [requirement diagrams](references/requirement-diagrams.md)) |
+| Which requirements are there, listed with ID and text? | `requirement_table` (SysML; see [requirement tables](references/requirement-diagrams.md)) |
+| Which functions create, read, update or delete which data? | `crud_matrix` (see [CRUD matrices](references/crud-matrices.md)) |
+| Collect and sort ideas around one theme | `mind_map` (see [mind maps](references/mind-maps.md)) |
+| Show what an element depends on and what depends on it | `traceability_map` (see [traceability maps](references/traceability-maps.md)) |
 | How does one algorithm or method run? | a structogram (see [structograms](references/structograms.md)) |
 
 The references hold what each kind needs beyond the steps below; read the one for the kind

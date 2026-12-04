@@ -1466,7 +1466,7 @@ pub fn route_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usize> 
     // On activity diagrams lines keep off the texts outside nodes (pin names, object node
     // properties).
     let texts: Vec<Rect> =
-        if model.element(diagram)?.kind().as_diagram() == Some(DiagramKind::Activity) {
+        if model.element(diagram)?.kind().as_diagram().is_some_and(DiagramKind::is_activity) {
             scene.nodes.iter().flat_map(|n| n.outside()).collect()
         } else {
             Vec::new()

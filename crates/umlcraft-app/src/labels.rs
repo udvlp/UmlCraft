@@ -36,7 +36,13 @@ pub fn tree_name(model: &Model, e: &Element) -> String {
 /// the other elements by kind and name, relationships last. Elsewhere their order means
 /// something (members, the parts of an interaction) and stays.
 pub fn tree_children(model: &Model, e: &Element) -> Vec<Id> {
-    let mut children = e.children().to_vec();
+    // What a function does with data is shown in CRUD matrices, not in the tree.
+    let mut children: Vec<Id> = e
+        .children()
+        .iter()
+        .copied()
+        .filter(|&c| !model.get(c).is_some_and(|c| matches!(c.kind(), ElementKind::CrudAccess(_))))
+        .collect();
     if matches!(e.kind(), ElementKind::Model | ElementKind::Package) {
         children.sort_by_cached_key(|&c| match model.get(c) {
             Some(child) => (tree_rank(child.kind()), tree_name(model, child).to_lowercase()),

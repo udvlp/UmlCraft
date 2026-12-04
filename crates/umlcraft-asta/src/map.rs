@@ -6,8 +6,9 @@
 //! instances and links, the relationships between them, activities, interactions with their
 //! interaction uses, state machines, the parts, ports and connectors of structured classes,
 //! and the ER model with its entities, relationships, subtypes and domains (`er`); class, use
-//! case, sequence, activity, state machine, component, deployment, composite structure and ER
-//! diagrams. Everything else is counted in [`Imported::skipped`].
+//! case, sequence, timing (`timing`), activity, state machine, component, deployment, composite
+//! structure and ER diagrams, and mind maps (`mindmap`). Everything else is counted in
+//! [`Imported::skipped`].
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -15,16 +16,17 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use umlcraft_model::{
     ActivityNodeKind, ActivityNodeProps, Aggregation, AssociationEnd, AssociationProps,
     AttributeProps, ClassifierProps, Color, CombinedFragmentProps, CommentProps, ConnectorEnd,
+    Crud, CrudAccessProps, CrudGroup, CrudMatrixProps, DataFlowProps, DfdNotation, DfdProcessProps,
     DiagramKind, DirectedProps, DurationConstraintProps, EdgeLabels, ElementData, ElementKind,
     ExtendProps, GeneralizationProps, Id, IncludeProps, InstanceKind, InstanceProps,
     InteractionOperandProps, InteractionOperator, InteractionUseProps, InternalTransitionProps,
     LifelineProps, LineShape, LinkEnd, LinkProps, MessageGate, MessageProps, MessageSort, Model,
     Multiplicity, Navigability, ObjectEffect, ObjectOrdering, Op, OperationProps,
     ParameterDirection, ParameterDirections, ParameterProps, Point, PortProps, Presentation,
-    PseudostateKind, Qualifier, Rect, Regions, RequirementProps, Shape, SharedStyle, SlotProps,
-    StateInvariantProps, StateProps, Style, TaggedValue, TemplateParameterKind,
-    TemplateParameterProps, TerminationProps, TestCaseProps, TimeConstraintProps, TransitionProps,
-    TypeExpr, TypeRef, Visibility,
+    PseudostateKind, Qualifier, Rect, Regions, RequirementProps, RequirementTableProps, Shape,
+    SharedStyle, SlotProps, StateInvariantProps, StateProps, Style, TableOrder, TaggedValue,
+    TemplateParameterKind, TemplateParameterProps, TerminationProps, TestCaseProps,
+    TimeConstraintProps, TransitionProps, TypeExpr, TypeRef, Visibility,
 };
 use umlcraft_notation::composite;
 use umlcraft_notation::palette;
@@ -34,9 +36,15 @@ use umlcraft_notation::shared;
 
 use crate::jser::{Graph, ObjId, Value};
 
+mod communication;
+mod crud;
+mod dfd;
 mod diagrams;
 mod er;
+mod mindmap;
 mod sequence;
+mod timing;
+mod trace;
 
 /// The result of an import.
 #[derive(Debug)]
@@ -272,6 +280,9 @@ fn is_language_marker(stereotype: &str) -> bool {
     })
 }
 
+/// Astah's tagged value on an activity diagram drawn as a flowchart.
+pub(crate) const FLOWCHART_TAG: &str = "jude.biz.flow_chart";
+
 /// The notation that tagged values mark, as reported among the skipped kinds: Astah marks
 /// elements of its ER, data flow and requirement notations with tagged values on otherwise
 /// plain UML elements. Data flow diagrams and flowcharts are activity diagrams with such tags.
@@ -374,6 +385,10 @@ struct Importer<'g> {
     /// Activity graphs and state machines with the element they belong to.
     behaviors: Vec<(Id, ObjId)>,
     diagrams: Vec<(Id, ObjId)>,
+    /// CRUD matrices, whose axes are read once every diagram on them exists.
+    matrices: Vec<(Id, ObjId)>,
+    /// Traceability maps, whose roots are found once every element exists.
+    trace_maps: Vec<(Id, ObjId)>,
     /// Template classifiers, whose parameters are created once every classifier exists.
     templates: Vec<(Id, ObjId)>,
     /// Bound classes, whose bindings are set once every template parameter exists.
@@ -420,6 +435,8 @@ pub fn import(graph: &Graph) -> Option<Imported> {
         connectors: Vec::new(),
         instances: Vec::new(),
         references: Vec::new(),
+        matrices: Vec::new(),
+        trace_maps: Vec::new(),
         behaviors: Vec::new(),
         diagrams: Vec::new(),
         templates: Vec::new(),
@@ -464,6 +481,8 @@ pub fn import(graph: &Graph) -> Option<Imported> {
         im.diagram(owner, diagram);
     }
     im.resolve_references();
+    im.crud_axes();
+    im.trace_roots();
     Some(Imported {
         model: im.model,
         skipped: im.skipped,
@@ -533,7 +552,7 @@ impl Importer<'_> {
         let r = self.r;
         r.list(object, "constraint")
             .into_iter()
-            .filter(|&c| r.class(c) == "UConstraintImp")
+            .filter(|&c| r.class(c) == "UConstraintImp" && !self.is_timing_constraint(c))
             .map(|c| Some(r.text(c, "body")).filter(|b| !b.is_empty()).unwrap_or_else(|| r.name(c)))
             .filter(|c| !c.is_empty())
             .collect()
@@ -633,6 +652,12 @@ impl Importer<'_> {
                 if let Some(requirement) = self.create(id, data, Some(child)) {
                     self.nested(child, |im| im.walk(child, requirement));
                 }
+                continue;
+            }
+            // External entities and data stores of data flow diagrams.
+            if let Some(kind) = dfd::node_kind(&tags) {
+                let data = self.data(child, kind, &[]);
+                self.create(id, data, Some(child));
                 continue;
             }
             if foreign_notation(&tags).is_some() {
@@ -736,7 +761,12 @@ impl Importer<'_> {
                 | "UTemplateBindingImp" => {
                     self.relationships.push((id, child));
                 }
-                "UDiagramImp" | "USequenceDiagramImp" => self.diagrams.push((id, child)),
+                "UDiagramImp"
+                | "USequenceDiagramImp"
+                | "UModelElementTableImp"
+                | "UMatrixDiagramImp"
+                | "UMindMapDiagramImp"
+                | "UTimingDiagramImp" => self.diagrams.push((id, child)),
                 "UComponentInstanceImp" | "UNodeInstanceImp" | "UObjectImp" => {
                     self.instances.push((id, child));
                 }
@@ -755,8 +785,13 @@ impl Importer<'_> {
         let queued: HashSet<ObjId> = self.diagrams.iter().map(|&(_, d)| d).collect();
         let r = self.r;
         for diagram in (0..r.g.objects.len()).map(ObjId) {
-            if !matches!(r.class(diagram), "UDiagramImp" | "USequenceDiagramImp")
-                || queued.contains(&diagram)
+            if !matches!(
+                r.class(diagram),
+                "UDiagramImp"
+                    | "USequenceDiagramImp"
+                    | "UCollaborationDiagramImp"
+                    | "UTimingDiagramImp"
+            ) || queued.contains(&diagram)
             {
                 continue;
             }
@@ -824,6 +859,9 @@ impl Importer<'_> {
                     }
                     (ElementKind::State(p), ElementKind::StateMachine) => {
                         p.submachine = Some(behavior);
+                    }
+                    (ElementKind::DfdProcess(p), ElementKind::Diagram(_)) => {
+                        p.detail = Some(behavior);
                     }
                     _ => return false,
                 }
@@ -1222,10 +1260,19 @@ impl Importer<'_> {
                 })
             }),
             _ => {
-                let hidden = r
-                    .tagged_values(object)
-                    .iter()
-                    .any(|(k, v)| k == "hiddenDependency" && v == "true");
+                let tags = r.tagged_values(object);
+                let hidden = tags.iter().any(|(k, v)| k == "hiddenDependency" && v == "true");
+                let access = tags.iter().find(|(k, _)| k == crud::ACCESS_TAG).map(|(_, v)| v);
+                // The letters of a CRUD matrix's cell.
+                if let (true, Some(access)) = (hidden, access) {
+                    let kind = first("client")
+                        .zip(first("supplier"))
+                        .and_then(|(f, d)| self.crud_access(f, d, access));
+                    if let Some(kind) = kind {
+                        self.create(owner, ElementData::new("", kind), Some(object));
+                    }
+                    return;
+                }
                 // Astah's own bookkeeping, not a dependency the user drew: nothing is lost.
                 if hidden {
                     return;
@@ -1363,7 +1410,12 @@ impl Importer<'_> {
         let diagram = r.obj(graph, "diagram");
         let mut tags = r.tagged_values(graph);
         tags.extend(diagram.map(|d| r.tagged_values(d)).unwrap_or_default());
-        if let Some(notation) = foreign_notation(&tags) {
+        if dfd::is_dfd(&tags) {
+            self.data_flow(owner, graph);
+            return;
+        }
+        // Flowcharts are activities whose actions show their stereotype's symbol.
+        if let Some(notation) = foreign_notation(&tags).filter(|n| *n != "Flowchart") {
             *self.skipped.entry(notation.to_owned()).or_default() += 1;
             return;
         }
@@ -1649,9 +1701,23 @@ impl Importer<'_> {
     fn diagram(&mut self, owner: Id, object: ObjId) {
         let kind = match (self.r.class(object), self.r.text(object, "type").as_str()) {
             ("USequenceDiagramImp", _) => DiagramKind::Sequence,
+            ("UCollaborationDiagramImp", _) => DiagramKind::Communication,
+            ("UTimingDiagramImp", _) => DiagramKind::Timing,
+            ("UActivityDiagramImp", _) if self.tag(object, dfd::DFD_TAG) == "true" => {
+                DiagramKind::DataFlow
+            }
+            ("UActivityDiagramImp", _) if self.tag(object, FLOWCHART_TAG) == "true" => {
+                DiagramKind::Flowchart
+            }
             ("UActivityDiagramImp", _) => DiagramKind::Activity,
             ("UStateChartDiagramImp", _) => DiagramKind::StateMachine,
             ("UERDiagramImp", _) => DiagramKind::EntityRelationship,
+            ("UModelElementTableImp", _) => DiagramKind::RequirementTable,
+            ("UMatrixDiagramImp", _) => DiagramKind::CrudMatrix,
+            ("UMindMapDiagramImp", _) if self.tag(object, trace::TRACE_TAG) == "true" => {
+                DiagramKind::TraceabilityMap
+            }
+            ("UMindMapDiagramImp", _) => DiagramKind::MindMap,
             (_, "Class Diagram") => DiagramKind::Class,
             (_, "UseCase Diagram") => DiagramKind::UseCase,
             (_, "Component Diagram") => DiagramKind::Component,
@@ -1664,6 +1730,15 @@ impl Importer<'_> {
             }
         };
         let mut owner = owner;
+        if kind == DiagramKind::Communication {
+            match self.communication(owner, object) {
+                Some(interaction) => owner = interaction,
+                None => {
+                    self.skip(object);
+                    return;
+                }
+            }
+        }
         if kind == DiagramKind::Sequence {
             match self.interaction(owner, object) {
                 Some(interaction) => owner = interaction,
@@ -1673,11 +1748,40 @@ impl Importer<'_> {
                 }
             }
         }
+        if kind == DiagramKind::Timing {
+            match self.timing(owner, object) {
+                Some(interaction) => owner = interaction,
+                None => {
+                    self.skip(object);
+                    return;
+                }
+            }
+        }
         let mut data = self.data(object, ElementKind::diagram(kind), &[]);
+        if let ElementKind::Diagram(props) = &mut data.kind
+            && kind == DiagramKind::Timing
+        {
+            props.timing = self.timing_props(object);
+        }
         if let ElementKind::Diagram(props) = &mut data.kind
             && kind == DiagramKind::EntityRelationship
         {
             self.er_diagram_props(object, props);
+        }
+        if let ElementKind::Diagram(props) = &mut data.kind
+            && kind == DiagramKind::DataFlow
+        {
+            props.dfd_notation = dfd::notation(&self.r.tagged_values(object));
+        }
+        if let ElementKind::Diagram(props) = &mut data.kind
+            && kind == DiagramKind::RequirementTable
+        {
+            props.requirement_table = self.requirement_table(object);
+        }
+        if let ElementKind::Diagram(props) = &mut data.kind
+            && kind == DiagramKind::TraceabilityMap
+        {
+            props.trace = self.traceability(object);
         }
         if let ElementKind::Diagram(props) = &mut data.kind {
             let off = |field| self.r.g.bool_field(object, field) == Some(false);
@@ -1692,7 +1796,48 @@ impl Importer<'_> {
                 });
         }
         let Some(diagram) = self.create(owner, data, Some(object)) else { return };
-        self.presentations(diagram, kind, object);
+        // A table's rows are a cache of the requirements it lists, computed again on display.
+        if !kind.is_derived() {
+            self.presentations(diagram, kind, object);
+        }
+        if kind == DiagramKind::CrudMatrix {
+            self.matrices.push((diagram, object));
+        }
+        if kind == DiagramKind::TraceabilityMap {
+            self.trace_maps.push((diagram, object));
+        }
+    }
+
+    /// A requirement table's settings from its style map; Astah's defaults where one is
+    /// missing.
+    fn requirement_table(&self, object: ObjId) -> RequirementTableProps {
+        let flag =
+            |key: &str, default: bool| self.r.style(object, key).map_or(default, |v| v == "true");
+        let order = match self.r.style(object, "table.order").as_deref() {
+            Some("id_asc") => TableOrder::IdAscending,
+            Some("id_desc") => TableOrder::IdDescending,
+            Some("name_asc") => TableOrder::NameAscending,
+            Some("name_desc") => TableOrder::NameDescending,
+            Some("text_asc") => TableOrder::TextAscending,
+            Some("text_desc") => TableOrder::TextDescending,
+            _ => TableOrder::Structure,
+        };
+        let levels = if flag("table.all.hierarchy", true) {
+            None
+        } else {
+            self.r
+                .style(object, "table.hierarchy.value")
+                .and_then(|v| v.trim().parse::<u8>().ok())
+                .filter(|&n| n > 0)
+        };
+        RequirementTableProps {
+            show_id: flag("table.id.visibility", true),
+            show_name: flag("table.name.visibility", true),
+            show_text: flag("table.text.visibility", true),
+            order,
+            subpackages: flag("table.subpackage.requirements.visibility", true),
+            levels,
+        }
     }
 }
 

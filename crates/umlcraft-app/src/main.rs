@@ -23,6 +23,7 @@ mod settings;
 mod settings_dialog;
 mod shell;
 mod sql;
+mod timing;
 mod update;
 mod workspace;
 
@@ -97,6 +98,10 @@ actions!(
         AddAttribute,
         AddOperation,
         AddLiteral,
+        // Mind maps: a topic below the selected one, one after it, folding its subtopics.
+        AddSubtopic,
+        AddSiblingTopic,
+        ToggleFold,
         // Folds the ribbon to its tabs, or unfolds it.
         ToggleRibbon,
         // Shows the file page (new, open, save, import, export) over the window.
@@ -118,6 +123,13 @@ pub struct SetAssociationEnd {
 #[action(namespace = umlcraft, no_json)]
 pub struct SetErNotation {
     pub notation: umlcraft_model::ErNotation,
+}
+
+/// Draws the data flow diagram shown in another notation, from the ribbon.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = umlcraft, no_json)]
+pub struct SetDfdNotation {
+    pub notation: umlcraft_model::DfdNotation,
 }
 
 /// Opens an entry of the "recent files" list.
@@ -152,6 +164,27 @@ pub struct ConnectAs {
     pub source: Id,
     pub target: Id,
     pub start: umlcraft_model::Point,
+}
+
+/// Timing diagrams: puts `lifeline` into state `state` from `tick` on (with `continuous` the
+/// line moves gradually to the next change), or with no state removes the change at `tick`;
+/// from the canvas's context menu.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = umlcraft, no_json)]
+pub struct SetTimingState {
+    pub lifeline: Id,
+    pub tick: u32,
+    pub state: Option<u32>,
+    pub continuous: bool,
+}
+
+/// Timing diagrams: inserts a tick before tick `index` (at the end past the last), or with
+/// `remove` removes tick `index`; from the canvas's context menu.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = umlcraft, no_json)]
+pub struct EditTick {
+    pub index: usize,
+    pub remove: bool,
 }
 
 /// Turns the selected relationship into another kind, from the canvas's context menu.
@@ -308,6 +341,9 @@ fn main() {
             key(cx, "secondary-shift-v", PasteAsReference, Some("Canvas")),
             key(cx, "escape", Cancel, Some("Canvas")),
             key(cx, "secondary-g", WrapInFragment, Some("Canvas")),
+            key(cx, "insert", AddSubtopic, Some("Canvas")),
+            key(cx, "enter", AddSiblingTopic, Some("Canvas")),
+            key(cx, "space", ToggleFold, Some("Canvas")),
             // Astah's shortcuts for the line styles.
             key(cx, "secondary-l", SetLineShape { shape: LineShape::Line }, Some("Canvas")),
             key(cx, "secondary-e", SetLineShape { shape: LineShape::RightAngle }, Some("Canvas")),

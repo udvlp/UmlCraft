@@ -104,10 +104,7 @@ fn delete_cascades_to_relationships_and_presentations() {
     assert!(view.presentations().iter().all(|p| !p.is_edge()));
     // The lifeline only referred to Customer weakly; it survives, unlinked.
     let lifeline = model.get(ids.customer_lifeline).unwrap();
-    assert_eq!(
-        lifeline.kind(),
-        &ElementKind::Lifeline(umlcraft_model::LifelineProps { represents: None })
-    );
+    assert_eq!(lifeline.kind(), &ElementKind::Lifeline(umlcraft_model::LifelineProps::default()));
 }
 
 #[test]

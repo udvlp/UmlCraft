@@ -27,7 +27,7 @@ use umlcraft_model::{
 };
 
 pub const FORMAT_ID: &str = "umlcraft";
-pub const FORMAT_VERSION: u32 = 8;
+pub const FORMAT_VERSION: u32 = 9;
 pub const FILE_EXTENSION: &str = "ucraft";
 
 /// How deep the JSON of a project file may nest. The deepest structogram the model holds
@@ -57,11 +57,30 @@ type Migration = fn(&mut Value) -> Result<(), FormatError>;
 /// indexes, checks and column details of ER diagrams, the diagrams' `simpleStates` and
 /// `lookHere`, the styles' `sharedChosen` and letters besides `n` and `m` as the maximum of a
 /// cardinality (`"[1,q]"`); older files have none of them. Version 8 adds SysML requirement
-/// diagrams (`requirement` and `testCase` elements); older files have none. Each addition
-/// gets a new version even when older files need no change: an older UmlCraft ignores fields it
-/// does not know, and would drop them on saving instead of refusing the newer file.
-const MIGRATIONS: &[Migration] =
-    &[|_| Ok(()), rename_language_tags, |_| Ok(()), |_| Ok(()), |_| Ok(()), |_| Ok(()), |_| Ok(())];
+/// diagrams (`requirement` and `testCase` elements); older files have none. Version 9 adds
+/// flowcharts (diagrams of kind `flowchart`, whose actions show the symbol of their
+/// stereotype), communication diagrams (`communication` diagrams, `arrow` shapes and the
+/// messages' `activator`) and data flow diagrams (`dataFlow` diagrams, `dfdProcess`,
+/// `externalEntity`, `dataStore`, `dfdAnchor` and `dataFlow` elements) and requirement
+/// tables (`requirementTable` diagrams with their `requirementTable` settings) and CRUD
+/// matrices (`crudMatrix` diagrams with their axes in `crud`, `crudAccess` elements), mind
+/// maps (`mindMap` diagrams with `topic` shapes), traceability maps (`traceabilityMap`
+/// diagrams with their settings in `trace`) and timing diagrams (`timing` diagrams with their
+/// ticks in `timing`, lifelines' states in `timing`, `timingMessage`, `timingSpan` and
+/// `timingMark` shapes); older files have none. Each addition gets a new
+/// version even when older files need no change: an older
+/// UmlCraft ignores fields it does not know, and would drop them on saving instead of refusing
+/// the newer file.
+const MIGRATIONS: &[Migration] = &[
+    |_| Ok(()),
+    rename_language_tags,
+    |_| Ok(()),
+    |_| Ok(()),
+    |_| Ok(()),
+    |_| Ok(()),
+    |_| Ok(()),
+    |_| Ok(()),
+];
 // One migration per version step.
 const _: () = assert!(MIGRATIONS.len() == FORMAT_VERSION as usize - 1);
 

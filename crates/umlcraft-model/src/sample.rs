@@ -4,7 +4,8 @@
 //! Used by tests and the format round trip; the app's sample project is its own
 //! (`umlcraft-mcp/src/sample.rs`).
 
-use crate::diagram::{DiagramKind, Presentation};
+use crate::crud::{Crud, CrudAccessProps, CrudGroup};
+use crate::diagram::{Color, DiagramKind, Presentation, Shape};
 use crate::document::Document;
 use crate::element::{
     ActivityNodeKind, Aggregation, ClassifierProps, CombinedFragmentProps, DirectedProps,
@@ -125,14 +126,20 @@ pub fn order_system() -> (Document, OrderSystem) {
                 interaction,
                 ElementData::new(
                     "c",
-                    ElementKind::Lifeline(LifelineProps { represents: Some(customer) }),
+                    ElementKind::Lifeline(LifelineProps {
+                        represents: Some(customer),
+                        ..Default::default()
+                    }),
                 ),
             )?;
             let order_lifeline = tx.create(
                 interaction,
                 ElementData::new(
                     "o",
-                    ElementKind::Lifeline(LifelineProps { represents: Some(order) }),
+                    ElementKind::Lifeline(LifelineProps {
+                        represents: Some(order),
+                        ..Default::default()
+                    }),
                 ),
             )?;
             // The diagram comes first: what it does not show stays before what it shows.
@@ -529,6 +536,258 @@ pub fn order_system() -> (Document, OrderSystem) {
             tx.add_edge(requirement_diagram, Some(totals), n_orders, n_totals, vec![])?;
             tx.add_edge(requirement_diagram, Some(verify), n_test, n_totals, vec![])?;
             tx.add_edge(requirement_diagram, Some(satisfy), n_order, n_totals, vec![])?;
+            // The same requirements as a table, which lists them by itself.
+            tx.create(
+                domain,
+                ElementData::new(
+                    "Requirement table",
+                    ElementKind::diagram(DiagramKind::RequirementTable),
+                ),
+            )?;
+            // What the order depends on and what depends on it, computed from the model.
+            let mut trace = ElementKind::diagram(DiagramKind::TraceabilityMap);
+            if let ElementKind::Diagram(p) = &mut trace {
+                p.trace.root = Some(order);
+                p.trace.depth = 2;
+            }
+            tx.create(domain, ElementData::new("Order trace", trace))?;
+            // An order's states along a time axis: the customer submits it, the order is
+            // checked, then shipped within a bound.
+            let life =
+                tx.create(domain, ElementData::new("Order life", ElementKind::Interaction))?;
+            let timeline =
+                |states: &[&str], changes: &[(u32, u32)]| crate::timing::LifelineTiming {
+                    states: states.iter().map(|s| s.to_string()).collect(),
+                    changes: changes
+                        .iter()
+                        .map(|&(tick, state)| crate::timing::StateChange {
+                            tick,
+                            state,
+                            continuous: false,
+                        })
+                        .collect(),
+                };
+            let shopper = tx.create(
+                life,
+                ElementData::new(
+                    "c",
+                    ElementKind::Lifeline(LifelineProps {
+                        represents: Some(customer),
+                        timing: timeline(&["Browsing", "Waiting"], &[(0, 0), (2, 1), (6, 0)]),
+                    }),
+                ),
+            )?;
+            let parcel = tx.create(
+                life,
+                ElementData::new(
+                    "o",
+                    ElementKind::Lifeline(LifelineProps {
+                        represents: Some(order),
+                        timing: timeline(
+                            &["Open", "Checked", "Shipped"],
+                            &[(0, 0), (3, 1), (5, 2)],
+                        ),
+                    }),
+                ),
+            )?;
+            let mut kind = ElementKind::diagram(DiagramKind::Timing);
+            if let ElementKind::Diagram(p) = &mut kind {
+                p.timing = crate::timing::TimingProps::numbered(8);
+            }
+            let timing_diagram = tx.create(life, ElementData::new("Order life", kind))?;
+            let lane = Rect::new(10.0, 50.0, 0.0, 40.0);
+            let shopper_lane = tx.add_node(timing_diagram, Some(shopper), lane)?;
+            let parcel_lane = tx.add_node(timing_diagram, Some(parcel), lane)?;
+            let submit_order = tx.create(
+                life,
+                ElementData::new(
+                    "submit",
+                    ElementKind::message(MessageSort::Asynchronous, shopper, parcel),
+                ),
+            )?;
+            tx.add_presentation(
+                timing_diagram,
+                Presentation {
+                    id: Id::generate(),
+                    element: Some(submit_order),
+                    shape: Shape::TimingMessage {
+                        source: shopper_lane,
+                        target: parcel_lane,
+                        send: 2.0,
+                        receive: 3.0,
+                        labels: Default::default(),
+                    },
+                    style: Default::default(),
+                },
+            )?;
+            let bound = tx.create(
+                life,
+                ElementData::new(
+                    "0..2",
+                    ElementKind::DurationConstraint(crate::element::DurationConstraintProps {
+                        from: parcel,
+                        to: parcel,
+                    }),
+                ),
+            )?;
+            tx.add_presentation(
+                timing_diagram,
+                Presentation {
+                    id: Id::generate(),
+                    element: Some(bound),
+                    shape: Shape::TimingSpan { from: 3.0, to: 5.0, y: 250.0 },
+                    style: Default::default(),
+                },
+            )?;
+            // What placing an order does with the classes: it reads the customer and creates
+            // the order.
+            let mut matrix = ElementKind::diagram(DiagramKind::CrudMatrix);
+            if let ElementKind::Diagram(p) = &mut matrix {
+                p.crud.rows =
+                    vec![CrudGroup { diagram: Some(use_case_diagram), members: vec![place_order] }];
+                p.crud.columns = vec![CrudGroup {
+                    diagram: Some(class_diagram),
+                    members: vec![customer, order, premium],
+                }];
+            }
+            tx.create(domain, ElementData::new("CRUD", matrix))?;
+            for (data, access) in [(customer, "R"), (order, "C")] {
+                let kind = ElementKind::CrudAccess(CrudAccessProps {
+                    function: place_order,
+                    data,
+                    access: Crud::parse(access),
+                });
+                tx.create(root, ElementData::new("", kind))?;
+            }
+
+            // A mind map of what the shop needs: topics are presentations, with a link and a
+            // cloud.
+            let map = tx.create(
+                domain,
+                ElementData::new("Ideas", ElementKind::diagram(DiagramKind::MindMap)),
+            )?;
+            let topic = |text: &str, parent: Option<Id>, bounds: Rect, left: bool| {
+                let mut p = Presentation::node(None, bounds);
+                p.shape = Shape::Topic {
+                    bounds,
+                    text: text.into(),
+                    parent,
+                    floating: false,
+                    left,
+                    folded: false,
+                    boundary: false,
+                };
+                p
+            };
+            let central = tx.add_presentation(
+                map,
+                topic("Shop", None, Rect::new(200.0, 100.0, 70.0, 33.0), false),
+            )?;
+            let mut payment =
+                topic("Payment", Some(central), Rect::new(310.0, 70.0, 90.0, 28.0), false);
+            payment.style.stroke = Some(Color::rgb(0x66, 0xCC, 0xFF));
+            let payment = tx.add_presentation(map, payment)?;
+            let mut delivery =
+                topic("Delivery", Some(central), Rect::new(70.0, 110.0, 90.0, 28.0), true);
+            if let Shape::Topic { boundary, .. } = &mut delivery.shape {
+                *boundary = true;
+            }
+            let delivery = tx.add_presentation(map, delivery)?;
+            let invoice = tx.add_presentation(
+                map,
+                topic("Invoice", Some(payment), Rect::new(420.0, 70.0, 60.0, 23.0), false),
+            )?;
+            tx.add_edge(map, None, invoice, delivery, vec![])?;
+
+            // A flowchart: billing reads the order from the database, prints the invoice or
+            // asks again.
+            let billing_activity =
+                tx.create(domain, ElementData::new("Bill order", ElementKind::Activity))?;
+            let flowchart = tx.create(
+                billing_activity,
+                ElementData::new("Bill order", ElementKind::diagram(DiagramKind::Flowchart)),
+            )?;
+            let mut steps = Vec::new();
+            for (name, shape, (x, y, w, h)) in [
+                ("", None, (110.0, 40.0, 20.0, 20.0)),
+                ("Read order", Some(crate::FlowShape::Database), (80.0, 90.0, 80.0, 40.0)),
+                ("Paid?", Some(crate::FlowShape::Decision), (80.0, 160.0, 80.0, 40.0)),
+                ("Print invoice", Some(crate::FlowShape::Document), (80.0, 240.0, 80.0, 50.0)),
+                ("Remind customer", Some(crate::FlowShape::Process), (230.0, 160.0, 100.0, 40.0)),
+                ("", None, (110.0, 330.0, 20.0, 20.0)),
+            ] {
+                let kind = match shape {
+                    Some(_) => ElementKind::activity_node(ActivityNodeKind::Action),
+                    None if steps.is_empty() => {
+                        ElementKind::activity_node(ActivityNodeKind::Initial)
+                    }
+                    None => ElementKind::activity_node(ActivityNodeKind::ActivityFinal),
+                };
+                let mut data = ElementData::new(name, kind);
+                if let Some(shape) = shape {
+                    data = data.with_stereotype(shape.stereotype());
+                }
+                let element = tx.create(billing_activity, data)?;
+                let presentation = tx.add_node(flowchart, Some(element), Rect::new(x, y, w, h))?;
+                if shape.is_some() {
+                    tx.update_presentation(flowchart, presentation, |p| p.style.iconic = true)?;
+                }
+                steps.push((element, presentation));
+            }
+            let [start, read, paid, print, remind, end] = steps[..] else { unreachable!() };
+            for (from, to, guard) in [
+                (start, read, ""),
+                (read, paid, ""),
+                (paid, print, "yes"),
+                (paid, remind, "no"),
+                (print, end, ""),
+            ] {
+                let mut kind = ElementKind::flow(from.0, to.0);
+                if let ElementKind::ActivityEdge(p) = &mut kind {
+                    p.guard = guard.into();
+                }
+                let flow = tx.create(billing_activity, ElementData::new("", kind))?;
+                tx.add_edge(flowchart, Some(flow), from.1, to.1, vec![])?;
+            }
+
+            // A data flow diagram: the customer's order goes through checking into the order
+            // store, the invoice back to the customer.
+            let data_flow = tx.create(
+                domain,
+                ElementData::new("Order data", ElementKind::diagram(DiagramKind::DataFlow)),
+            )?;
+            let process = |number: &str| {
+                ElementKind::DfdProcess(crate::DfdProcessProps {
+                    identifier: number.into(),
+                    ..Default::default()
+                })
+            };
+            let mut nodes = Vec::new();
+            for (name, kind, (x, y, w, h)) in [
+                ("Customer", ElementKind::ExternalEntity, (40.0, 60.0, 80.0, 25.09375)),
+                ("Check order", process("1"), (220.0, 30.0, 90.0, 90.0)),
+                ("Bill order", process("2"), (220.0, 200.0, 90.0, 90.0)),
+                ("Orders", ElementKind::DataStore, (420.0, 140.0, 70.0, 25.09375)),
+            ] {
+                let element = tx.create(domain, ElementData::new(name, kind))?;
+                let node = tx.add_node(data_flow, Some(element), Rect::new(x, y, w, h))?;
+                nodes.push((element, node));
+            }
+            let [customer_entity, check, bill, orders] = nodes[..] else { unreachable!() };
+            for (from, to, data) in [
+                (customer_entity, check, "Order"),
+                (check, orders, "Checked order"),
+                (orders, bill, "Order"),
+                (bill, customer_entity, "Invoice"),
+            ] {
+                let kind = ElementKind::DataFlow(crate::DataFlowProps {
+                    source: from.0,
+                    target: to.0,
+                    both_ways: false,
+                });
+                let flow = tx.create(domain, ElementData::new(data, kind))?;
+                tx.add_edge(data_flow, Some(flow), from.1, to.1, vec![])?;
+            }
 
             Ok(OrderSystem {
                 domain,

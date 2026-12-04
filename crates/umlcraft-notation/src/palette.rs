@@ -4,13 +4,13 @@
 use umlcraft_model::Refusal;
 use umlcraft_model::{
     ActivityNodeKind, ClassifierProps, CombinedFragmentProps, CommentProps, ConnectorEnd,
-    ConstraintProps, DiagramKind, DiagramProps, DirectedProps, DurationConstraintProps,
-    ElementData, ElementKind, ErAttributeProps, ErEntityProps, ErIsAProps, ErKey,
-    ErRelationshipProps, ExtendProps, Id, IncludeProps, InstanceKind, InstanceProps,
-    InteractionOperandProps, InteractionOperator, InteractionUseProps, LifelineProps, MessageGate,
-    MessageSort, Model, ModelError, Point, PseudostateKind, Rect, RequirementProps,
-    RequirementRelation, Result, Shape, Size, StateInvariantProps, StateProps, TerminationProps,
-    TestCaseProps, TimeConstraintProps, Tx, TypeRef, View, Visibility,
+    ConstraintProps, DataFlowProps, DfdProcessProps, DiagramKind, DiagramProps, DirectedProps,
+    DurationConstraintProps, ElementData, ElementKind, ErAttributeProps, ErEntityProps, ErIsAProps,
+    ErKey, ErRelationshipProps, ExtendProps, FlowShape, Id, IncludeProps, InstanceKind,
+    InstanceProps, InteractionOperandProps, InteractionOperator, InteractionUseProps,
+    LifelineProps, MessageGate, MessageSort, Model, ModelError, Point, PseudostateKind, Rect,
+    RequirementProps, RequirementRelation, Result, Shape, Size, StateInvariantProps, StateProps,
+    TerminationProps, TestCaseProps, TimeConstraintProps, Tx, TypeRef, View, Visibility,
 };
 
 use crate::sequence::{self, Slot};
@@ -114,6 +114,13 @@ pub enum NodeTool {
     /// Requirement diagrams (SysML).
     Requirement,
     TestCase,
+    /// Flowcharts: an action with the shape's stereotype, drawn as the shape.
+    Flow(FlowShape),
+    /// Data flow diagrams.
+    DfdProcess,
+    ExternalEntity,
+    DataStore,
+    DfdAnchor,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -162,6 +169,8 @@ pub enum EdgeTool {
     Containment,
     /// Requirement diagrams: a dependency with the relation's stereotype.
     Requirement(RequirementRelation),
+    /// Data flow diagrams: data flowing from the source to the target.
+    DataFlow,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -174,6 +183,11 @@ pub enum Tool {
     Text,
     /// A free line, drawn from where the drag starts to where it ends.
     Line,
+    /// Mind maps: a subtopic of the topic clicked, or a floating topic where the canvas is
+    /// empty.
+    Topic,
+    /// Mind maps: a link from one topic to another.
+    TopicLink,
 }
 
 impl Tool {
@@ -185,6 +199,8 @@ impl Tool {
             Self::Edge(e) => e.key(),
             Self::Text => "text",
             Self::Line => "line",
+            Self::Topic => "topic",
+            Self::TopicLink => "topicLink",
         }
     }
 }
@@ -345,11 +361,75 @@ pub fn palette(kind: DiagramKind) -> Vec<Tool> {
                 E::NoteAnchor,
             ],
         ),
+        DiagramKind::DataFlow => (
+            &[N::DfdProcess, N::ExternalEntity, N::DataStore, N::DfdAnchor, N::Note],
+            &[E::DataFlow, E::NoteAnchor],
+        ),
+        // Computed from the model: nothing to draw on.
+        DiagramKind::RequirementTable | DiagramKind::CrudMatrix | DiagramKind::TraceabilityMap => {
+            (&[], &[])
+        }
+        // Topics and links have tools of their own, which create no model elements.
+        DiagramKind::MindMap => (&[N::Note], &[E::NoteAnchor]),
+        // Lanes, then messages between them and constraints on times.
+        DiagramKind::Timing => (
+            &[N::Lifeline, N::Note],
+            &[
+                E::Message,
+                E::AsyncMessage,
+                E::Reply,
+                E::DurationConstraint,
+                E::TimeConstraint,
+                E::NoteAnchor,
+            ],
+        ),
+        // Lifelines, the links between them and messages along the links.
+        DiagramKind::Communication => (
+            &[N::Lifeline, N::Note],
+            &[E::Link, E::Message, E::AsyncMessage, E::Reply, E::NoteAnchor],
+        ),
+        // Astah's "Basic" flowchart palette: the shapes, then start, end and swimlanes.
+        DiagramKind::Flowchart => (
+            &[
+                N::Flow(FlowShape::Process),
+                N::Flow(FlowShape::PredefinedProcess),
+                N::Flow(FlowShape::ManualOperation),
+                N::Flow(FlowShape::Preparation),
+                N::Flow(FlowShape::Decision),
+                N::Flow(FlowShape::Data),
+                N::Flow(FlowShape::StoredData),
+                N::Flow(FlowShape::Document),
+                N::Flow(FlowShape::ManualInput),
+                N::Flow(FlowShape::Display),
+                N::Flow(FlowShape::Card),
+                N::Flow(FlowShape::InternalStorage),
+                N::Flow(FlowShape::SequentialStorage),
+                N::Flow(FlowShape::Disk),
+                N::Flow(FlowShape::Database),
+                N::Flow(FlowShape::Server),
+                N::Flow(FlowShape::Machine),
+                N::Flow(FlowShape::LoopStart),
+                N::Flow(FlowShape::LoopEnd),
+                N::ActivityConnector,
+                N::Flow(FlowShape::OffPageConnector),
+                N::Action,
+                N::InitialNode,
+                N::ActivityFinal,
+                N::Partition,
+                N::Note,
+            ],
+            &[E::Flow, E::NoteAnchor],
+        ),
     };
+    // A diagram computed from the model has nothing to draw on, free texts and lines neither.
+    let free: &[Tool] = if kind.is_derived() { &[] } else { &[Tool::Text, Tool::Line] };
+    let topics: &[Tool] =
+        if kind == DiagramKind::MindMap { &[Tool::Topic, Tool::TopicLink] } else { &[] };
     std::iter::once(Tool::Select)
+        .chain(topics.iter().copied())
         .chain(nodes.iter().map(|&n| Tool::Node(n)))
         .chain(edges.iter().map(|&e| Tool::Edge(e)))
-        .chain([Tool::Text, Tool::Line])
+        .chain(free.iter().copied())
         .collect()
 }
 
@@ -481,6 +561,11 @@ impl NodeTool {
             Self::ErIsA => "erIsA",
             Self::Requirement => "requirement",
             Self::TestCase => "testCase",
+            Self::Flow(s) => crate::flow::key(s),
+            Self::DfdProcess => "dfdProcess",
+            Self::ExternalEntity => "externalEntity",
+            Self::DataStore => "dataStore",
+            Self::DfdAnchor => "dfdAnchor",
         }
     }
 
@@ -550,7 +635,8 @@ impl NodeTool {
             ElementKind::Comment(_)
             | ElementKind::FinalState
             | ElementKind::Termination(_)
-            | ElementKind::ErIsA(_) => false,
+            | ElementKind::ErIsA(_)
+            | ElementKind::DfdAnchor => false,
             _ => true,
         }
     }
@@ -651,6 +737,11 @@ impl NodeTool {
             Self::ErIsA => ElementKind::ErIsA(ErIsAProps::default()),
             Self::Requirement => ElementKind::Requirement(RequirementProps::default()),
             Self::TestCase => ElementKind::TestCase(TestCaseProps::default()),
+            Self::Flow(_) => node(ActivityNodeKind::Action),
+            Self::DfdProcess => ElementKind::DfdProcess(DfdProcessProps::default()),
+            Self::ExternalEntity => ElementKind::ExternalEntity,
+            Self::DataStore => ElementKind::DataStore,
+            Self::DfdAnchor => ElementKind::DfdAnchor,
         }
     }
 
@@ -664,7 +755,15 @@ impl NodeTool {
         if let Some(stereotype) = self.robustness_stereotype() {
             data.stereotypes = vec![stereotype.into()];
         }
+        if let Self::Flow(shape) = self {
+            data.stereotypes = vec![shape.stereotype().into()];
+        }
         data
+    }
+
+    /// Whether new elements of this tool are drawn as their stereotype's icon.
+    pub fn iconic(self) -> bool {
+        self.robustness_stereotype().is_some() || matches!(self, Self::Flow(_))
     }
 
     /// The stereotype of a robustness tool, drawn as its icon.
@@ -746,6 +845,12 @@ impl NodeTool {
             // Astah's sizes of an empty requirement and test case.
             Self::Requirement => Size::new(115.0, 76.375),
             Self::TestCase => Size::new(98.0, 68.1875),
+            Self::Flow(s) => crate::flow::default_size(s),
+            Self::DfdProcess => Size::new(crate::dfd::PROCESS_SIZE, crate::dfd::PROCESS_SIZE),
+            // Astah's height: a line of text and 5 above and below; the width grows with the
+            // name.
+            Self::ExternalEntity | Self::DataStore => Size::new(80.0, crate::dfd::BOX_HEIGHT),
+            Self::DfdAnchor => Size::new(crate::dfd::ANCHOR_SIZE, crate::dfd::ANCHOR_SIZE),
         }
     }
 }
@@ -813,6 +918,7 @@ impl EdgeTool {
                 RequirementRelation::Refine => "refine",
                 RequirementRelation::Trace => "trace",
             },
+            Self::DataFlow => "dataFlow",
         }
     }
 
@@ -855,7 +961,11 @@ impl EdgeTool {
             }
             // Astah draws association classes between classes and interfaces.
             Self::AssociationClass => is_class_like(source) && is_class_like(target),
-            Self::Link => matches!((source, target), (K::Instance(_), K::Instance(_))),
+            // Between objects, or between the lifelines of a communication diagram.
+            Self::Link => matches!(
+                (source, target),
+                (K::Instance(_), K::Instance(_)) | (K::Lifeline(_), K::Lifeline(_))
+            ),
             Self::Generalization => {
                 !same
                     && std::mem::discriminant(source) == std::mem::discriminant(target)
@@ -939,6 +1049,13 @@ impl EdgeTool {
                     )
             }
             Self::Requirement(r) => !same && r.accepts(source, target),
+            // Data moves only through a process: at least one end is one.
+            Self::DataFlow => {
+                !same
+                    && source.is_data_flow_node()
+                    && target.is_data_flow_node()
+                    && (matches!(source, K::DfdProcess(_)) || matches!(target, K::DfdProcess(_)))
+            }
         }
     }
 
@@ -968,6 +1085,9 @@ impl EdgeTool {
                 condition: String::new(),
             })),
             Self::Flow => Some(ElementKind::flow(source, target)),
+            Self::DataFlow => {
+                Some(ElementKind::DataFlow(DataFlowProps { source, target, both_ways: false }))
+            }
             Self::Transition => Some(ElementKind::transition(source, target)),
             // Without the diagram it cannot tell which part a port is reached through;
             // `connect` does.
@@ -1053,9 +1173,14 @@ pub fn can_show(diagram: DiagramKind, kind: &ElementKind) -> bool {
                 | ElementKind::TimeConstraint(_)
                 | ElementKind::Comment(_)
         ),
-        DiagramKind::Activity => matches!(
+        DiagramKind::Activity | DiagramKind::Flowchart => matches!(
             kind,
             ElementKind::ActivityNode(_) | ElementKind::Partition | ElementKind::Comment(_)
+        ),
+        // Lifelines and the links between them; messages are drawn along the links.
+        DiagramKind::Communication => matches!(
+            kind,
+            ElementKind::Lifeline(_) | ElementKind::Link(_) | ElementKind::Comment(_)
         ),
         DiagramKind::StateMachine => kind.is_vertex() || matches!(kind, ElementKind::Comment(_)),
         DiagramKind::Component => {
@@ -1107,6 +1232,14 @@ pub fn can_show(diagram: DiagramKind, kind: &ElementKind) -> bool {
                         | ElementKind::Comment(_)
                 )
         }
+        DiagramKind::DataFlow => {
+            kind.is_data_flow_node() || matches!(kind, ElementKind::Comment(_))
+        }
+        DiagramKind::RequirementTable | DiagramKind::CrudMatrix | DiagramKind::TraceabilityMap => {
+            false
+        }
+        DiagramKind::MindMap => matches!(kind, ElementKind::Comment(_)),
+        DiagramKind::Timing => matches!(kind, ElementKind::Lifeline(_) | ElementKind::Comment(_)),
     }
 }
 
@@ -1144,6 +1277,10 @@ pub fn default_size_for(kind: &ElementKind) -> Size {
         ElementKind::ErIsA(_) => NodeTool::ErIsA,
         ElementKind::Requirement(_) => NodeTool::Requirement,
         ElementKind::TestCase(_) => NodeTool::TestCase,
+        ElementKind::DfdProcess(_) => NodeTool::DfdProcess,
+        ElementKind::ExternalEntity => NodeTool::ExternalEntity,
+        ElementKind::DataStore => NodeTool::DataStore,
+        ElementKind::DfdAnchor => NodeTool::DfdAnchor,
         _ => NodeTool::Class,
     };
     tool.default_size()
@@ -1167,7 +1304,7 @@ pub fn show_element(tx: &mut Tx<'_>, diagram: Id, element: Id, origin: Point) ->
     }
     // Lifelines and fragments belong to one interaction and show only on its diagram.
     let interaction = model.element(diagram)?.owner();
-    if diagram_kind == DiagramKind::Sequence
+    if matches!(diagram_kind, DiagramKind::Sequence | DiagramKind::Communication)
         && !matches!(kind, ElementKind::Comment(_))
         && !interaction.is_some_and(|i| model.is_ancestor(i, element))
     {
@@ -1181,7 +1318,11 @@ pub fn show_element(tx: &mut Tx<'_>, diagram: Id, element: Id, origin: Point) ->
             first.entry(e).or_insert(p.id);
         }
     }
-    if first.contains_key(&element) {
+    // A data flow diagram may show an external entity or data store again, marked as a copy,
+    // so that its flows need not cross the diagram.
+    let copy = diagram_kind == DiagramKind::DataFlow
+        && matches!(kind, ElementKind::ExternalEntity | ElementKind::DataStore);
+    if first.contains_key(&element) && !copy {
         return Err(ModelError::Refused(umlcraft_model::Refusal::AlreadyShown));
     }
     let shown = |id: Id| first.get(&id).copied();
@@ -1298,8 +1439,16 @@ pub fn is_container(kind: &ElementKind) -> bool {
 fn add_node_for(tx: &mut Tx<'_>, diagram: Id, element: Id, bounds: Rect) -> Result<Id> {
     let model = tx.model();
     let kind = model.element(element)?.kind();
-    if matches!(kind, ElementKind::Lifeline(_)) {
+    if matches!(kind, ElementKind::Lifeline(_))
+        && !crate::communication::is_communication(model, diagram)
+    {
         return sequence_edit::add_lifeline(tx, diagram, element, bounds.x, bounds.y);
+    }
+    // A communication diagram's lifeline is a box, which grows to hold its name.
+    if matches!(kind, ElementKind::Lifeline(_)) {
+        let (width, height) = crate::communication::NEW_BOX;
+        let bounds = Rect::new(bounds.x, bounds.y, width, height);
+        return tx.add_node(diagram, Some(element), bounds);
     }
     if matches!(kind, ElementKind::StateInvariant(_) | ElementKind::Termination(_)) {
         return sequence_edit::add_mark(tx, diagram, element, bounds.y);
@@ -1319,7 +1468,13 @@ fn add_node_for(tx: &mut Tx<'_>, diagram: Id, element: Id, bounds: Rect) -> Resu
     };
     // New class boxes and objects size themselves to their content, as in Astah.
     let object = matches!(kind, ElementKind::Instance(p) if p.instance == InstanceKind::Object);
-    let requirement = matches!(kind, ElementKind::Requirement(_) | ElementKind::TestCase(_));
+    let requirement = matches!(
+        kind,
+        ElementKind::Requirement(_)
+            | ElementKind::TestCase(_)
+            | ElementKind::ExternalEntity
+            | ElementKind::DataStore
+    );
     presentation.style.auto_size =
         (crate::scene::is_boxed_classifier(kind) || object || requirement) && !structured;
     if is_container(kind) || fragment || structured {
@@ -1440,7 +1595,7 @@ pub fn create_node(
     let element = tx.create(owner, data)?;
     let node = add_node_for(tx, diagram, element, bounds)?;
     // Robustness classes are drawn as their icon, as Astah makes them.
-    if tool.robustness_stereotype().is_some() {
+    if tool.iconic() {
         tx.update_presentation(diagram, node, |p| p.style.iconic = true)?;
     }
     // A note on a sequence diagram: the frame grows around it.
@@ -1481,6 +1636,11 @@ fn connect_as(
     target: Id,
     uml: bool,
 ) -> Result<Id> {
+    if let Some(sort) = tool.message_sort()
+        && crate::communication::is_communication(tx.model(), diagram)
+    {
+        return crate::communication::connect_message(tx, diagram, sort, source, target);
+    }
     if tool.message_sort().is_some() {
         return connect_message(tx, diagram, tool, source, target, None);
     }

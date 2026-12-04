@@ -119,6 +119,12 @@ fn rounded(rect: Rect, width: f32, radius: f32) -> Primitive {
     }
 }
 
+/// The circle that marks a folded mind map topic, in its branch's color.
+fn fold_mark(center: Point) -> Primitive {
+    let radius = crate::mindmap::FOLD_MARK;
+    Primitive::Ellipse { center, rx: radius, ry: radius, fill: Paint::Background, width: 1.5 }
+}
+
 fn ellipse(center: Point, rx: f32, ry: f32) -> Primitive {
     Primitive::Ellipse { center, rx, ry, fill: Paint::Fill, width: 1.0 }
 }
@@ -414,6 +420,55 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
         }
         Figure::TimeTick { from, to } => vec![line(vec![*from, *to], solid)],
         Figure::Frame { tab } => vec![frame(r, Paint::None), tab_line(*tab, 1.0)],
+        // Astah: a 2 px frame and lines between the lanes, ticks of 1 px across the bottom.
+        Figure::TimingFrame { tab, lanes, ticks } => {
+            let half = crate::timing::TICK_HALF;
+            let mut result = vec![
+                Primitive::Frame {
+                    rect: r,
+                    width: 2.0,
+                    radius: 0.0,
+                    fill: Paint::None,
+                    border: Paint::Line,
+                    style: solid,
+                },
+                tab_line(*tab, 1.0),
+            ];
+            result.extend(
+                lanes.iter().map(|&y| {
+                    thick(vec![Point::new(r.x + 1.0, y), Point::new(r.right() - 1.0, y)])
+                }),
+            );
+            result.extend(ticks.iter().map(|&x| {
+                line(
+                    vec![Point::new(x, r.bottom() - half), Point::new(x, r.bottom() + half)],
+                    solid,
+                )
+            }));
+            result
+        }
+        Figure::TimingLane { name, line: points } => {
+            let mut result = vec![frame(*name, Paint::Fill)];
+            if points.len() > 1 {
+                result.push(line(points.clone(), solid));
+            }
+            result
+        }
+        Figure::TimingSpan { y, left, right } => {
+            let (y, left, right) = (*y, *left, *right);
+            let half = crate::timing::SPAN_BAR / 2.0;
+            let mut result = vec![line(vec![Point::new(left, y), Point::new(right, y)], solid)];
+            for (tip, from) in [(left, right), (right, left)] {
+                result.extend(marker(
+                    Point::new(tip, y),
+                    Point::new(from, y),
+                    EndMarker::OpenArrow,
+                ));
+                result
+                    .push(line(vec![Point::new(tip, y - half), Point::new(tip, y + half)], solid));
+            }
+            result
+        }
         Figure::Fragment { tab, separators, filled } => {
             let fill = if *filled { Paint::Fill } else { Paint::None };
             let mut result = vec![frame(r, fill), tab_line(*tab, 0.0)];
@@ -447,6 +502,8 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             ]
         }
         Figure::Action => vec![rounded(r, 1.0, ACTION_RADIUS)],
+        Figure::Flow(shape) => crate::flow::outline(*shape, r),
+        Figure::Dfd(figure, notation, copy) => crate::dfd::outline(*figure, *notation, *copy, r),
         Figure::Initial => {
             vec![Primitive::Ellipse {
                 center: r.center(),
@@ -501,6 +558,45 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             style: solid,
         }],
         Figure::Rectangle => vec![frame(r, Paint::Fill)],
+        // The central and floating topics: a box with rounded corners, filled, its border
+        // 2 px. Other topics: a line under the text, 2 px for main topics, and their branch.
+        Figure::Topic { level: 0, fold, .. } => {
+            let mut result = vec![rounded(r, 2.0, crate::mindmap::CORNER)];
+            result.extend(fold.map(fold_mark));
+            result
+        }
+        Figure::Topic { level, branch, fold } => {
+            let bottom = vec![Point::new(r.x, r.bottom()), Point::new(r.right(), r.bottom())];
+            let width = if *level == 1 { 2.0 } else { 1.0 };
+            let mut result = Vec::new();
+            match branch {
+                Some(curve) if *level == 1 => result.push(Primitive::Polygon {
+                    points: crate::mindmap::band(curve),
+                    fill: Paint::Line,
+                }),
+                Some(curve) => result.push(Primitive::Curve {
+                    points: *curve,
+                    width: 1.0,
+                    style: LineStyle::Solid,
+                }),
+                None => {}
+            }
+            result.push(Primitive::Polyline { points: bottom, width, style: LineStyle::Solid });
+            result.extend(fold.map(fold_mark));
+            result
+        }
+        Figure::Cloud(outline) => {
+            vec![Primitive::Polygon { points: outline.clone(), fill: Paint::Fill }]
+        }
+        Figure::TableRow { separators, see_through } => {
+            let mut result = vec![frame(r, if *see_through { Paint::None } else { Paint::Fill })];
+            result.extend(
+                separators
+                    .iter()
+                    .map(|&x| line(vec![Point::new(x, r.y), Point::new(x, r.bottom())], solid)),
+            );
+            result
+        }
         Figure::ObjectNode { exception } => {
             let mut result = vec![frame(r, Paint::Fill)];
             result.extend(exception_mark(*exception));

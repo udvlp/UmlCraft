@@ -594,6 +594,7 @@ pub(crate) fn arrange(
             figure: Figure::Activation,
             rows: Vec::new(),
             fill: p.style.fill,
+            stroke: None,
         });
     }
     // Keep the drawing order of the presentations: bars come right after what precedes them.
@@ -864,7 +865,7 @@ fn time_constraints(
 
 /// The icon a lifeline drawn as an icon gets: an actor, or the robustness stereotype of the
 /// class it represents.
-fn head_icon(model: &Model, lifeline: Id) -> HeadIcon {
+pub(crate) fn head_icon(model: &Model, lifeline: Id) -> HeadIcon {
     let Some(ElementKind::Lifeline(p)) = model.get(lifeline).map(|e| e.kind()) else {
         return HeadIcon::Box;
     };
@@ -912,7 +913,7 @@ pub fn represents_actor(model: &Model, lifeline: Id) -> bool {
 
 /// Where a lifeline's dashed line starts, and its name: inside a box head, below an icon.
 /// Astah centers the name by its rounded width.
-fn lifeline_rows(
+pub(crate) fn lifeline_rows(
     model: &Model,
     lifeline: Id,
     style: &Style,

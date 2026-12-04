@@ -506,7 +506,7 @@ fn sequence_diagrams_go_without_numbers_and_frame() {
     let d = id(&run(&mut host, "create_diagram", args)["diagram"]);
     let props = |host: &Headless| match host.document().model().get(d.parse().unwrap()) {
         Some(e) => match e.kind() {
-            ElementKind::Diagram(p) => *p,
+            ElementKind::Diagram(p) => p.clone(),
             _ => panic!("no diagram"),
         },
         None => panic!("gone"),

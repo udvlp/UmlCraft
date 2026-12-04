@@ -15,11 +15,12 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 use umlcraft_model::{
-    ActivityNodeKind, Aggregation, AssociationEnd, AssociationProps, Color, DiagramKind,
-    ElementData, ElementKind, ErAction, ErDisplay, ErIndex, ErKey, ErNotation, Id, InstanceKind,
-    InstanceProps, InteractionOperator, LifelineProps, LinkEnd, LinkProps, MessageSort, Model,
-    Multiplicity, Navigability, ObjectEffect, ObjectOrdering, ParameterDirections, Presentation,
-    Shape, Style, TemplateParameterKind, TypeRef, Visibility,
+    ActivityNodeKind, Aggregation, AssociationEnd, AssociationProps, Color, DfdNotation,
+    DiagramKind, ElementData, ElementKind, ErAction, ErDisplay, ErIndex, ErKey, ErNotation, Id,
+    InstanceKind, InstanceProps, InteractionOperator, LifelineProps, LinkEnd, LinkProps,
+    MessageSort, Model, Multiplicity, Navigability, ObjectEffect, ObjectOrdering,
+    ParameterDirections, Presentation, Shape, Style, TableOrder, TemplateParameterKind, TypeRef,
+    Visibility,
 };
 use umlcraft_notation::er::CardinalityReading;
 use umlcraft_notation::member::{self, member_text};
@@ -161,6 +162,15 @@ enum Field {
     Identifier,
     /// A requirement's text.
     RequirementText,
+    /// A data flow process's operation.
+    DfdOperation,
+    /// Timing diagrams: a lifeline's states, one per line; the axis's tick labels and unit; when
+    /// a message is sent and received.
+    TimingStates,
+    TimingTicks,
+    TimingUnit,
+    SendTime,
+    ReceiveTime,
 }
 
 /// Inputs for one association end.
@@ -238,6 +248,20 @@ pub struct PropertiesPanel {
     er_notation: Entity<Choice>,
     er_display: Entity<Choice>,
     er_cardinalities: Entity<Choice>,
+    /// Data flow diagrams: DeMarco or Gane and Sarson; processes: their operation.
+    dfd_notation: Entity<Choice>,
+    /// Requirement tables: how the rows are sorted, and how many levels of nesting are listed.
+    table_order: Entity<Choice>,
+    table_levels: Entity<Choice>,
+    /// Traceability maps: how many steps they go.
+    trace_depth: Entity<Choice>,
+    dfd_operation: Entity<InputState>,
+    /// Timing diagrams: a lifeline's states, the axis's tick labels and unit, a message's times.
+    timing_states: Entity<TextareaState>,
+    timing_ticks: Entity<InputState>,
+    timing_unit: Entity<InputState>,
+    send_time: Entity<InputState>,
+    receive_time: Entity<InputState>,
     parameter_kind: Entity<Choice>,
     sort: Entity<Choice>,
     operator: Entity<Choice>,
@@ -323,6 +347,78 @@ fn er_notation_items() -> Vec<SharedString> {
     ["ribbon.notation.chen", "ribbon.notation.ie", "ribbon.notation.idef1x"]
         .map(|k| t!(k).to_string().into())
         .to_vec()
+}
+
+fn dfd_notation_items() -> Vec<SharedString> {
+    ["ribbon.notation.demarco", "ribbon.notation.gane_sarson"]
+        .map(|k| t!(k).to_string().into())
+        .to_vec()
+}
+
+fn table_order_items() -> Vec<SharedString> {
+    TableOrder::ALL
+        .map(|o| {
+            let key = match o {
+                TableOrder::Structure => "prop.table_order_structure",
+                TableOrder::IdAscending => "prop.table_order_id_ascending",
+                TableOrder::IdDescending => "prop.table_order_id_descending",
+                TableOrder::NameAscending => "prop.table_order_name_ascending",
+                TableOrder::NameDescending => "prop.table_order_name_descending",
+                TableOrder::TextAscending => "prop.table_order_text_ascending",
+                TableOrder::TextDescending => "prop.table_order_text_descending",
+            };
+            t!(key).to_string().into()
+        })
+        .to_vec()
+}
+
+/// How many levels of nested requirements a table lists: all, or 1 to [`TABLE_LEVELS`].
+const TABLE_LEVELS: u8 = 5;
+
+fn table_levels_items() -> Vec<SharedString> {
+    std::iter::once(t!("prop.table_levels_all").to_string().into())
+        .chain((1..=TABLE_LEVELS).map(|n| n.to_string().into()))
+        .collect()
+}
+
+/// A [`flag`] for the boolean `field` of a requirement table's settings.
+macro_rules! table_flag {
+    ($ws:expr, $element:expr, $id:literal, $key:literal, $checked:expr, $field:ident) => {
+        flag($id, t!($key).into(), $checked, $ws.clone(), $element, |d, v| {
+            if let ElementKind::Diagram(p) = &mut d.kind {
+                p.requirement_table.$field = v;
+            }
+        })
+    };
+}
+
+/// How many steps a traceability map may go in the panel; the MCP server allows more.
+const TRACE_DEPTHS: u8 = 10;
+
+fn trace_depth_items() -> Vec<SharedString> {
+    (1..=TRACE_DEPTHS).map(|n| n.to_string().into()).collect()
+}
+
+/// A [`flag`] for the boolean `field` of a traceability map's settings.
+macro_rules! trace_flag {
+    ($ws:expr, $element:expr, $id:literal, $key:literal, $checked:expr, $field:ident) => {
+        flag($id, t!($key).into(), $checked, $ws.clone(), $element, |d, v| {
+            if let ElementKind::Diagram(p) = &mut d.kind {
+                p.trace.$field = v;
+            }
+        })
+    };
+}
+
+/// A [`flag`] for the boolean `field` of a CRUD matrix's settings.
+macro_rules! crud_flag {
+    ($ws:expr, $element:expr, $id:literal, $key:literal, $checked:expr, $field:ident) => {
+        flag($id, t!($key).into(), $checked, $ws.clone(), $element, |d, v| {
+            if let ElementKind::Diagram(p) = &mut d.kind {
+                p.crud.$field = v;
+            }
+        })
+    };
 }
 
 fn er_display_items() -> Vec<SharedString> {
@@ -568,6 +664,16 @@ impl PropertiesPanel {
         let on_update = cx.new(|cx| SelectState::new(er_action_items(), None, window, cx));
         let er_notation = cx.new(|cx| SelectState::new(er_notation_items(), None, window, cx));
         let er_display = cx.new(|cx| SelectState::new(er_display_items(), None, window, cx));
+        let dfd_notation = cx.new(|cx| SelectState::new(dfd_notation_items(), None, window, cx));
+        let table_order = cx.new(|cx| SelectState::new(table_order_items(), None, window, cx));
+        let table_levels = cx.new(|cx| SelectState::new(table_levels_items(), None, window, cx));
+        let trace_depth = cx.new(|cx| SelectState::new(trace_depth_items(), None, window, cx));
+        let dfd_operation = input(window, cx);
+        let timing_states = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 10));
+        let timing_ticks = input(window, cx);
+        let timing_unit = cx.new(|cx| InputState::new(window, cx).placeholder("ms"));
+        let send_time = input(window, cx);
+        let receive_time = input(window, cx);
         let er_cardinalities =
             cx.new(|cx| SelectState::new(er_cardinalities_items(), None, window, cx));
         let parameter_kind =
@@ -622,6 +728,11 @@ impl PropertiesPanel {
         watch(&er_check, Field::ErCheck, cx);
         watch(&er_values, Field::ErValues, cx);
         watch(&identifier, Field::Identifier, cx);
+        watch(&dfd_operation, Field::DfdOperation, cx);
+        watch(&timing_ticks, Field::TimingTicks, cx);
+        watch(&timing_unit, Field::TimingUnit, cx);
+        watch(&send_time, Field::SendTime, cx);
+        watch(&receive_time, Field::ReceiveTime, cx);
         for (i, end) in ends.iter().enumerate() {
             watch(&end.role, Field::Role(i), cx);
             watch(&end.multiplicity, Field::Multiplicity(i), cx);
@@ -634,6 +745,7 @@ impl PropertiesPanel {
             (&er_checks, Field::ErChecks),
             (&er_indexes, Field::ErIndexes),
             (&requirement_text, Field::RequirementText),
+            (&timing_states, Field::TimingStates),
         ];
         for (state, field) in areas {
             subscriptions.push(cx.subscribe_in(
@@ -699,6 +811,7 @@ impl PropertiesPanel {
                 ElementKind::Instance(p) => p.classifier = target,
                 ElementKind::InteractionUse(p) => p.refers_to = target,
                 ElementKind::ActivityNode(p) => p.behavior = target,
+                ElementKind::DfdProcess(p) => p.detail = target,
                 // A submachine state always stands for a state machine.
                 ElementKind::State(p) if target.is_some() => p.submachine = target,
                 _ => {}
@@ -714,7 +827,39 @@ impl PropertiesPanel {
                 cx.notify();
             });
         }));
+        subscriptions.push(Self::on_pick(window, cx, &dfd_notation, |this, ix, cx| {
+            let Some(n) = DfdNotation::ALL.get(ix).copied() else { return };
+            let Some(diagram) = this.shown_id() else { return };
+            this.workspace.update(cx, |ws, cx| {
+                ws.set_dfd_notation(diagram, n);
+                cx.notify();
+            });
+        }));
         subscriptions.push(pick_kind!(cx, window, &er_display, ER_DISPLAYS, Diagram.er_display));
+        subscriptions.push(Self::on_pick(window, cx, &table_order, |this, ix, cx| {
+            let Some(order) = TableOrder::ALL.get(ix).copied() else { return };
+            this.apply_shown(cx, move |data| {
+                if let ElementKind::Diagram(p) = &mut data.kind {
+                    p.requirement_table.order = order;
+                }
+            });
+        }));
+        subscriptions.push(Self::on_pick(window, cx, &table_levels, |this, ix, cx| {
+            let levels = u8::try_from(ix).ok().filter(|&n| n > 0);
+            this.apply_shown(cx, move |data| {
+                if let ElementKind::Diagram(p) = &mut data.kind {
+                    p.requirement_table.levels = levels;
+                }
+            });
+        }));
+        subscriptions.push(Self::on_pick(window, cx, &trace_depth, |this, ix, cx| {
+            let depth = u8::try_from(ix + 1).unwrap_or(1);
+            this.apply_shown(cx, move |data| {
+                if let ElementKind::Diagram(p) = &mut data.kind {
+                    p.trace.depth = depth;
+                }
+            });
+        }));
         subscriptions.push(Self::on_pick(window, cx, &er_cardinalities, |this, ix, cx| {
             let Some(r) = CARDINALITY_READINGS.get(ix).copied() else { return };
             this.apply_shown(cx, move |data| {
@@ -832,6 +977,16 @@ impl PropertiesPanel {
             er_notation,
             er_display,
             er_cardinalities,
+            dfd_notation,
+            table_order,
+            table_levels,
+            trace_depth,
+            dfd_operation,
+            timing_states,
+            timing_ticks,
+            timing_unit,
+            send_time,
+            receive_time,
             parameter_kind,
             sort,
             operator,
@@ -1133,7 +1288,16 @@ impl PropertiesPanel {
                 self.apply(id, cx, move |data| match &mut data.kind {
                     ElementKind::Requirement(p) => p.identifier = value,
                     ElementKind::TestCase(p) => p.identifier = value,
+                    ElementKind::DfdProcess(p) => p.identifier = value,
                     _ => {}
+                });
+            }
+            Field::DfdOperation => {
+                let value = Self::value(&self.dfd_operation, cx);
+                self.apply(id, cx, move |data| {
+                    if let ElementKind::DfdProcess(p) = &mut data.kind {
+                        p.operation = value;
+                    }
                 });
             }
             Field::RequirementText => {
@@ -1300,6 +1464,48 @@ impl PropertiesPanel {
                     }
                 });
             }
+            Field::TimingStates => {
+                let text = self.timing_states.read(cx).value().to_string();
+                let names: Vec<String> = text
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                self.workspace.update(cx, |ws, cx| {
+                    ws.set_timing_states(id, names);
+                    cx.notify();
+                });
+            }
+            Field::TimingTicks => {
+                let labels = crate::timing::parse_ticks(&Self::value(&self.timing_ticks, cx));
+                self.workspace.update(cx, |ws, cx| {
+                    ws.set_tick_labels(id, labels);
+                    cx.notify();
+                });
+            }
+            Field::TimingUnit => {
+                let unit = Self::value(&self.timing_unit, cx);
+                self.workspace.update(cx, |ws, cx| {
+                    ws.set_timing_unit(id, Some(unit), None);
+                    cx.notify();
+                });
+            }
+            Field::SendTime | Field::ReceiveTime => {
+                let send = field == Field::SendTime;
+                let state = if send { &self.send_time } else { &self.receive_time };
+                let Some(time) = crate::timing::parse_time(&Self::value(state, cx)) else {
+                    // Not a time: the field shows the stored one again.
+                    self.shown = None;
+                    self.workspace.update(cx, |_, cx| cx.notify());
+                    return;
+                };
+                let (s, r) = if send { (Some(time), None) } else { (None, Some(time)) };
+                self.workspace.update(cx, |ws, cx| {
+                    ws.set_timing_message_times(id, s, r);
+                    cx.notify();
+                });
+            }
             Field::Constraints(i) => {
                 // Written without braces, separated by commas: "ordered, unique".
                 let list: Vec<String> = Self::value(&self.ends[i].constraints, cx)
@@ -1443,6 +1649,11 @@ impl PropertiesPanel {
             }
             ElementKind::State(p) if p.submachine.is_some() => submachines(model, id),
             ElementKind::Link(p) => associations_for(model, p),
+            // The data flow diagrams that may show a process's inside.
+            ElementKind::DfdProcess(_) => behaviors(
+                model,
+                |k| matches!(k, ElementKind::Diagram(d) if d.diagram == DiagramKind::DataFlow),
+            ),
             _ => Vec::new(),
         };
         let slots = match &data.kind {
@@ -1457,6 +1668,7 @@ impl PropertiesPanel {
             _ => String::new(),
         };
         let reference_labels = reference_items(model, &references);
+        let message_times = ws.timing_message_times(id);
         // The same element, changed elsewhere (undo, a background import) while something
         // typed is not written back yet: the field being typed in keeps its text and stays
         // pending, the others take the new values. After Enter nothing is pending, so the field
@@ -1553,7 +1765,7 @@ impl PropertiesPanel {
                 choose(&self.represents, ix, Some(reference_labels), window, cx);
                 self.represents_ids = references;
             }
-            ElementKind::Lifeline(LifelineProps { represents: classifier })
+            ElementKind::Lifeline(LifelineProps { represents: classifier, .. })
             | ElementKind::Instance(InstanceProps { classifier, .. }) => {
                 let ix = references.iter().position(|c| c == classifier);
                 choose(&self.represents, ix, Some(reference_labels), window, cx);
@@ -1653,6 +1865,46 @@ impl PropertiesPanel {
                 set_area(&self.requirement_text, p.text.clone(), window, cx);
             }
             ElementKind::TestCase(p) => set(&self.identifier, p.identifier.clone(), window, cx),
+            ElementKind::DfdProcess(p) => {
+                set(&self.identifier, p.identifier.clone(), window, cx);
+                set(&self.dfd_operation, p.operation.clone(), window, cx);
+                let ix = references.iter().position(|r| *r == p.detail);
+                choose(&self.represents, ix, Some(reference_labels), window, cx);
+                self.represents_ids = references;
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::DataFlow => {
+                let n = DfdNotation::ALL.iter().position(|&n| n == p.dfd_notation);
+                choose(&self.dfd_notation, n, locale_changed.then(dfd_notation_items), window, cx);
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::RequirementTable => {
+                let t = p.requirement_table;
+                let order = TableOrder::ALL.iter().position(|&o| o == t.order);
+                choose(
+                    &self.table_order,
+                    order,
+                    locale_changed.then(table_order_items),
+                    window,
+                    cx,
+                );
+                let levels = Some(t.levels.map_or(0, usize::from));
+                choose(
+                    &self.table_levels,
+                    levels,
+                    locale_changed.then(table_levels_items),
+                    window,
+                    cx,
+                );
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::TraceabilityMap => {
+                let depth = Some(usize::from(p.trace.depth.clamp(1, TRACE_DEPTHS)) - 1);
+                choose(
+                    &self.trace_depth,
+                    depth,
+                    locale_changed.then(trace_depth_items),
+                    window,
+                    cx,
+                );
+            }
             ElementKind::ErDomain(p) => {
                 set(&self.datatype, p.datatype.clone(), window, cx);
                 set(&self.length_precision, p.length_precision.clone(), window, cx);
@@ -1695,6 +1947,22 @@ impl PropertiesPanel {
                 set(&self.ends[0].role, p.role.clone(), window, cx);
             }
             _ => {}
+        }
+        // Timing diagrams: a lifeline's states, the axis, a message's times.
+        match &data.kind {
+            ElementKind::Lifeline(p) => {
+                set_area(&self.timing_states, p.timing.states.join("\n"), window, cx);
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::Timing => {
+                let ticks = crate::timing::ticks_text(&p.timing.ticks);
+                set(&self.timing_ticks, ticks, window, cx);
+                set(&self.timing_unit, p.timing.unit.clone(), window, cx);
+            }
+            _ => {}
+        }
+        if let Some((send, receive)) = message_times {
+            set(&self.send_time, crate::timing::time_text(send), window, cx);
+            set(&self.receive_time, crate::timing::time_text(receive), window, cx);
         }
         if let ElementKind::Association(p) = &data.kind {
             for (i, end) in p.ends.iter().enumerate() {
@@ -1925,6 +2193,41 @@ impl Render for PropertiesPanel {
                     .child(flag("line-start-arrow", t!("prop.start_arrow").into(), start_arrow, 1))
                     .child(flag("line-end-arrow", t!("prop.end_arrow").into(), end_arrow, 2));
             }
+            Some((topic, Shape::Topic { text, parent, folded, boundary, left, .. })) => {
+                let (folded, boundary, left) = (*folded, *boundary, *left);
+                // Only main topics choose their side.
+                let main = parent
+                    .and_then(|p| free.and_then(|_| model.view(ws.active_diagram?)?.get(p)))
+                    .is_some_and(|p| matches!(p.shape, Shape::Topic { parent: None, .. }));
+                let workspace = self.workspace.clone();
+                let flag = move |id: &'static str, label: String, checked: bool, which: usize| {
+                    let workspace = workspace.clone();
+                    Checkbox::new(id).label(label).checked(checked).on_click(
+                        move |checked: &bool, _, cx| {
+                            let checked = *checked;
+                            workspace.update(cx, |ws, cx| {
+                                ws.update_topic(topic, |folded, boundary, left| {
+                                    *[folded, boundary, left][which] = checked;
+                                });
+                                cx.notify();
+                            });
+                        },
+                    )
+                };
+                let mut body = body
+                    .child(field(
+                        muted,
+                        t!("prop.type"),
+                        div().text_sm().child(t!("kind.topic").to_string()),
+                    ))
+                    .child(div().text_sm().whitespace_normal().child(text.clone()))
+                    .child(flag("topic-folded", t!("prop.topic_folded").into(), folded, 0))
+                    .child(flag("topic-cloud", t!("prop.topic_cloud").into(), boundary, 1));
+                if main {
+                    body = body.child(flag("topic-left", t!("prop.topic_left").into(), left, 2));
+                }
+                return body;
+            }
             _ => {}
         }
         let Some(e) = ws.shown_element().and_then(|id| model.get(id)) else {
@@ -2123,6 +2426,20 @@ impl PropertiesPanel {
             ElementKind::TestCase(_) => {
                 body.child(input(cx.theme().muted_foreground, "prop.identifier", &self.identifier))
             }
+            ElementKind::DfdProcess(_) => {
+                let muted = cx.theme().muted_foreground;
+                body.child(input(muted, "prop.identifier", &self.identifier))
+                    .child(input(muted, "prop.dfd_operation", &self.dfd_operation))
+                    .child(select(muted, "prop.dfd_detail", &self.represents))
+            }
+            ElementKind::DataFlow(p) => body.child(kind_flag!(
+                self.workspace,
+                id,
+                "dfd-both-ways",
+                "prop.both_ways",
+                p.both_ways,
+                DataFlow.both_ways
+            )),
             _ => self.behavior_options(body, kind, id, model, cx),
         }
     }
@@ -2139,6 +2456,140 @@ impl PropertiesPanel {
         let muted = cx.theme().muted_foreground;
         let workspace = self.workspace.clone();
         match kind {
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::DataFlow => {
+                body = body.child(select(muted, "prop.er_notation", &self.dfd_notation));
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::TraceabilityMap => {
+                let t = p.trace;
+                let root = t.root.and_then(|r| model.get(r)).map(labels::display_name);
+                body = body
+                    .child(field(
+                        muted,
+                        t!("prop.trace_root"),
+                        div().text_sm().child(root.unwrap_or_else(|| "–".into())),
+                    ))
+                    .child(select(muted, "prop.trace_depth", &self.trace_depth))
+                    .child(trace_flag!(
+                        workspace,
+                        id,
+                        "trace-targets",
+                        "prop.trace_targets",
+                        t.targets,
+                        targets
+                    ))
+                    .child(trace_flag!(
+                        workspace,
+                        id,
+                        "trace-sources",
+                        "prop.trace_sources",
+                        t.sources,
+                        sources
+                    ))
+                    .child(trace_flag!(
+                        workspace,
+                        id,
+                        "trace-diagrams",
+                        "prop.trace_diagrams",
+                        t.diagrams,
+                        diagrams
+                    ))
+                    .child(
+                        div().text_xs().text_color(muted).child(t!("prop.trace_hint").to_string()),
+                    );
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::CrudMatrix => {
+                let c = &p.crud;
+                body = body
+                    .child(crud_flag!(
+                        workspace,
+                        id,
+                        "crud-row-groups",
+                        "prop.crud_row_groups",
+                        c.row_groups,
+                        row_groups
+                    ))
+                    .child(crud_flag!(
+                        workspace,
+                        id,
+                        "crud-column-groups",
+                        "prop.crud_column_groups",
+                        c.column_groups,
+                        column_groups
+                    ))
+                    .child(crud_flag!(
+                        workspace,
+                        id,
+                        "crud-row-totals",
+                        "prop.crud_row_totals",
+                        c.row_totals,
+                        row_totals
+                    ))
+                    .child(crud_flag!(
+                        workspace,
+                        id,
+                        "crud-column-totals",
+                        "prop.crud_column_totals",
+                        c.column_totals,
+                        column_totals
+                    ))
+                    .child(crud_flag!(
+                        workspace,
+                        id,
+                        "crud-process-ids",
+                        "prop.crud_process_ids",
+                        c.process_ids,
+                        process_ids
+                    ))
+                    .child(crud_flag!(
+                        workspace,
+                        id,
+                        "crud-physical-names",
+                        "prop.er_physical_names",
+                        c.physical_names,
+                        physical_names
+                    ))
+                    .child(
+                        div().text_xs().text_color(muted).child(t!("prop.crud_hint").to_string()),
+                    );
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::RequirementTable => {
+                let t = p.requirement_table;
+                body = body
+                    .child(table_flag!(
+                        workspace,
+                        id,
+                        "table-id",
+                        "prop.table_show_id",
+                        t.show_id,
+                        show_id
+                    ))
+                    .child(table_flag!(
+                        workspace,
+                        id,
+                        "table-name",
+                        "prop.table_show_name",
+                        t.show_name,
+                        show_name
+                    ))
+                    .child(table_flag!(
+                        workspace,
+                        id,
+                        "table-text",
+                        "prop.table_show_text",
+                        t.show_text,
+                        show_text
+                    ))
+                    .child(select(muted, "prop.table_order", &self.table_order))
+                    .child(table_flag!(
+                        workspace,
+                        id,
+                        "table-subpackages",
+                        "prop.table_subpackages",
+                        t.subpackages,
+                        subpackages
+                    ))
+                    .child(select(muted, "prop.table_levels", &self.table_levels));
+            }
             ElementKind::Diagram(p) if p.diagram == DiagramKind::EntityRelationship => {
                 body = body.child(select(muted, "prop.er_notation", &self.er_notation));
                 if p.notation.lists_attributes() {
@@ -2183,6 +2634,28 @@ impl PropertiesPanel {
                         !p.hide_return_values,
                         !Diagram.hide_return_values
                     ));
+            }
+            ElementKind::Diagram(p) if p.diagram == DiagramKind::Timing => {
+                let visible = p.timing.unit_visible;
+                let workspace = workspace.clone();
+                body = body
+                    .child(input(muted, "prop.timing_ticks", &self.timing_ticks))
+                    .child(input(muted, "prop.timing_unit", &self.timing_unit))
+                    .child(
+                        Checkbox::new("timing-unit")
+                            .label(t!("prop.timing_show_unit").to_string())
+                            .checked(visible)
+                            .on_click(move |checked: &bool, _, cx| {
+                                let checked = *checked;
+                                workspace.update(cx, |ws, cx| {
+                                    ws.set_timing_unit(id, None, Some(checked));
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .child(
+                        div().text_xs().text_color(muted).child(t!("prop.timing_hint").to_string()),
+                    );
             }
             ElementKind::Diagram(p) if p.diagram == DiagramKind::StateMachine => {
                 body = body.child(kind_flag!(
@@ -2534,9 +3007,25 @@ impl PropertiesPanel {
                     .child(input(muted, "prop.arguments", &self.arguments))
                     .child(input(muted, "prop.return_value", &self.return_value))
                     .child(select(muted, "prop.operation", &self.operation));
+                // On a timing diagram: when it is sent and received.
+                if workspace.read(cx).timing_message_times(id).is_some() {
+                    body = body
+                        .child(input(muted, "prop.send_time", &self.send_time))
+                        .child(input(muted, "prop.receive_time", &self.receive_time));
+                }
             }
             ElementKind::Lifeline(_) => {
                 body = body.child(select(muted, "prop.represents", &self.represents));
+                // On a timing diagram: the states it can be in.
+                if workspace.read(cx).active_timing().is_some() {
+                    body =
+                        body.child(area(muted, "prop.timing_states", &self.timing_states)).child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(t!("prop.timing_hint").to_string()),
+                        );
+                }
             }
             ElementKind::Instance(p) => {
                 body = body.child(select(muted, "prop.classifier", &self.represents));

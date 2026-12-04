@@ -32,6 +32,13 @@ const SKILLS: &[Skill] = &[Skill {
         file!("uml-modeling", "references/structograms.md"),
         file!("uml-modeling", "references/er-diagrams.md"),
         file!("uml-modeling", "references/requirement-diagrams.md"),
+        file!("uml-modeling", "references/flowcharts.md"),
+        file!("uml-modeling", "references/communication-diagrams.md"),
+        file!("uml-modeling", "references/data-flow-diagrams.md"),
+        file!("uml-modeling", "references/crud-matrices.md"),
+        file!("uml-modeling", "references/mind-maps.md"),
+        file!("uml-modeling", "references/traceability-maps.md"),
+        file!("uml-modeling", "references/timing-diagrams.md"),
     ],
 }];
 

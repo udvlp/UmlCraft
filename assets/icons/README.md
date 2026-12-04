@@ -41,7 +41,10 @@ UmlCraft's own icons for the diagram tools, named after the palette's tool keys
 `requiredInterface`. `containment` is the requirement diagram's tool. The requirement
 relations (`deriveReqt`, `copyReqt`, `satisfy`, `verify`, `refine`, `trace`) are a dashed
 arrow with an open head, told apart by a small glyph each; a requirement diagram uses the
-`requirement` icon in the New diagram menu. `structogram.svg` stands for structograms in the model tree and on their
+`requirement` icon in the New diagram menu. The flowchart tools (`flowProcess` …
+`flowOffPageConnector`) draw their symbols, the server and computer simplified to a tower and
+a screen on its stand; they also stand for a flowchart's steps in the model tree.
+`flowchart.svg` (a decision between two processes) is the flowchart in the New diagram menu. `structogram.svg` stands for structograms in the model tree and on their
 tabs, `erDiagram.svg` for ER diagrams in the ribbon's New diagram menu. Elements that no tool draws have icons of their own for the model tree: `model` (the
 project), `attribute`, `operation`, `enumerationLiteral` and `slot` (the compartment of a box
 they live in, filled), `parameter`, `templateParameter`, `extensionPoint`, `interaction`,

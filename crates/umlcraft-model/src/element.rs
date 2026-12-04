@@ -5,12 +5,15 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::crud::{CrudAccessProps, CrudMatrixProps};
+use crate::dfd::{DataFlowProps, DfdNotation, DfdProcessProps};
 use crate::diagram::DiagramKind;
 use crate::er::{
     ErAttributeProps, ErDisplay, ErDomainProps, ErEntityProps, ErIsAProps, ErNotation,
     ErParticipationProps, ErRelationshipProps, ErSubtypingProps,
 };
 use crate::id::Id;
+use crate::table::RequirementTableProps;
 
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
@@ -401,6 +404,9 @@ pub struct LifelineProps {
     /// Classifier this lifeline is an instance of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub represents: Option<Id>,
+    /// Timing diagrams: the states it can be in and when it changes between them.
+    #[serde(default, skip_serializing_if = "crate::timing::LifelineTiming::is_empty")]
+    pub timing: crate::timing::LifelineTiming,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -447,6 +453,11 @@ pub struct MessageProps {
     /// Condition under which the message is sent, shown as `[guard]` before the name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub guard: String,
+    /// Communication diagrams: the message whose handling sends this one. Its sequence number
+    /// continues the activator's (`2.1` after `2`); messages without one are numbered 1, 2, 3
+    /// in the order of the interaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activator: Option<Id>,
 }
 
 /// A condition that holds on a lifeline at one point of the interaction, drawn on the lifeline
@@ -1133,7 +1144,7 @@ pub struct ConnectorProps {
     pub ends: [ConnectorEnd; 2],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagramProps {
     pub diagram: DiagramKind,
@@ -1171,6 +1182,21 @@ pub struct DiagramProps {
     /// ER diagrams: show the physical names of entities and attributes (the database's).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub physical_names: bool,
+    /// Data flow diagrams: DeMarco or Gane and Sarson.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub dfd_notation: DfdNotation,
+    /// Requirement tables: the columns, order and which requirements to list.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub requirement_table: RequirementTableProps,
+    /// CRUD matrices: the functions and data on the axes, and what the matrix shows of them.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub crud: CrudMatrixProps,
+    /// Traceability maps: where the map starts and how far it goes.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub trace: crate::trace::TraceabilityProps,
+    /// Timing diagrams: the time axis.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub timing: crate::timing::TimingProps,
     /// State machine diagrams: a state with no activities, internal transitions, regions or
     /// substates shows only its name, centered, as the UML specification draws a simple state,
     /// instead of its name above a line with nothing below (as Astah draws every state).
@@ -1261,6 +1287,89 @@ impl RequirementRelation {
                         ))
             }
         }
+    }
+}
+
+/// The shapes of flowcharts. Each is an action carrying the shape's stereotype, drawn as the
+/// shape when its presentation is iconic, as in Astah's files (its "Basic" flowchart palette).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FlowShape {
+    Process,
+    PredefinedProcess,
+    ManualOperation,
+    Preparation,
+    Server,
+    Machine,
+    Data,
+    StoredData,
+    InternalStorage,
+    SequentialStorage,
+    Disk,
+    Database,
+    Document,
+    ManualInput,
+    Card,
+    Display,
+    Decision,
+    LoopStart,
+    LoopEnd,
+    OffPageConnector,
+}
+
+impl FlowShape {
+    pub const ALL: [Self; 20] = [
+        Self::Process,
+        Self::PredefinedProcess,
+        Self::ManualOperation,
+        Self::Preparation,
+        Self::Server,
+        Self::Machine,
+        Self::Data,
+        Self::StoredData,
+        Self::InternalStorage,
+        Self::SequentialStorage,
+        Self::Disk,
+        Self::Database,
+        Self::Document,
+        Self::ManualInput,
+        Self::Card,
+        Self::Display,
+        Self::Decision,
+        Self::LoopStart,
+        Self::LoopEnd,
+        Self::OffPageConnector,
+    ];
+
+    /// The stereotype the action carries, as Astah spells it.
+    pub fn stereotype(self) -> &'static str {
+        match self {
+            Self::Process => "flow_process",
+            Self::PredefinedProcess => "predefined_process",
+            Self::ManualOperation => "hand_work",
+            Self::Preparation => "preparation",
+            Self::Server => "server",
+            Self::Machine => "machine",
+            Self::Data => "data",
+            Self::StoredData => "stored_data",
+            Self::InternalStorage => "internal_storage",
+            Self::SequentialStorage => "sequential_storage",
+            Self::Disk => "disk",
+            Self::Database => "database",
+            Self::Document => "document",
+            Self::ManualInput => "hand_inputting",
+            Self::Card => "card",
+            Self::Display => "display",
+            Self::Decision => "judgement",
+            Self::LoopStart => "roop_start",
+            Self::LoopEnd => "roop_end",
+            Self::OffPageConnector => "external_connector",
+        }
+    }
+
+    /// The shape an action with these stereotypes is drawn as: its first stereotype's.
+    pub fn of(stereotypes: &[String]) -> Option<Self> {
+        let first = stereotypes.first()?;
+        Self::ALL.into_iter().find(|s| s.stereotype() == first)
     }
 }
 
@@ -1374,6 +1483,14 @@ pub enum ElementKind {
     /// SysML requirement diagrams: a requirement and a test case.
     Requirement(RequirementProps),
     TestCase(TestCaseProps),
+    /// Data flow diagrams (see [`crate::dfd`]).
+    DfdProcess(DfdProcessProps),
+    ExternalEntity,
+    DataStore,
+    DfdAnchor,
+    DataFlow(DataFlowProps),
+    /// What a function does with data, as CRUD matrices show it (see [`crate::crud`]).
+    CrudAccess(CrudAccessProps),
 }
 
 /// How an element refers to another element, and what the target must be.
@@ -1433,6 +1550,20 @@ pub enum RefRole {
     ErForeignKey,
     /// The attribute that tells the subtypes of an IS-A apart.
     ErDiscriminator,
+    /// The message whose handling sends a message of a communication diagram.
+    Activator,
+    /// The ends of a data flow.
+    DataFlowEnd,
+    /// The data flow diagram that shows a process's inside.
+    Detail,
+    /// The function (use case, process, action) of a CRUD access.
+    CrudFunction,
+    /// The data (ER entity, class, data store) of a CRUD access.
+    CrudData,
+    /// The elements and diagrams on the axes of a CRUD matrix.
+    CrudAxis,
+    /// The element a traceability map starts at.
+    TraceRoot,
 }
 
 impl RefRole {
@@ -1463,6 +1594,9 @@ impl RefRole {
                 | Self::ErParticipant
                 | Self::ErIsA
                 | Self::ErSubtype
+                | Self::DataFlowEnd
+                | Self::CrudFunction
+                | Self::CrudData
         )
     }
 
@@ -1483,7 +1617,11 @@ impl RefRole {
             Self::MessageEnd | Self::Covered | Self::OnLifeline => {
                 matches!(target, ElementKind::Lifeline(_))
             }
-            Self::Constrained => matches!(target, ElementKind::Message(_)),
+            Self::Activator => matches!(target, ElementKind::Message(_)),
+            // Timing diagrams constrain times on a lifeline.
+            Self::Constrained => {
+                matches!(target, ElementKind::Message(_) | ElementKind::Lifeline(_))
+            }
             Self::ConstrainedAssociation => matches!(target, ElementKind::Association(_)),
             Self::Operation => matches!(target, ElementKind::Operation(_)),
             Self::ExtensionPoint => matches!(target, ElementKind::ExtensionPoint),
@@ -1491,7 +1629,8 @@ impl RefRole {
             Self::RefersTo => matches!(target, ElementKind::Interaction),
             Self::TransitionEnd => target.is_vertex(),
             Self::DefiningAttribute => matches!(target, ElementKind::Attribute(_)),
-            Self::LinkEnd => matches!(target, ElementKind::Instance(_)),
+            // Objects, or the lifelines of a communication diagram.
+            Self::LinkEnd => matches!(target, ElementKind::Instance(_) | ElementKind::Lifeline(_)),
             Self::Instantiates => matches!(target, ElementKind::Association(_)),
             Self::ConnectorEnd => {
                 matches!(target, ElementKind::Attribute(_) | ElementKind::Port(_))
@@ -1511,6 +1650,12 @@ impl RefRole {
                 matches!(target, ElementKind::ErRelationship(_) | ElementKind::ErSubtyping(_))
             }
             Self::ErDiscriminator => matches!(target, ElementKind::ErAttribute(_)),
+            Self::DataFlowEnd => target.is_data_flow_node(),
+            Self::Detail => matches!(target, ElementKind::Diagram(_)),
+            Self::CrudFunction => target.is_crud_function(),
+            Self::CrudData => target.is_crud_data(),
+            Self::CrudAxis => !matches!(target, ElementKind::Model),
+            Self::TraceRoot => !matches!(target, ElementKind::Diagram(_)),
             Self::Client | Self::Supplier | Self::Annotated => !matches!(
                 target,
                 ElementKind::Model | ElementKind::Diagram(_) | ElementKind::Structogram(_)
@@ -1588,6 +1733,7 @@ impl ElementKind {
             arguments: String::new(),
             return_value: String::new(),
             guard: String::new(),
+            activator: None,
         })
     }
 
@@ -1626,6 +1772,11 @@ impl ElementKind {
             ratios: false,
             er_display: ErDisplay::Attributes,
             physical_names: false,
+            dfd_notation: DfdNotation::DeMarco,
+            requirement_table: RequirementTableProps::default(),
+            crud: CrudMatrixProps::default(),
+            trace: crate::trace::TraceabilityProps::default(),
+            timing: crate::timing::TimingProps::default(),
             simple_states: false,
         })
     }
@@ -1704,7 +1855,32 @@ impl ElementKind {
             Self::ErDomain(_) => "erDomain",
             Self::Requirement(_) => "requirement",
             Self::TestCase(_) => "testCase",
+            Self::DfdProcess(_) => "dfdProcess",
+            Self::ExternalEntity => "externalEntity",
+            Self::DataStore => "dataStore",
+            Self::DfdAnchor => "dfdAnchor",
+            Self::DataFlow(_) => "dataFlow",
+            Self::CrudAccess(_) => "crudAccess",
         }
+    }
+
+    /// What the rows of a CRUD matrix list: use cases, data flow processes and actions.
+    pub fn is_crud_function(&self) -> bool {
+        matches!(self, Self::UseCase(_) | Self::DfdProcess(_))
+            || matches!(self, Self::ActivityNode(p) if p.node.is_action())
+    }
+
+    /// What the columns of a CRUD matrix list: ER entities, classes and data stores.
+    pub fn is_crud_data(&self) -> bool {
+        matches!(self, Self::ErEntity(_) | Self::Class(_) | Self::DataStore)
+    }
+
+    /// What data flows connect: processes, external entities, data stores and anchors.
+    pub fn is_data_flow_node(&self) -> bool {
+        matches!(
+            self,
+            Self::DfdProcess(_) | Self::ExternalEntity | Self::DataStore | Self::DfdAnchor
+        )
     }
 
     pub fn is_classifier(&self) -> bool {
@@ -1739,6 +1915,8 @@ impl ElementKind {
                 | Self::Transition(_)
                 | Self::ErParticipation(_)
                 | Self::ErSubtyping(_)
+                | Self::DataFlow(_)
+                | Self::CrudAccess(_)
         )
     }
 
@@ -1768,7 +1946,9 @@ impl ElementKind {
             K::Component(_) | K::Artifact(_) | K::Node(_) => {
                 self.is_namespace() || matches!(self, K::Component(_) | K::Node(_))
             }
-            K::Instance(_) | K::Link(_) => self.is_namespace(),
+            K::Instance(_) => self.is_namespace(),
+            // Communication diagrams: links between the lifelines of an interaction.
+            K::Link(_) => self.is_namespace() || matches!(self, K::Interaction),
             K::Slot(_) => matches!(self, K::Instance(_)),
             K::Port(_) | K::Connector(_) => matches!(self, K::Class(_) | K::Component(_)),
             K::Actor(_) | K::UseCase(_) | K::SystemBoundary => self.is_namespace(),
@@ -1835,6 +2015,12 @@ impl ElementKind {
             // A requirement contains requirements, a test case test cases (SysML's containment).
             K::Requirement(_) => self.is_namespace() || matches!(self, K::Requirement(_)),
             K::TestCase(_) => self.is_namespace() || matches!(self, K::TestCase(_)),
+            K::DfdProcess(_)
+            | K::ExternalEntity
+            | K::DataStore
+            | K::DfdAnchor
+            | K::DataFlow(_)
+            | K::CrudAccess(_) => self.is_namespace(),
         }
     }
 
@@ -1928,7 +2114,13 @@ impl ElementKind {
             | Self::ErSubtyping(_)
             | Self::ErDomain(_)
             | Self::Requirement(_)
-            | Self::TestCase(_) => {}
+            | Self::TestCase(_)
+            | Self::DfdProcess(_)
+            | Self::ExternalEntity
+            | Self::DataStore
+            | Self::DfdAnchor
+            | Self::DataFlow(_)
+            | Self::CrudAccess(_) => {}
         }
     }
 
@@ -2002,6 +2194,7 @@ impl ElementKind {
                 f(p.from, RefRole::MessageEnd);
                 f(p.to, RefRole::MessageEnd);
                 p.operation.iter().for_each(|&id| f(id, RefRole::Operation));
+                p.activator.iter().for_each(|&id| f(id, RefRole::Activator));
             }
             Self::CombinedFragment(p) => p.covered.iter().for_each(|&id| f(id, RefRole::Covered)),
             Self::InteractionUse(p) => {
@@ -2070,6 +2263,19 @@ impl ElementKind {
             Self::ErIsA(p) => {
                 p.discriminator.iter().for_each(|&id| f(id, RefRole::ErDiscriminator))
             }
+            Self::DataFlow(p) => {
+                f(p.source, RefRole::DataFlowEnd);
+                f(p.target, RefRole::DataFlowEnd);
+            }
+            Self::DfdProcess(p) => p.detail.iter().for_each(|&id| f(id, RefRole::Detail)),
+            Self::CrudAccess(p) => {
+                f(p.function, RefRole::CrudFunction);
+                f(p.data, RefRole::CrudData);
+            }
+            Self::Diagram(p) => {
+                p.crud.references().for_each(|id| f(id, RefRole::CrudAxis));
+                p.trace.root.iter().for_each(|&id| f(id, RefRole::TraceRoot));
+            }
             // No references.
             Self::Model
             | Self::Package
@@ -2085,12 +2291,14 @@ impl ElementKind {
             | Self::FinalState
             | Self::Pseudostate(_)
             | Self::InternalTransition(_)
-            | Self::Diagram(_)
             | Self::ErEntity(_)
             | Self::ErRelationship(_)
             | Self::ErDomain(_)
             | Self::Requirement(_)
-            | Self::TestCase(_) => {}
+            | Self::TestCase(_)
+            | Self::ExternalEntity
+            | Self::DataStore
+            | Self::DfdAnchor => {}
         }
     }
 
@@ -2133,7 +2341,8 @@ impl ElementKind {
             Self::Message(p) => {
                 f(&mut p.from);
                 f(&mut p.to);
-                p.operation.iter_mut().for_each(f);
+                p.operation.iter_mut().for_each(&mut f);
+                p.activator.iter_mut().for_each(f);
             }
             Self::CombinedFragment(p) => p.covered.iter_mut().for_each(f),
             Self::InteractionUse(p) => {
@@ -2197,6 +2406,19 @@ impl ElementKind {
             }
             Self::ErAttribute(p) => p.foreign_key.iter_mut().for_each(f),
             Self::ErIsA(p) => p.discriminator.iter_mut().for_each(f),
+            Self::DataFlow(p) => {
+                f(&mut p.source);
+                f(&mut p.target);
+            }
+            Self::DfdProcess(p) => p.detail.iter_mut().for_each(f),
+            Self::CrudAccess(p) => {
+                f(&mut p.function);
+                f(&mut p.data);
+            }
+            Self::Diagram(p) => {
+                p.crud.references_mut().for_each(&mut f);
+                p.trace.root.iter_mut().for_each(f);
+            }
             // No references.
             Self::Model
             | Self::Package
@@ -2212,12 +2434,14 @@ impl ElementKind {
             | Self::FinalState
             | Self::Pseudostate(_)
             | Self::InternalTransition(_)
-            | Self::Diagram(_)
             | Self::ErEntity(_)
             | Self::ErRelationship(_)
             | Self::ErDomain(_)
             | Self::Requirement(_)
-            | Self::TestCase(_) => {}
+            | Self::TestCase(_)
+            | Self::ExternalEntity
+            | Self::DataStore
+            | Self::DfdAnchor => {}
         }
     }
 
@@ -2259,7 +2483,10 @@ impl ElementKind {
                 let a = unlink_opt(&mut a.part_with_port);
                 unlink_opt(&mut b.part_with_port) || a
             }
-            Self::Message(p) => unlink_opt(&mut p.operation),
+            Self::Message(p) => {
+                let operation = unlink_opt(&mut p.operation);
+                unlink_opt(&mut p.activator) || operation
+            }
             Self::CombinedFragment(p) => unlink_vec(&mut p.covered),
             Self::InteractionUse(p) => {
                 let refers = unlink_opt(&mut p.refers_to);
@@ -2314,14 +2541,20 @@ impl ElementKind {
             | Self::Dependency(_)
             | Self::Include(_)
             | Self::Constraint(_)
-            | Self::Diagram(_)
             | Self::ErEntity(_)
             | Self::ErRelationship(_)
             | Self::ErParticipation(_)
             | Self::ErSubtyping(_)
             | Self::ErDomain(_)
             | Self::Requirement(_)
-            | Self::TestCase(_) => false,
+            | Self::TestCase(_)
+            | Self::ExternalEntity
+            | Self::DataStore
+            | Self::DfdAnchor
+            | Self::DataFlow(_)
+            | Self::CrudAccess(_) => false,
+            Self::DfdProcess(p) => unlink_opt(&mut p.detail),
+            Self::Diagram(p) => p.crud.unlink(target) | p.trace.unlink(target),
         };
         ids || types
     }
@@ -2431,7 +2664,7 @@ mod tests {
                 type_ref: Some(TypeRef::Element(a)),
                 ..Default::default()
             }),
-            ElementKind::Lifeline(LifelineProps { represents: Some(a) }),
+            ElementKind::Lifeline(LifelineProps { represents: Some(a), ..Default::default() }),
             ElementKind::Slot(SlotProps { attribute: Some(a), ..Default::default() }),
             ElementKind::Link(LinkProps {
                 ends: [LinkEnd::new(a), LinkEnd::new(b)],
@@ -2481,6 +2714,20 @@ mod tests {
                 ..Default::default()
             }),
             ElementKind::ErIsA(crate::ErIsAProps { discriminator: Some(a), ..Default::default() }),
+            ElementKind::DataFlow(DataFlowProps { source: a, target: b, both_ways: false }),
+            ElementKind::DfdProcess(DfdProcessProps { detail: Some(a), ..Default::default() }),
+            ElementKind::CrudAccess(CrudAccessProps {
+                function: a,
+                data: b,
+                access: crate::crud::Crud::parse("CR"),
+            }),
+            match ElementKind::diagram(DiagramKind::CrudMatrix) {
+                ElementKind::Diagram(mut p) => {
+                    p.crud.rows.push(crate::crud::CrudGroup { diagram: Some(a), members: vec![b] });
+                    ElementKind::Diagram(p)
+                }
+                _ => unreachable!(),
+            },
         ]
     }
 

@@ -48,3 +48,18 @@ comes from another diagram with `show_element`, or is created on this one with i
   { "tool": "arrange_diagram", "arguments": { "diagram": "$0.diagram" } }
 ] }
 ```
+
+## Requirement tables
+
+A diagram of kind `requirement_table` lists the requirements of its package (and of the
+packages inside it) in rows of ID, name and text. It has no tools: the rows follow the model,
+so create and change the requirements on a requirement diagram or with `update_element`, and
+the table shows them. `get_diagram` returns the rows in their order (`rows`, each with
+`element`, `identifier`, `name`, `text` and its nesting `depth`). `create_diagram` and
+`update_element` take its settings: `table_columns` (`["id", "name", "text"]` by default),
+`table_order` (`structure`, nested requirements below their parent, or `id`, `name`, `text`,
+each also `_descending`), `subpackages` and `levels` (0 lists all levels of nesting).
+
+```json
+{ "tool": "create_diagram", "arguments": { "kind": "requirement_table", "name": "Shop requirements", "table_order": "id" } }
+```

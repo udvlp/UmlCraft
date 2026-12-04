@@ -57,10 +57,12 @@ pub fn render_scaled(scene: &Scene, measure: &dyn TextMeasure, units: f32) -> St
     });
     for node in &scene.nodes {
         svg.fill = node.fill;
+        svg.line = node.stroke;
         for p in draw::figure(node) {
             svg.primitive(&p);
         }
         svg.fill = None;
+        svg.line = None;
         if draw::rows_on_backdrop(node) {
             continue;
         }

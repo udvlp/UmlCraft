@@ -124,6 +124,8 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
     let mut nodes = Vec::new();
     let mut lines = Vec::new();
     let mut bars = Vec::new();
+    let topics = umlcraft_notation::mindmap::Tree::of(view);
+    let kind_is_timing = kind == DiagramKind::Timing;
     for p in view.presentations() {
         // Activation bars, so that a client can send a message from inside one (at its `y`).
         if let Shape::Activation { lifeline, top, height, .. } = p.shape {
@@ -140,10 +142,39 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
             (Some(e), _) => kind_name(model, e),
             (None, Shape::Text { .. }) => "text",
             (None, Shape::Line { .. }) => "line",
+            (None, Shape::Topic { .. }) => "topic",
+            (None, Shape::Edge { .. }) if umlcraft_notation::mindmap::is_link(view, p) => {
+                "topicLink"
+            }
             (None, Shape::Edge { .. }) => "noteAnchor",
             (None, _) => "",
         };
-        let name = p.element.map(|e| member::display_name(model, e)).unwrap_or_default();
+        let name = match &p.shape {
+            Shape::Topic { text, .. } => text.clone(),
+            _ => p.element.map(|e| member::display_name(model, e)).unwrap_or_default(),
+        };
+        // A topic hidden in a folded one is not drawn.
+        if matches!(p.shape, Shape::Topic { .. }) && topics.is_hidden(p.id) {
+            let mut node = json!({ "presentation": p.id, "kind": "topic", "name": name,
+                                   "hidden": true });
+            topics::describe(&topics, p.id, &mut node);
+            nodes.push(node);
+            continue;
+        }
+        // A timing diagram's message runs between lanes, placed by its times.
+        if let Shape::TimingMessage { source, target, .. } = p.shape {
+            let mut line = json!({
+                "presentation": p.id,
+                "element": p.element,
+                "kind": kind,
+                "name": name,
+                "source": source,
+                "target": target,
+            });
+            timing::times(p, &mut line);
+            lines.push(line);
+            continue;
+        }
         if let Some((source, target)) = p.endpoints() {
             let mut line = json!({
                 "presentation": p.id,
@@ -208,6 +239,15 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
                     ElementKind::StateInvariant(StateInvariantProps { lifeline })
                     | ElementKind::Termination(TerminationProps { lifeline }),
                 ) => node["lifeline"] = json!(lifeline),
+                // On timing diagrams constraints are on a lifeline, at times.
+                Some(ElementKind::DurationConstraint(c)) if kind_is_timing => {
+                    node["lifeline"] = json!(c.from);
+                    timing::times(p, &mut node);
+                }
+                Some(ElementKind::TimeConstraint(c)) if kind_is_timing => {
+                    node["lifeline"] = json!(c.message);
+                    timing::times(p, &mut node);
+                }
                 Some(ElementKind::DurationConstraint(c)) => {
                     node["messages"] = json!([c.from, c.to])
                 }
@@ -219,6 +259,9 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
                 }
                 _ => {}
             }
+            if matches!(p.shape, Shape::Topic { .. }) {
+                topics::describe(&topics, p.id, &mut node);
+            }
             nodes.push(node);
         }
     }
@@ -227,7 +270,8 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
         tools
             .iter()
             .filter(|t| {
-                matches!(t, Tool::Node(_)) == node && matches!(t, Tool::Node(_) | Tool::Edge(_))
+                matches!(t, Tool::Node(_) | Tool::Topic) == node
+                    && matches!(t, Tool::Node(_) | Tool::Edge(_) | Tool::Topic | Tool::TopicLink)
             })
             .map(|t| t.key())
             .collect()
@@ -243,6 +287,78 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
     });
     if kind == DiagramKind::Sequence {
         reply["bars"] = json!(bars);
+    }
+    // A timing diagram lists its axis, its lanes with their states, messages and constraints.
+    if kind_is_timing {
+        timing::describe(model, diagram, &scene, &mut reply);
+    }
+    // A requirement table lists its rows, which follow the model.
+    if kind == DiagramKind::RequirementTable {
+        let rows: Vec<Value> = umlcraft_notation::table::requirements(model, diagram)
+            .into_iter()
+            .filter_map(|(id, depth)| {
+                let e = model.get(id)?;
+                let ElementKind::Requirement(p) = e.kind() else { return None };
+                Some(json!({
+                    "element": id,
+                    "identifier": p.identifier,
+                    "name": e.name(),
+                    "text": p.text,
+                    "depth": depth,
+                }))
+            })
+            .collect();
+        reply["rows"] = json!(rows);
+    }
+    // A traceability map lists the elements it reaches.
+    if kind == DiagramKind::TraceabilityMap {
+        let topics: Vec<Value> = umlcraft_notation::trace::entries(model, diagram)
+            .into_iter()
+            .map(|e| {
+                let mut topic = json!({
+                    "element": e.element,
+                    "name": member::display_name(model, e.element),
+                    "kind": kind_name(model, e.element),
+                    "level": e.level,
+                });
+                if let Some(parent) = e.parent {
+                    topic["parent"] = json!(parent);
+                    topic["side"] = json!(if e.left { "depends_on" } else { "depended_on_by" });
+                    topic["relation"] = json!(e.relation);
+                }
+                topic
+            })
+            .collect();
+        reply["topics"] = json!(topics);
+    }
+    // A CRUD matrix lists its axes and the letters of its cells.
+    if kind == DiagramKind::CrudMatrix
+        && let Some(p) = umlcraft_notation::crud::props(model, diagram)
+    {
+        let axis = |groups: &[umlcraft_model::CrudGroup]| -> Vec<Value> {
+            groups
+                .iter()
+                .map(|g| {
+                    let members: Vec<Value> = g
+                        .members
+                        .iter()
+                        .map(|&m| json!({ "element": m, "name": model.get(m).map_or("", |e| e.name()) }))
+                        .collect();
+                    json!({
+                        "diagram": g.diagram,
+                        "name": g.diagram.and_then(|d| model.get(d)).map_or("", |d| d.name()),
+                        "members": members,
+                    })
+                })
+                .collect()
+        };
+        let cells: Vec<Value> = umlcraft_notation::crud::cells(model, diagram)
+            .into_iter()
+            .map(|(f, d, c)| json!({ "function": f, "data": d, "access": c.to_string() }))
+            .collect();
+        reply["rows"] = json!(axis(&p.rows));
+        reply["columns"] = json!(axis(&p.columns));
+        reply["cells"] = json!(cells);
     }
     Ok(Reply::json(reply))
 }

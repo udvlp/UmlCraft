@@ -85,6 +85,8 @@ ribbon:
     chen: Chen
     ie: IE (crow's foot)
     idef1x: IDEF1X
+    demarco: DeMarco
+    gane_sarson: Gane/Sarson
   light: Light
   dark: Dark
   copy_as_image: Copy as image
@@ -126,6 +128,15 @@ menu:
   delete_operation: Delete operation
   delete_literal: Delete literal
   add_attribute: Add attribute
+  add_subtopic: Add subtopic
+  add_sibling_topic: Add topic after it
+  set_state: Set state from here
+  set_state_continuous: Change gradually from here to
+  clear_state: Remove state change here
+  insert_tick: Insert tick before
+  append_tick: Add tick at the end
+  remove_tick: Remove tick
+  toggle_fold: Fold or unfold
   add_operation: Add operation
   add_literal: Add literal
   add_extension_point: Add extension point
@@ -202,6 +213,8 @@ tool:
   transition: Transition
   text: Text
   line: Line
+  topic: Topic
+  topicLink: Link
   component: Component
   artifact: Artifact
   node: Node
@@ -255,8 +268,35 @@ tool:
   verify: Verify
   refine: Refine
   trace: Trace
+  flowProcess: Process
+  flowPredefinedProcess: Predefined process
+  flowManualOperation: Manual operation
+  flowPreparation: Preparation
+  flowServer: Server
+  flowMachine: Machine
+  flowData: Data
+  flowStoredData: Stored data
+  flowInternalStorage: Internal storage
+  flowSequentialStorage: Sequential storage
+  flowDisk: Disk
+  flowDatabase: Database
+  flowDocument: Document
+  flowManualInput: Manual input
+  flowCard: Card
+  flowDisplay: Display
+  flowDecision: Decision
+  flowLoopStart: Loop start
+  flowLoopEnd: Loop end
+  flowOffPageConnector: Off-page connector
+  dfdProcess: Process
+  externalEntity: External entity
+  dataStore: Data store
+  dfdAnchor: Anchor
+  dataFlow: Data flow
 tool_tip:
   associationClass: "An association with a class of its own: drag from one class to the other. The class joins the middle of the line with a dashed line"
+  topic: "Click a topic for a subtopic below it, or the empty canvas for a floating topic. Insert adds a subtopic to the selected topic, Enter one after it, Space folds it"
+  topicLink: "A link from one topic to another: drag from the first topic to the second"
   inputPin: "An input pin: click on or near an action. It belongs to the action and stays on its border"
   outputPin: "An output pin: click on or near an action. It belongs to the action and stays on its border"
   activityParameter: "An input or output of the whole activity: click near the frame's border. Without a frame the diagram gets one"
@@ -269,6 +309,12 @@ tool_tip:
   termination: "Ends a lifeline with a cross: click the lifeline. Messages below it are not possible"
   durationConstraint: "How long it may take from one message to another: drag from the first message to the second"
   timeConstraint: "When a message may arrive: click the message"
+  timing_lifeline: "A lane for a new lifeline: click into the diagram"
+  timing_message: "Drag from the sending lane, at the time it is sent, to the receiving lane, at the time it arrives"
+  timing_asyncMessage: "Drag from the sending lane, at the time it is sent, to the receiving lane, at the time it arrives"
+  timing_reply: "Drag from the replying lane, at the time it is sent, to the receiving lane, at the time it arrives"
+  timing_durationConstraint: "How long something may take: drag along a lane from where it starts to where it ends"
+  timing_timeConstraint: "When something may happen: click a lane at that time"
   constraint: "A constraint between two associations, at first {xor} (an object takes part in one of them, never in both): drag from one association's line to the other's"
   foundMessage: "A message from outside the diagram, such as the first call of a sequence: click the lifeline that receives it. Drag the dot to change its length and side"
   lostMessage: "A message whose receiver the diagram does not show, a reply at first: click the lifeline that sends it. Drag the dot to change its length and side"
@@ -293,6 +339,33 @@ tool_tip:
   verify: "Drag from a test case to the requirement it verifies"
   refine: "Drag from what makes a requirement more precise (a use case, an activity …) to the requirement"
   trace: "Drag from a requirement to another one it is traced to"
+  flowProcess: "A step of the program or process"
+  flowPredefinedProcess: "A step described elsewhere, such as a subroutine"
+  flowManualOperation: "A step done by hand"
+  flowPreparation: "Setting something up before the steps that follow"
+  flowServer: "A server the process uses"
+  flowMachine: "A computer the process runs on"
+  flowData: "Data going in or out"
+  flowStoredData: "Data kept for later"
+  flowInternalStorage: "Data kept in memory"
+  flowSequentialStorage: "Data on tape, read in order"
+  flowDisk: "Data on a disk"
+  flowDatabase: "Data in a database"
+  flowDocument: "A document going in or out"
+  flowManualInput: "Data typed in by hand"
+  flowCard: "A punched card"
+  flowDisplay: "Output on a screen"
+  flowDecision: "A question whose answers lead different ways"
+  flowLoopStart: "The start of a loop, with its condition"
+  flowLoopEnd: "The end of a loop"
+  flowOffPageConnector: "Continues the chart on another page"
+  dfdProcess: "A process: what is done to the data. Its number goes in the properties"
+  externalEntity: "Someone or something outside the system that data comes from or goes to"
+  dataStore: "Data kept for later. Shown a second time on the diagram, it is marked as a copy"
+  dfdAnchor: "Where a flow leaves this diagram for the process it details"
+  dataFlow: "Drag from where the data comes from to where it goes; one end is a process. Its name is the data"
+  notation_demarco: "Processes as circles, data stores between two lines"
+  notation_gane_sarson: "Processes as rounded boxes with number and operation, data stores open on the right"
 diagram:
   class: Class diagram
   object: Object diagram
@@ -305,6 +378,14 @@ diagram:
   compositeStructure: Composite structure diagram
   entityRelationship: ER diagram
   requirement: Requirement diagram
+  flowchart: Flowchart
+  communication: Communication diagram
+  dataFlow: Data flow diagram
+  requirementTable: Requirement table
+  crudMatrix: CRUD matrix
+  mindMap: Mind map
+  traceabilityMap: Traceability map
+  timing: Timing diagram
 panel:
   model: Model
   properties: Properties
@@ -483,6 +564,46 @@ prop:
   er_action_no_action: NO ACTION
   identifier: Id
   requirement_text: Text
+  dfd_operation: Operation
+  dfd_detail: Detail diagram
+  dfd_no_detail: none
+  both_ways: Both ways
+  table_show_id: Show ID
+  table_show_name: Show name
+  table_show_text: Show text
+  table_order: Order
+  table_order_structure: As in the model
+  table_order_id_ascending: ID ascending
+  table_order_id_descending: ID descending
+  table_order_name_ascending: Name ascending
+  table_order_name_descending: Name descending
+  table_order_text_ascending: Text ascending
+  table_order_text_descending: Text descending
+  table_subpackages: Include subpackages
+  table_levels: Nested levels
+  table_levels_all: All
+  crud_row_groups: Group rows by diagram
+  crud_column_groups: Group columns by diagram
+  crud_row_totals: Total row
+  crud_column_totals: Total column
+  crud_process_ids: Process numbers
+  crud_hint: "Drag diagrams, use cases, processes, entities or classes from the model tree onto the matrix; double-click a cell to type its letters (C, R, U, D)"
+  topic_folded: Subtopics folded
+  topic_cloud: Cloud around it
+  topic_left: Left of the central topic
+  trace_root: Starts at
+  trace_depth: Steps
+  trace_targets: What it depends on (left)
+  trace_sources: What depends on it (right)
+  trace_diagrams: Diagrams it owns
+  trace_hint: "Drag an element from the model tree onto the map to start it there"
+  timing_states: States (one per line, top to bottom)
+  timing_ticks: Ticks (separated by commas or spaces)
+  timing_unit: Unit
+  timing_show_unit: Show the unit after the numbers
+  timing_hint: "Double-click a lane's state row to set that state from the tick there on; with Shift the line moves gradually to the next change. Right-click a lane for states and ticks."
+  send_time: Sent at (tick)
+  receive_time: Received at (tick)
 template_kind:
   type: type
   value: value
@@ -658,6 +779,15 @@ export_dropped:
   diagramFrame: Frames of composite structure diagrams
   sharedGeneralization: Shared style of generalizations (exported as separate lines)
   socket: Sockets of interfaces (Astah draws them only at ports)
+  flowchart: Flowcharts (exported as activity diagrams with the same symbols)
+  communication: Communication diagrams (Astah's API cannot draw them)
+  dataFlow: Data flow diagrams (Astah's API cannot make them)
+  requirementTable: Requirement tables (Astah's API cannot make them)
+  crudMatrix: CRUD matrices (Astah's API cannot make them)
+  foldedTopic: Folded mind map topics (shown unfolded)
+  mindMapName: Mind maps named after their central topic (Astah keeps both the same)
+  traceabilityMap: Traceability maps (Astah's API cannot make them)
+  timing: Timing diagrams
   portOutsideHost: Ports not on the border of a class or part
   partOutsideClass: Parts not drawn inside their class
 settings:
@@ -741,6 +871,8 @@ skipped:
   deep_method: methods nested too deeply for a structogram
 new_name:
   systemBoundary: System
+  topic: Topic
+  floating_topic: Floating topic
 kind:
   model: Project
   associationClass: Association class
@@ -795,6 +927,7 @@ kind:
   pseudostate: Pseudostate
   transition: Transition
   text: Text
+  topic: Topic
   region: Region
   internalTransition: Internal transition
   initialPseudostate: Initial pseudostate
@@ -850,6 +983,32 @@ kind:
   constraint: Constraint
   requirement: Requirement
   testCase: Test case
+  flowProcess: Process
+  flowPredefinedProcess: Predefined process
+  flowManualOperation: Manual operation
+  flowPreparation: Preparation
+  flowServer: Server
+  flowMachine: Machine
+  flowData: Data
+  flowStoredData: Stored data
+  flowInternalStorage: Internal storage
+  flowSequentialStorage: Sequential storage
+  flowDisk: Disk
+  flowDatabase: Database
+  flowDocument: Document
+  flowManualInput: Manual input
+  flowCard: Card
+  flowDisplay: Display
+  flowDecision: Decision
+  flowLoopStart: Loop start
+  flowLoopEnd: Loop end
+  flowOffPageConnector: Off-page connector
+  dfdProcess: Process
+  externalEntity: External entity
+  dataStore: Data store
+  dfdAnchor: Anchor
+  dataFlow: Data flow
+  crudAccess: CRUD access
 error:
   pin_outside: A pin goes on an action. Click on or near the border of an action.
   stub_outside: A stub state goes into a submachine state. Click inside a submachine state.

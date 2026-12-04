@@ -123,7 +123,18 @@ impl Importer<'_> {
             self.sequence_presentations(diagram, object);
             return;
         }
+        if kind == DiagramKind::MindMap {
+            self.mind_map_presentations(diagram, object);
+            return;
+        }
+        if kind == DiagramKind::Timing {
+            self.timing_presentations(diagram, object);
+            return;
+        }
         let sources = self.presentations_back_to_front(object);
+        // Communication diagrams: message arrows go beside their links, once those are drawn.
+        let (arrows, sources): (Vec<ObjId>, Vec<ObjId>) =
+            sources.into_iter().partition(|&p| self.r.class(p) == "MessageCLPresentation");
         let (edges, nodes): (Vec<ObjId>, Vec<ObjId>) = sources.into_iter().partition(|&p| {
             self.r.obj(p, "allPoints").is_some() || self.r.class(p) == "NoteAnchorPresentation"
         });
@@ -221,6 +232,9 @@ impl Importer<'_> {
                 presentation_of.insert(p, id);
             }
         }
+        for p in arrows {
+            self.message_arrow(diagram, p, &presentation_of);
+        }
     }
 
     pub(super) fn node(
@@ -265,6 +279,22 @@ impl Importer<'_> {
         let width = r.num(p, "width").filter(|w| *w > 0.0).map_or(default.width, |w| w as f32);
         let height = r.num(p, "height").filter(|h| *h > 0.0).map_or(default.height, |h| h as f32);
         let mut style = self.fill(p);
+        // A communication diagram's lifeline drawn as the robustness icon of its class.
+        if class == "ObjectPresentation"
+            && r.g.field(p, "notationType").and_then(Value::as_i64) == Some(1)
+            && matches!(element_kind, ElementKind::Lifeline(_))
+        {
+            style.iconic = true;
+        }
+        // A flowchart's action drawn as the symbol of its stereotype: notation 1.
+        if class == "ActionStatePresentation"
+            && r.g.field(p, "notationType").and_then(Value::as_i64) == Some(1)
+        {
+            style.iconic = self
+                .model
+                .get(element)
+                .is_some_and(|e| umlcraft_model::FlowShape::of(&e.data().stereotypes).is_some());
+        }
         if matches!(class, "ClassifierPresentation" | "AssociationClassPresentation") {
             style.hide_attributes = r.g.bool_field(p, "allAttributeVisibility") == Some(false);
             style.hide_operations = r.g.bool_field(p, "allOperationVisibility") == Some(false);
@@ -300,6 +330,10 @@ impl Importer<'_> {
         }
         // Requirements and test cases follow their content as Astah's do when it sizes them.
         if matches!(class, "RequirementPresentation" | "TestCasePresentation") {
+            style.auto_size = r.g.bool_field(p, "doAutoResize") == Some(true);
+        }
+        // External entities and data stores sized to their name.
+        if matches!(element_kind, ElementKind::ExternalEntity | ElementKind::DataStore) {
             style.auto_size = r.g.bool_field(p, "doAutoResize") == Some(true);
         }
         // Astah never breaks a use case's name at spaces; it widens the ellipse instead.

@@ -155,6 +155,14 @@ pub(super) fn move_bar(host: &mut dyn Host, args: &Value, diagram: Id, bar: Id) 
 
 pub(super) fn arrange_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
     let (diagram, kind) = diagram_arg(host, args, "diagram")?;
+    // Lanes stack themselves; messages and constraints stand at their times.
+    if kind == DiagramKind::Timing {
+        return Ok(Reply::json(json!({
+            "moved": 0,
+            "note": "a timing diagram lays out its lanes itself, one below the other; \
+                     messages and constraints stand at their times",
+        })));
+    }
     if !layout::can_arrange(kind) {
         return Err(format!("a {} diagram cannot be arranged", diagram_key(kind)));
     }
