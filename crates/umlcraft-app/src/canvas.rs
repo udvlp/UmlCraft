@@ -508,6 +508,30 @@ enum Editor {
 }
 
 /// Text being edited in place, over the row it replaces.
+/// How the text under the in-place editor is drawn, so the editor matches it.
+#[derive(Clone, Copy)]
+struct EditStyle {
+    size: f32,
+    bold: bool,
+    italic: bool,
+    align: LabelAlign,
+    color: Option<Color>,
+    node_fill: Option<Color>,
+}
+
+impl Default for EditStyle {
+    fn default() -> Self {
+        Self {
+            size: FONT_SIZE,
+            bold: false,
+            italic: false,
+            align: LabelAlign::Left,
+            color: None,
+            node_fill: None,
+        }
+    }
+}
+
 struct InlineEdit {
     /// The element edited; for a free text, its presentation.
     element: Id,
@@ -517,6 +541,8 @@ struct InlineEdit {
     free_text: bool,
     /// Logical rectangle of the edited text.
     rect: Rect,
+    /// Typography of the drawn row this editor replaces.
+    style: EditStyle,
     /// The text the editor opened with; committing it unchanged changes nothing.
     original: String,
     /// A member not made yet: the text becomes one on committing.
@@ -946,9 +972,25 @@ impl DiagramCanvas {
         (self.zoom, self.pan) = stored.unwrap_or((1.0, self.home()));
         self.drag = None;
         self.editing = None;
+        self.new_member_when_drawn = None;
     }
 
     fn preview(&self) -> Preview {
+        let spare_row = self.spare_row();
+        let preview = self.drag_preview();
+        Preview { spare_row, ..preview }
+    }
+
+    /// The compartment a member is typed into, which needs a row of its own while it is.
+    fn spare_row(&self) -> Option<(Id, Compartment)> {
+        self.editing
+            .as_ref()
+            .and_then(|e| e.new_member)
+            .map(|n| (n.node, n.compartment))
+            .or(self.new_member_when_drawn)
+    }
+
+    fn drag_preview(&self) -> Preview {
         match &self.drag {
             Some(Drag::Move { dx, dy, moved, .. }) => Preview {
                 moved: moved.iter().copied().collect(),
@@ -2573,6 +2615,7 @@ impl DiagramCanvas {
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
         self.drag = None;
         self.editing = None;
+        self.new_member_when_drawn = None;
         self.offer = None;
         self.update_workspace(cx, |ws| ws.tool = Tool::Select);
     }
@@ -2593,15 +2636,16 @@ impl DiagramCanvas {
         let mut slot_of = None;
         // The rectangle of the row, and that of all rows of its text, for a text on several
         // lines.
-        let (presentation, element, role, rect, whole) = match row {
-            Some((node, _)) if matches!(node.figure, Figure::Text | Figure::Topic { .. }) => {
+        let (presentation, element, role, rect, whole, style) = match row {
+            Some((node, row)) if matches!(node.figure, Figure::Text | Figure::Topic { .. }) => {
                 let text = self.free_text(node.id, cx).unwrap_or_default();
                 let rect = node.rect;
+                let style = EditStyle { size: row.size, color: row.color, ..EditStyle::default() };
                 self.workspace.update(cx, |ws, cx| {
                     ws.select(vec![node.id]);
                     cx.notify();
                 });
-                self.open_editor(node.id, None, true, rect, text, true, window, cx);
+                self.open_editor(node.id, None, true, rect, style, text, true, window, cx);
                 return true;
             }
             Some((node, row)) => {
@@ -2620,7 +2664,15 @@ impl DiagramCanvas {
                     .filter(|r| r.element == row.element && r.role == row.role)
                     .map(|r| r.rect)
                     .fold(rect, |a, b| a.union(&b));
-                (node.id, element, row.role, rect, whole)
+                let style = EditStyle {
+                    size: row.size,
+                    bold: row.bold,
+                    italic: row.italic,
+                    align: row.align,
+                    color: row.color,
+                    node_fill: node.fill,
+                };
+                (node.id, element, row.role, rect, whole, style)
             }
             // A message of a sequence diagram: edit its label.
             None => {
@@ -2632,7 +2684,7 @@ impl DiagramCanvas {
                 let (a, b) = (edge.points[0], edge.points[1]);
                 let x = if edge.points.len() > 2 { a.x } else { (a.x + b.x) / 2.0 - 70.0 };
                 let rect = Rect::new(x, a.y - 20.0, 140.0, 16.0);
-                (id, element, RowRole::Name, rect, rect)
+                (id, element, RowRole::Name, rect, rect, EditStyle::default())
             }
         };
         let model = self.workspace.read(cx).doc.model();
@@ -2707,7 +2759,7 @@ impl DiagramCanvas {
             ws.selected_element = Some(element);
             cx.notify();
         });
-        self.open_editor(element, slot_of, false, rect, text, multi_line, window, cx);
+        self.open_editor(element, slot_of, false, rect, style, text, multi_line, window, cx);
         if let Some(edit) = &mut self.editing
             && matches!(role, RowRole::RequirementId | RowRole::RequirementText)
         {
@@ -2739,6 +2791,7 @@ impl DiagramCanvas {
         slot_of: Option<Id>,
         free_text: bool,
         rect: Rect,
+        style: EditStyle,
         text: String,
         multi_line: bool,
         window: &mut Window,
@@ -2748,6 +2801,8 @@ impl DiagramCanvas {
         // default name of something just made is selected, so typing replaces it.
         let original = text.clone();
         let select = std::mem::take(&mut self.select_when_drawn);
+        // Opened by a double click, the cursor goes to the end of the text, not the start.
+        let last_line = text.matches('\n').count() as u32;
         let editor = if multi_line {
             let state = cx.new(|cx| TextareaState::new(window, cx).default_value(text));
             let focus = state.clone();
@@ -2756,6 +2811,10 @@ impl DiagramCanvas {
                     s.focus(window, cx);
                     if select {
                         s.select_all(window, cx);
+                    } else {
+                        let mut end = s.cursor_position();
+                        (end.line, end.character) = (last_line, u32::MAX);
+                        s.set_cursor_position(end, window, cx);
                     }
                 });
             });
@@ -2774,6 +2833,10 @@ impl DiagramCanvas {
                     s.focus(window, cx);
                     if select {
                         s.select_all(window, cx);
+                    } else {
+                        let mut end = s.cursor_position();
+                        (end.line, end.character) = (last_line, u32::MAX);
+                        s.set_cursor_position(end, window, cx);
                     }
                 });
             });
@@ -2790,6 +2853,7 @@ impl DiagramCanvas {
             slot_of,
             free_text,
             rect,
+            style,
             original,
             new_member: None,
             end: None,
@@ -2838,7 +2902,17 @@ impl DiagramCanvas {
             cx.notify();
         });
         let rect = Rect::new(hit.rect.x, hit.rect.y, hit.rect.width.max(80.0), hit.rect.height);
-        self.open_editor(association, None, false, rect, text, false, window, cx);
+        self.open_editor(
+            association,
+            None,
+            false,
+            rect,
+            EditStyle::default(),
+            text,
+            false,
+            window,
+            cx,
+        );
         if let Some(edit) = &mut self.editing {
             edit.end = Some((end, hit.multiplicity, reading));
         }
@@ -2856,7 +2930,22 @@ impl DiagramCanvas {
             ws.select(vec![hit.node]);
             cx.notify();
         });
-        self.open_editor(hit.element, None, false, hit.new_row, String::new(), false, window, cx);
+        let style = EditStyle {
+            size: hit.new_row.height / scene::LINE_SPACING,
+            node_fill: self.scene.node(hit.node).and_then(|n| n.fill),
+            ..EditStyle::default()
+        };
+        self.open_editor(
+            hit.element,
+            None,
+            false,
+            hit.new_row,
+            style,
+            String::new(),
+            false,
+            window,
+            cx,
+        );
         if let Some(edit) = &mut self.editing {
             edit.new_member = Some(NewMember {
                 node: hit.node,
@@ -3636,8 +3725,9 @@ impl Render for DiagramCanvas {
             ws.active_diagram
                 .map(|d| (ws.doc.revision(), d, self.display, rust_i18n::locale().to_string()))
         };
-        // While dragging, the preview changes the scene on every mouse move.
-        let reuse = self.drag.is_none() && key.is_some() && key == self.scene_key;
+        // While dragging or holding a spare row for a new member, the preview changes the scene.
+        let has_spare = self.spare_row().is_some();
+        let reuse = self.drag.is_none() && !has_spare && key.is_some() && key == self.scene_key;
         let scene = if reuse {
             self.scene.clone()
         } else {
@@ -3651,8 +3741,8 @@ impl Render for DiagramCanvas {
             };
             Rc::new(scene)
         };
-        // A scene with a drag preview is not the plain one of this key.
-        self.scene_key = if self.drag.is_none() { key } else { None };
+        // A scene with a drag or spare-row preview is not the plain one of this key.
+        self.scene_key = if self.drag.is_none() && !has_spare { key } else { None };
         self.scene = scene.clone();
         if !reuse {
             let ws = self.workspace.read(cx);
@@ -3747,14 +3837,85 @@ impl Render for DiagramCanvas {
 
         // The in-place editor sits over the edited text, in canvas-local pixels.
         let editor = self.editing.as_ref().map(|edit| {
-            let r = edit.rect;
-            let (x, y) = (pan.x + r.x * zoom, pan.y + r.y * zoom);
+            // For a new member, read the live row from this frame's scene so the editor always
+            // tracks where `spare_row` made room for it.
+            let r = edit
+                .new_member
+                .and_then(|n| scene::compartment_of(&scene, n.node, n.compartment))
+                .map_or(edit.rect, |hit| hit.new_row);
+            let style = edit.style;
+            let font_model = style.size;
+            let font = px(font_model * zoom);
+            let line_exact = scene::line_height(font_model) * zoom;
+            // GPUI's `TextStyle::line_height_in_pixels` rounds the line height to whole logical
+            // pixels. Giving the frame that exact height keeps `items_center()` from shifting
+            // the text, and half the rounding difference keeps the baseline on the drawn row's.
+            let line_h = line_exact.round().max(1.0);
+            let shift =
+                (umlcraft_notation::draw::baseline(font_model) - font_model * GPUI_BASELINE) * zoom
+                    + (line_exact - line_h) / 2.0;
             let width = (r.width * zoom).max(120.0);
-            let field = match &edit.editor {
-                Editor::Line(state) => Input::new(state).xsmall().into_any_element(),
-                Editor::Area(state) => Textarea::new(state).xsmall().into_any_element(),
+            let x = match style.align {
+                LabelAlign::Left => pan.x + r.x * zoom,
+                LabelAlign::Center => pan.x + r.center().x * zoom - width / 2.0,
+                LabelAlign::Right => pan.x + r.right() * zoom - width,
             };
-            div().absolute().left(px(x - 4.0)).top(px(y - 4.0)).w(px(width + 8.0)).child(field)
+            let y = pan.y + r.y * zoom + shift;
+            let light = colors.background.l > 0.5;
+            let node_fill = style
+                .node_fill
+                .map(hsla)
+                .map(|c| if light { c } else { dark_colors::fill(c, colors.fill, colors.text) });
+            let text_color = match style.color.map(hsla) {
+                None => colors.text,
+                Some(c) if light => c,
+                Some(c) => dark_colors::ink(
+                    c,
+                    colors.text,
+                    &[node_fill.unwrap_or(colors.fill), colors.background],
+                    dark_colors::TEXT_CONTRAST,
+                ),
+            };
+            let (box_h, field) = match &edit.editor {
+                Editor::Line(state) => {
+                    let input = Input::new(state)
+                        .xsmall()
+                        .appearance(false)
+                        .px_0()
+                        .py_0()
+                        .text_size(font)
+                        .font_family(diagram_font())
+                        .font_weight(if style.bold { FontWeight::BOLD } else { FontWeight::NORMAL })
+                        .when(style.italic, |this| this.italic())
+                        .line_height(px(line_h))
+                        .text_color(text_color);
+                    let input = match style.align {
+                        LabelAlign::Left => input.text_left(),
+                        LabelAlign::Center => input.text_center(),
+                        LabelAlign::Right => input.text_right(),
+                    };
+                    // `Input::h` is an inherent multi-line-only method that shadows `Styled::h`;
+                    // call `Styled::h` so it overrides `input_h(Size::XSmall)` on the frame.
+                    (line_h, Styled::h(input, px(line_h)).into_any_element())
+                }
+                Editor::Area(state) => {
+                    let area_h = (r.height * zoom).max(line_h);
+                    let area = Textarea::new(state)
+                        .xsmall()
+                        .appearance(false)
+                        .px_0()
+                        .py_0()
+                        .h(px(area_h))
+                        .text_size(font)
+                        .font_family(diagram_font())
+                        .font_weight(if style.bold { FontWeight::BOLD } else { FontWeight::NORMAL })
+                        .when(style.italic, |this| this.italic())
+                        .line_height(px(line_h))
+                        .text_color(text_color);
+                    (area_h, area.into_any_element())
+                }
+            };
+            div().absolute().left(px(x)).top(px(y)).w(px(width)).h(px(box_h)).child(field)
         });
 
         let element = div()
