@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.27.0 – 2026-12-04
 
 - **Requirement diagrams (SysML)**: requirements with an identifier and a text, which the box
   shows as `Id = …` and `text = …` broken into lines to its width, and test cases, in a `req`
@@ -79,8 +79,8 @@ today.
   inserting or removing a tick moves what comes after it. A double-click on a state row
   sets that state from the tick there on (Shift: gradually), the lane's context menu sets
   states and inserts or removes ticks, and the message tools drag from lane to lane, the
-  duration constraint tool along a lane. A lifeline keeps its states on
-  every timing diagram of its interaction. Timing diagrams are saved in `.ucraft` files
+  duration constraint tool along a lane. A lifeline keeps its states on every timing diagram
+  of its interaction. Timing diagrams are saved in `.ucraft` files
   (format version 9), imported from `.asta` with Astah's ticks, states, colors, messages and
   constraints (the export leaves them out and says so; lifeline names are written across
   instead of upwards) and built by the MCP server (`ticks`, `states`, `timeline`, `send`,
