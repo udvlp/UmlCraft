@@ -306,10 +306,11 @@ impl Geometry {
                         _ => g.notes.push(*bounds),
                     }
                 }
-                // Free texts and lines stay where they are, as in Astah.
+                // Free texts, pictures and lines stay where they are, as in Astah.
                 Shape::Edge { .. }
                 | Shape::Arrow { .. }
                 | Shape::Text { .. }
+                | Shape::Image { .. }
                 | Shape::Topic { .. }
                 | Shape::TimingMessage { .. }
                 | Shape::TimingSpan { .. }
@@ -847,7 +848,7 @@ pub fn add_message(
     let sender = |tx: &mut Tx<'_>, height: f32| sender_bar(tx, diagram, &g, from.id, y, height);
     // A reply leaves at the end of the bar it returns from: the one at `y`, else the closest
     // one above.
-    let reply_at = || {
+    let reply_bar = || {
         let above = || {
             g.bars
                 .iter()
@@ -855,7 +856,18 @@ pub fn add_message(
                 .max_by(|a, b| a.bottom.total_cmp(&b.bottom))
                 .copied()
         };
-        g.bar_at(from.id, y).or_else(above).map(|bar| bar.bottom)
+        g.bar_at(from.id, y).or_else(above)
+    };
+    let reply_at = || reply_bar().map(|bar| bar.bottom);
+    // A lost reply goes back out where the found message it answers came in.
+    let found_gate = |model: &Model| {
+        let bar = reply_bar()?;
+        let found =
+            g.messages.iter().find(|m| m.gate && m.sort != MessageSort::Reply && m.starts(&bar))?;
+        match model.view_of(diagram).ok()?.get(found.id)?.shape {
+            Shape::Message { gate_x, .. } => gate_x,
+            _ => None,
+        }
     };
     let mut presentation = Presentation::message(message, source, target, y);
     match (gate, sort) {
@@ -866,15 +878,17 @@ pub fn add_message(
             }
         }
         (MessageGate::Lost, _) => {
-            let at = if sort == MessageSort::Reply {
-                reply_at()
+            let (at, gate) = if sort == MessageSort::Reply {
+                (reply_at(), found_gate(tx.model()))
             } else {
-                sender(tx, LOST_SENDER_BAR)?;
-                None
+                (None, None)
             };
+            if sort != MessageSort::Reply {
+                sender(tx, LOST_SENDER_BAR)?;
+            }
             if let Shape::Message { y, gate_x, .. } = &mut presentation.shape {
                 *y = at.unwrap_or(*y);
-                *gate_x = Some(from.center() + GATE_DISTANCE);
+                *gate_x = Some(gate.unwrap_or(from.center() + GATE_DISTANCE));
             }
         }
         (_, MessageSort::Reply) => {
@@ -1870,6 +1884,114 @@ fn drop_idle_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
     if idle.is_empty() { Ok(()) } else { tx.remove_presentations(diagram, idle) }
 }
 
+/// The call and the reply that answers it, for `message` being either, as a sequence diagram
+/// showing it draws them: the reply leaves the bar the call started.
+pub fn call_and_reply(model: &Model, message: Id) -> Option<(Id, Id)> {
+    for (diagram, view) in model.views() {
+        if view.presentations_of(message).next().is_none()
+            || model.diagram_kind(diagram) != Some(umlcraft_model::DiagramKind::Sequence)
+        {
+            continue;
+        }
+        let Ok(g) = Geometry::read(model, diagram) else { continue };
+        let Some(m) = g.message_of(message) else { continue };
+        let answers = |reply: &Msg, bar: &Bar| {
+            reply.sort == MessageSort::Reply
+                && reply.source == bar.lane
+                && g.bar_at(reply.source, reply.y).is_some_and(|b| b.id == bar.id)
+        };
+        let pair = if m.sort == MessageSort::Reply {
+            g.bar_at(m.source, m.y).and_then(|bar| {
+                let call =
+                    g.messages.iter().find(|c| c.sort != MessageSort::Reply && c.starts(&bar));
+                Some((call?.element?, message))
+            })
+        } else {
+            g.bars.iter().find(|b| m.starts(b)).and_then(|bar| {
+                let reply = g.messages.iter().find(|r| answers(r, bar))?;
+                Some((message, reply.element?))
+            })
+        };
+        if pair.is_some() {
+            return pair;
+        }
+    }
+    None
+}
+
+/// The return value `message` shows, which a call shares with the reply answering it: the
+/// reply's, or else the call's own.
+pub fn return_value(model: &Model, message: Id) -> String {
+    let own = |id: Id| match model.get(id).map(|e| e.kind()) {
+        Some(ElementKind::Message(p)) => p.return_value.trim().to_owned(),
+        _ => String::new(),
+    };
+    match call_and_reply(model, message) {
+        Some((call, reply)) => Some(own(reply)).filter(|v| !v.is_empty()).unwrap_or(own(call)),
+        None => own(message),
+    }
+}
+
+/// Sets the return value of `message`, shared by a call and the reply answering it: the reply
+/// keeps it, and the call's own goes, so that both show the same.
+pub fn set_return_value(tx: &mut Tx<'_>, message: Id, value: &str) -> Result<()> {
+    let value = value.trim().to_owned();
+    let pair = call_and_reply(tx.model(), message);
+    let holder = pair.map_or(message, |(_, reply)| reply);
+    tx.update(holder, |d| {
+        if let ElementKind::Message(p) = &mut d.kind {
+            p.return_value = value;
+        }
+    })?;
+    match pair {
+        Some((call, _)) => tx.update(call, |d| {
+            if let ElementKind::Message(p) = &mut d.kind {
+                p.return_value.clear();
+            }
+        }),
+        None => Ok(()),
+    }
+}
+
+/// What goes with the activation bars `bars` of `diagram` when they are deleted: the bars
+/// themselves, the messages that start them, leave them or arrive in them, and, through the
+/// calls among those, the bars those calls start on other lifelines, with everything on them
+/// in turn. Returns (bars, message presentations), each in drawing order.
+pub fn with_bar_messages(model: &Model, diagram: Id, bars: &[Id]) -> Result<(Vec<Id>, Vec<Id>)> {
+    let g = Geometry::read(model, diagram)?;
+    let touches = |bar: &Bar, lane: Id, y: f32| {
+        lane == bar.lane && bar.top - 0.5 <= y && y <= bar.bottom + 0.5
+    };
+    let mut gone_bars: indexmap::IndexSet<Id> =
+        bars.iter().copied().filter(|&b| g.bars.iter().any(|bar| bar.id == b)).collect();
+    let mut gone_messages: indexmap::IndexSet<Id> = indexmap::IndexSet::new();
+    let mut i = 0;
+    while i < gone_bars.len() {
+        let Some(bar) = g.bars.iter().find(|b| b.id == gone_bars[i]).copied() else {
+            i += 1;
+            continue;
+        };
+        for m in &g.messages {
+            if !(touches(&bar, m.source, m.y) || touches(&bar, m.target, m.end())) {
+                continue;
+            }
+            gone_messages.insert(m.id);
+            // A call takes the bar it starts on its receiver along.
+            if m.sort != MessageSort::Reply {
+                for started in g.bars.iter().filter(|b| m.starts(b)) {
+                    gone_bars.insert(started.id);
+                }
+            }
+        }
+        i += 1;
+    }
+    let view = model.view_of(diagram)?;
+    let order = |set: &indexmap::IndexSet<Id>| -> Vec<Id> {
+        view.presentations().iter().map(|p| p.id).filter(|id| set.contains(id)).collect()
+    };
+    Ok((order(&gone_bars), order(&gone_messages)))
+}
+
 fn fit_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
     // Growing one bar can make room needed in a bar around it; a few rounds settle it.
     for _ in 0..16 {
@@ -2592,7 +2714,7 @@ fn order_of(model: &Model, owner: Id) -> Vec<(Id, Id)> {
 mod tests {
     use umlcraft_model::sample::order_system;
     use umlcraft_model::{
-        DiagramKind, Document, ElementData, ElementKind, Id, Model, Point, Rect, Shape,
+        DiagramKind, Document, ElementData, ElementKind, Id, MessageGate, Model, Point, Rect, Shape,
     };
 
     use crate::palette::{self, EdgeTool, NodeTool};
@@ -2672,8 +2794,12 @@ mod tests {
     fn the_sample_is_drawn_from_its_geometry() {
         let (doc, ids) = order_system();
         let scene = scene_of(&doc, ids.sequence_diagram);
-        // As in Astah, the reply's return value follows the call it answers.
-        assert_eq!(labels(&scene), ["1: addItem(item)", "2: submit() : confirmation", ""]);
+        // As in Astah, the reply's return value follows the call it answers; the reply reads
+        // as the value.
+        assert_eq!(
+            labels(&scene),
+            ["1: addItem(item)", "2: submit() : confirmation", "confirmation"]
+        );
         let count = |f: fn(&Figure) -> bool| scene.nodes.iter().filter(|n| f(&n.figure)).count();
         assert_eq!(count(|f| matches!(f, Figure::Lifeline { .. })), 2);
         assert_eq!(count(|f| matches!(f, Figure::Activation)), 4);
@@ -3018,6 +3144,144 @@ mod tests {
         })
         .unwrap();
         assert_eq!(bars(&doc, d), [(220.0, 245.0), (220.0, 265.0)]);
+    }
+
+    #[test]
+    fn deleting_a_bar_takes_its_messages_and_the_bars_they_started_along() {
+        let (mut doc, d, a, b) = two_lifelines();
+        let at = Point::new(440.0, 60.0);
+        let c = doc
+            .edit("lifeline", |tx| palette::create_node(tx, d, NodeTool::Lifeline, at, "c"))
+            .unwrap()
+            .1;
+        let first = draw(&mut doc, d, EdgeTool::Message, a, b, 120.0);
+        draw(&mut doc, d, EdgeTool::Message, b, c, 125.0);
+        draw(&mut doc, d, EdgeTool::Reply, b, a, 200.0);
+        // Another call later, from a bar of its own, stays.
+        let later = draw(&mut doc, d, EdgeTool::Message, a, b, 400.0);
+        let view = doc.model().view(d).unwrap();
+        let sender = |doc: &Document, y: f32| {
+            let view = doc.model().view(d).unwrap();
+            view.presentations()
+                .iter()
+                .find(|p| {
+                    matches!(p.shape, Shape::Activation { lifeline, top, .. }
+                        if lifeline == a && (top - y).abs() < 0.5)
+                })
+                .map(|p| p.id)
+        };
+        let bar = sender(&doc, 120.0).expect("the caller's bar");
+        let (gone_bars, messages) = super::with_bar_messages(doc.model(), d, &[bar]).unwrap();
+        // The caller's bar, the callee's and the one it called in turn.
+        assert_eq!(gone_bars.len(), 3);
+        assert_eq!(messages.len(), 3);
+        assert!(!messages.iter().any(|&m| view.get(m).unwrap().element == Some(later)));
+        let elements: Vec<Id> =
+            messages.iter().filter_map(|&m| view.get(m).unwrap().element).collect();
+        doc.edit("delete", |tx| {
+            for e in elements {
+                tx.delete(e)?;
+            }
+            tx.remove_presentations(d, gone_bars.into_iter().collect())?;
+            super::tidy_all(tx)
+        })
+        .unwrap();
+        assert!(doc.model().get(first).is_none());
+        assert!(doc.model().get(later).is_some());
+        assert_eq!(bars(&doc, d).len(), 2);
+        doc.model().check().unwrap();
+    }
+
+    #[test]
+    fn messages_from_and_to_the_frame_come_in_found_and_go_out_lost() {
+        let (mut doc, d, a, _) = two_lifelines();
+        let frame = |doc: &Document| {
+            let view = doc.model().view(d).unwrap();
+            let p = view.presentations().iter().find(|p| p.element == Some(d)).unwrap();
+            (p.id, p.bounds().unwrap())
+        };
+        let (f, _) = frame(&doc);
+        let slot = |doc: &Document, y: f32| Slot {
+            y,
+            owner: doc.model().get(d).unwrap().owner().unwrap(),
+            index: 0,
+        };
+        let s = slot(&doc, 120.0);
+        let found = doc
+            .edit("found", |tx| {
+                palette::connect_message_toward(tx, d, EdgeTool::Message, f, a, Some(s), Some(0.0))
+            })
+            .unwrap();
+        let s = slot(&doc, 200.0);
+        let lost = doc
+            .edit("lost", |tx| {
+                palette::connect_message_toward(tx, d, EdgeTool::Reply, a, f, Some(s), Some(0.0))
+            })
+            .unwrap();
+        let (_, bounds) = frame(&doc);
+        let view = doc.model().view(d).unwrap();
+        for (p, gate) in [(found, MessageGate::Found), (lost, MessageGate::Lost)] {
+            let presentation = view.get(p).unwrap();
+            let Some(ElementKind::Message(m)) =
+                presentation.element.and_then(|e| doc.model().get(e)).map(|e| e.kind())
+            else {
+                panic!("a message")
+            };
+            assert_eq!(m.gate, gate);
+            // Both on the frame's left border, where they were dropped.
+            assert!(matches!(presentation.shape, Shape::Message { gate_x: Some(x), .. }
+                if (x - bounds.x).abs() < 0.01));
+        }
+        // A line to the frame from a lifeline is offered as a message.
+        let lifeline = doc.model().get(view.get(a).unwrap().element.unwrap()).unwrap().kind();
+        let diagram = doc.model().get(d).unwrap().kind();
+        assert!(EdgeTool::Message.accepts(lifeline, diagram, false));
+        assert!(!EdgeTool::CreateMessage.accepts(lifeline, diagram, false));
+        doc.model().check().unwrap();
+    }
+
+    #[test]
+    fn a_lost_reply_goes_out_where_its_found_message_came_in() {
+        let (mut doc, d, a, _) = two_lifelines();
+        let found = draw(&mut doc, d, EdgeTool::FoundMessage, a, a, 120.0);
+        let lost = draw(&mut doc, d, EdgeTool::LostMessage, a, a, 130.0);
+        let gate = |m: Id| match message(&doc, d, m) {
+            Shape::Message { gate_x, .. } => gate_x.unwrap(),
+            _ => unreachable!(),
+        };
+        assert_eq!(gate(lost), gate(found));
+    }
+
+    #[test]
+    fn a_call_and_its_reply_share_the_return_value() {
+        let (mut doc, d, a, b) = two_lifelines();
+        let call = draw(&mut doc, d, EdgeTool::Message, a, b, 120.0);
+        let lone = draw(&mut doc, d, EdgeTool::Message, a, b, 300.0);
+        doc.edit("names", |tx| {
+            for (m, name) in [(call, "total"), (lone, "check")] {
+                tx.update(m, |e| e.name = name.into())?;
+            }
+            tx.update(d, |e| {
+                if let ElementKind::Diagram(p) = &mut e.kind {
+                    p.hide_message_numbers = true;
+                }
+            })
+        })
+        .unwrap();
+        let reply = draw(&mut doc, d, EdgeTool::Reply, b, a, 130.0);
+        assert_eq!(super::call_and_reply(doc.model(), call), Some((call, reply)));
+        assert_eq!(super::call_and_reply(doc.model(), reply), Some((call, reply)));
+        // Set on the call, the reply keeps it, and both show it.
+        doc.edit("value", |tx| super::set_return_value(tx, call, " 42 ")).unwrap();
+        assert_eq!(super::return_value(doc.model(), reply), "42");
+        assert_eq!(super::return_value(doc.model(), call), "42");
+        assert_eq!(labels(&scene_of(&doc, d)), ["total() : 42", "42", "check()"]);
+        // Cleared on the call, it is gone from both.
+        doc.edit("value", |tx| super::set_return_value(tx, call, "")).unwrap();
+        assert_eq!(labels(&scene_of(&doc, d)), ["total()", "", "check()"]);
+        // A call without a reply shows its own.
+        doc.edit("value", |tx| super::set_return_value(tx, lone, "ok")).unwrap();
+        assert_eq!(labels(&scene_of(&doc, d)), ["total()", "", "check() : ok"]);
     }
 
     #[test]
@@ -3777,15 +4041,16 @@ mod tests {
 
     #[test]
     fn found_and_lost_messages_end_beside_their_lifeline() {
-        let (mut doc, d, a, _) = two_lifelines();
+        let (mut doc, d, a, b) = two_lifelines();
         draw(&mut doc, d, EdgeTool::FoundMessage, a, a, 120.0);
-        draw(&mut doc, d, EdgeTool::LostMessage, a, a, 200.0);
+        // A lost message that answers no found one goes out to the right.
+        draw(&mut doc, d, EdgeTool::LostMessage, b, b, 200.0);
         let scene = scene_of(&doc, d);
         let layout = scene.sequence.as_ref().unwrap();
         assert_eq!(layout.gates.len(), 2);
-        let center = layout.lanes.iter().find(|l| l.presentation == a).unwrap().center;
-        assert!(layout.gates.iter().any(|g| g.x < center));
-        assert!(layout.gates.iter().any(|g| g.x > center));
+        let center = |p: Id| layout.lanes.iter().find(|l| l.presentation == p).unwrap().center;
+        assert!(layout.gates.iter().any(|g| g.x < center(a) && g.y < 150.0));
+        assert!(layout.gates.iter().any(|g| g.x > center(b) && g.y > 150.0));
     }
 
     #[test]
@@ -3881,7 +4146,10 @@ mod tests {
         assert_eq!(shapes.iter().filter(|s| matches!(s, Shape::Lifeline { .. })).count(), 2);
         assert_eq!(shapes.iter().filter(|s| matches!(s, Shape::Message { .. })).count(), 3);
         let scene = scene_of(&doc, d);
-        assert_eq!(labels(&scene), ["1: addItem(item)", "2: submit() : confirmation", ""]);
+        assert_eq!(
+            labels(&scene),
+            ["1: addItem(item)", "2: submit() : confirmation", "confirmation"]
+        );
         // The first message is still in the loop.
         let first = doc.model().get(messages[0].0).unwrap();
         let owner = doc.model().get(first.owner().unwrap()).unwrap();

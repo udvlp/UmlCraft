@@ -79,6 +79,8 @@ ribbon:
   wrap_in_fragment: Dans un fragment
   auto_arrange: Disposer automatiquement
   route_lines: Tracer les lignes
+  order: Ordre
+  picture: Image
   message_numbers: Numéros
   flat_numbers: En continu
   notation:
@@ -122,6 +124,12 @@ menu:
   make_association_class: Convertir en classe d'association
   arrange_down: De haut en bas
   arrange_right: De gauche à droite
+  order: Ordre
+  bring_to_front: Mettre au premier plan
+  bring_forward: Avancer
+  send_backward: Reculer
+  send_to_back: Mettre à l'arrière-plan
+  show_contents: Afficher le contenu dans le diagramme
   type: Type
   change_kind: Changer de type
   delete_attribute: Supprimer l'attribut
@@ -632,6 +640,8 @@ status:
   importing_astah: Import du projet .asta…
   importing_sql: Disposition des tables du dump SQL…
   opening: Ouverture du projet…
+  nothing_to_show: Le diagramme ouvert en montre déjà tout ce qu'il peut montrer.
+  picture_unreadable: "%{file} n'est pas une image SVG que UmlCraft sait dessiner."
   busy: Attendez que l'opération de fichier en cours soit terminée.
   no_diagram_font: "Ni Arial ni Liberation Sans n'est installée : les textes des diagrammes utilisent une autre police et risquent de dépasser de leurs cadres."
   cancel: Annuler
@@ -682,6 +692,7 @@ dialog:
 export_dropped:
   displayOption: Options d'affichage qu'Astah ne reprend pas pour ce type de forme
   comment: Notes qui ne figurent sur aucun diagramme
+  image: Images
   interaction: Interactions sans diagramme
   message: Messages non affichés sur leur diagramme
   systemBoundary: Frontières du système
@@ -847,6 +858,9 @@ edit:
   text: Modifier le texte
   arrange: Disposer automatiquement
   route_lines: Tracer les lignes
+  order: Changer l'ordre
+  show_contents: Afficher le contenu dans le diagramme
+  picture: Insérer une image
   import_sql: Importer un dump SQL
 skipped:
   method_body: corps des méthodes

@@ -291,7 +291,7 @@ fn edit(ws: &mut Workspace, rng: &mut Rng) -> String {
                 let y = 60.0 + rng.below(((bottom - 20.0) / 5.0) as usize) as f32 * 5.0;
                 let slot = layout.slot_at(y);
                 let names = (name(from), name(to));
-                ws.connect_message(tool, from, to, slot);
+                ws.connect_message(tool, from, to, slot, None);
                 return format!(
                     "draw {tool:?} from {:?} to {:?} at y {y} {where_}",
                     names.0, names.1

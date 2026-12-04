@@ -46,6 +46,28 @@ fn sample_roundtrips_byte_for_byte() {
 }
 
 #[test]
+fn pictures_survive_as_their_svg_text() {
+    let (mut doc, ids) = order_system();
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"60\">\n\
+               <path d=\"M0 0H100\"/></svg>";
+    let bounds = Rect::new(400.0, 300.0, 100.0, 60.0);
+    doc.edit("picture", |tx| {
+        tx.add_presentation(
+            ids.class_diagram,
+            umlcraft_model::Presentation::image(bounds, svg.into()),
+        )
+    })
+    .unwrap();
+    let json = to_string(doc.model());
+    assert!(json.contains("\"shape\": \"image\""), "{json}");
+    let model = from_str(&json).unwrap();
+    assert_eq!(model, *doc.model());
+    let view = model.view(ids.class_diagram).unwrap();
+    let picture = view.presentations().iter().find(|p| matches!(p.shape, Shape::Image { .. }));
+    assert!(matches!(&picture.unwrap().shape, Shape::Image { svg: s, .. } if s == svg));
+}
+
+#[test]
 fn er_diagrams_survive_and_deleting_an_entity_takes_its_lines() {
     use umlcraft_model::{DiagramKind, er::*};
     let (mut doc, _) = order_system();
@@ -384,14 +406,14 @@ fn files_nested_too_deep_are_refused() {
 /// A file of the previous version loads and is written as the current version, with nothing
 /// else changed.
 #[test]
-fn a_version_8_file_loads_unchanged() {
+fn a_version_9_file_loads_unchanged() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/order-system-v8.ucraft");
-    let v8 = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-    let (model, version) = from_str_versioned(&v8).unwrap();
-    assert_eq!(version, 8);
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/order-system-v9.ucraft");
+    let v9 = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+    let (model, version) = from_str_versioned(&v9).unwrap();
+    assert_eq!(version, 9);
     let current =
-        v8.replacen("\"formatVersion\": 8,", &format!("\"formatVersion\": {FORMAT_VERSION},"), 1);
+        v9.replacen("\"formatVersion\": 9,", &format!("\"formatVersion\": {FORMAT_VERSION},"), 1);
     assert_eq!(to_string(&model), current);
 }
 

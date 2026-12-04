@@ -8,6 +8,7 @@ mod errors;
 #[cfg(test)]
 mod fuzz;
 mod icons;
+mod images;
 mod labels;
 mod live;
 #[cfg(test)]
@@ -78,6 +79,13 @@ actions!(
         AlignTop,
         AlignMiddle,
         AlignBottom,
+        // Moves the selected boxes in front of or behind the others.
+        BringToFront,
+        BringForward,
+        SendBackward,
+        SendToBack,
+        // Puts an SVG file's picture on the open diagram.
+        InsertPicture,
         OpenSettings,
         OpenSample,
         OpenAbout,
@@ -164,6 +172,9 @@ pub struct ConnectAs {
     pub source: Id,
     pub target: Id,
     pub start: umlcraft_model::Point,
+    /// Where the line was dropped: on a sequence diagram's frame, the side the message goes
+    /// out to or comes in from.
+    pub end: umlcraft_model::Point,
 }
 
 /// Timing diagrams: puts `lifeline` into state `state` from `tick` on (with `continuous` the
@@ -292,6 +303,8 @@ pub struct TreeCommand {
 pub enum TreeCommandKind {
     New(NewItem),
     Open,
+    // Shows a package's classes on the open diagram, arranged.
+    ShowContents,
     Rename,
     Delete,
 }
@@ -341,6 +354,11 @@ fn main() {
             key(cx, "secondary-shift-v", PasteAsReference, Some("Canvas")),
             key(cx, "escape", Cancel, Some("Canvas")),
             key(cx, "secondary-g", WrapInFragment, Some("Canvas")),
+            // As in PowerPoint and most drawing programs.
+            key(cx, "secondary-shift-]", BringToFront, Some("Canvas")),
+            key(cx, "secondary-]", BringForward, Some("Canvas")),
+            key(cx, "secondary-[", SendBackward, Some("Canvas")),
+            key(cx, "secondary-shift-[", SendToBack, Some("Canvas")),
             key(cx, "insert", AddSubtopic, Some("Canvas")),
             key(cx, "enter", AddSiblingTopic, Some("Canvas")),
             key(cx, "space", ToggleFold, Some("Canvas")),

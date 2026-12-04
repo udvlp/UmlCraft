@@ -36,9 +36,10 @@ use crate::nsd::NsdView;
 use crate::workspace::{EndChange, NewItem, Workspace};
 use crate::{
     AddAttribute, AddExtensionPoint, AddLiteral, AddOperation, AddSiblingTopic, AddSubtopic,
-    Cancel, ChangeRelationship, ConnectAs, DeleteMember, DeleteSelection, EditTick, LINE_SHAPES,
-    MakeAssociationClass, RemoveFromDiagram, ResetLabels, ResetLineEnds, SelectAll,
-    SetAssociationEnd, SetLineShape, SetMemberType, SetSharedStyle, SetTimingState, ToggleFold,
+    BringForward, BringToFront, Cancel, ChangeRelationship, ConnectAs, DeleteMember,
+    DeleteSelection, EditTick, LINE_SHAPES, MakeAssociationClass, RemoveFromDiagram, ResetLabels,
+    ResetLineEnds, SelectAll, SendBackward, SendToBack, SetAssociationEnd, SetLineShape,
+    SetMemberType, SetSharedStyle, SetTimingState, ToggleFold,
 };
 
 const MIN_ZOOM: f32 = 0.25;
@@ -98,6 +99,15 @@ fn snap(v: f32) -> f32 {
 
 fn snap_point(p: MPoint) -> MPoint {
     MPoint::new(snap(p.x), snap(p.y))
+}
+
+/// The pan along one axis that keeps content from `lo` to `hi` (logical) in a view `view`
+/// pixels long at `zoom`: at least a quarter of the view, or all of the content if it is
+/// shorter, stays inside the view.
+fn keep_axis(pan: f32, zoom: f32, view: f32, lo: f32, hi: f32) -> f32 {
+    let keep = ((hi - lo) * zoom).clamp(0.0, view / 4.0);
+    let (least, most) = (keep - hi * zoom, view - keep - lo * zoom);
+    if least <= most { pan.clamp(least, most) } else { pan }
 }
 
 /// One end of an association as the context menu shows it.
@@ -559,6 +569,7 @@ struct Offer {
     source: Id,
     target: Id,
     start: MPoint,
+    end: MPoint,
     tools: Vec<EdgeTool>,
     position: Point<Pixels>,
     menu: Option<(Entity<PopupMenu>, Subscription)>,
@@ -621,6 +632,8 @@ pub struct DiagramCanvas {
     _structogram_watch: Option<Subscription>,
     /// Where the parts of the timing diagram shown are, measured as the scene was.
     timing: Option<Rc<TimingLayout>>,
+    /// The pictures of the diagram shown, rasterized at the size drawn.
+    images: Rc<std::cell::RefCell<crate::images::Images>>,
 }
 
 /// Space between the canvas's corner and a structogram, at 100 % and when fitted.
@@ -751,6 +764,7 @@ impl DiagramCanvas {
             structogram: None,
             _structogram_watch: None,
             timing: None,
+            images: Rc::default(),
         }
     }
 
@@ -809,7 +823,7 @@ impl DiagramCanvas {
     /// Zooms by `factor`, keeping the center of the canvas fixed.
     pub fn zoom_by(&mut self, factor: f32, cx: &mut Context<Self>) {
         let center = self.view_area().center() + self.bounds.get().origin;
-        self.zoom_at(center, factor);
+        self.zoom_at(center, factor, cx);
         cx.notify();
     }
 
@@ -836,6 +850,11 @@ impl DiagramCanvas {
         cx.notify();
     }
 
+    /// The middle of the view, in diagram units.
+    pub fn view_center(&self) -> MPoint {
+        snap_point(self.to_logical(self.view_area().center() + self.bounds.get().origin))
+    }
+
     /// Where a paste lands: under the pointer if it is over the canvas, else the view center.
     pub fn paste_position(&self, window: &Window) -> MPoint {
         let mouse = window.mouse_position();
@@ -845,11 +864,31 @@ impl DiagramCanvas {
         snap_point(self.to_logical(self.view_area().center() + self.bounds.get().origin))
     }
 
-    fn zoom_at(&mut self, screen: Point<Pixels>, factor: f32) {
+    fn zoom_at(&mut self, screen: Point<Pixels>, factor: f32, cx: &App) {
         let anchor = self.to_logical(screen);
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
         let local = self.local(screen);
         self.pan = MPoint::new(local.x - anchor.x * self.zoom, local.y - anchor.y * self.zoom);
+        self.keep_in_view(cx);
+    }
+
+    /// Keeps the diagram in view: scrolling and panning stop where a quarter of the view,
+    /// or all of the diagram if it is smaller, still shows it, so that it cannot get lost.
+    fn keep_in_view(&mut self, cx: &App) {
+        let area = self.view_area();
+        let (w, h) = (f32::from(area.size.width), f32::from(area.size.height));
+        let structogram = self.shown_structogram().map(|e| {
+            let (width, height) = e.read(cx).size();
+            Rect::new(0.0, 0.0, width, height)
+        });
+        let Some(content) = structogram.or_else(|| self.scene.bounds()) else { return };
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.pan = MPoint::new(
+            keep_axis(self.pan.x, self.zoom, w, content.x, content.right()),
+            keep_axis(self.pan.y, self.zoom, h, content.y, content.bottom()),
+        );
     }
 
     fn local(&self, screen: Point<Pixels>) -> MPoint {
@@ -1316,7 +1355,7 @@ impl DiagramCanvas {
             ) => {
                 self.drag = None;
                 if let Some(lifeline) = self.connect_target(edge_tool, p, cx) {
-                    self.finish_connect(edge_tool, lifeline, lifeline, p, cx);
+                    self.finish_connect(edge_tool, lifeline, lifeline, p, p, cx);
                 }
             }
             Tool::Edge(edge_tool) => {
@@ -1324,7 +1363,7 @@ impl DiagramCanvas {
                     // Second click of click-click mode; a second click on the source makes a loop.
                     (Some(Drag::Connect { source, start, .. }), Some(target)) => {
                         self.drag = None;
-                        self.finish_connect(edge_tool, source, target, start, cx);
+                        self.finish_connect(edge_tool, source, target, start, p, cx);
                     }
                     (_, Some(source)) => {
                         self.drag = Some(Drag::Connect { source, start: p, current: p });
@@ -1777,6 +1816,7 @@ impl DiagramCanvas {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
+        let end = self.to_logical(position);
         let tools = {
             let ws = self.workspace.read(cx);
             let model = ws.doc.model();
@@ -1792,9 +1832,10 @@ impl DiagramCanvas {
         };
         match tools[..] {
             [] => {}
-            [only] => self.finish_connect(only, source, target, start, cx),
+            [only] => self.finish_connect(only, source, target, start, end, cx),
             _ => {
-                self.offer = Some(Offer { source, target, start, tools, position, menu: None });
+                let menu = None;
+                self.offer = Some(Offer { source, target, start, end, tools, position, menu });
                 cx.notify();
             }
         }
@@ -1805,7 +1846,7 @@ impl DiagramCanvas {
         let focus = self.focus_handle.clone();
         let offer = self.offer.as_mut()?;
         if offer.menu.is_none() {
-            let (source, target, start) = (offer.source, offer.target, offer.start);
+            let (source, target, start, end) = (offer.source, offer.target, offer.start, offer.end);
             let tools = offer.tools.clone();
             let menu = PopupMenu::build(window, cx, move |menu, _, _| {
                 tools
@@ -1813,7 +1854,7 @@ impl DiagramCanvas {
                     .fold(menu, |menu, &tool| {
                         let label = crate::ribbon::tool_label(Tool::Edge(tool));
                         let icon = crate::shell::icon(crate::icons::tool_icon(Tool::Edge(tool)));
-                        let action = Box::new(ConnectAs { tool, source, target, start });
+                        let action = Box::new(ConnectAs { tool, source, target, start, end });
                         menu.menu_with_icon(label, icon, action)
                     })
                     .action_context(focus)
@@ -1848,12 +1889,13 @@ impl DiagramCanvas {
         source: Id,
         target: Id,
         start: MPoint,
+        end: MPoint,
         cx: &mut Context<Self>,
     ) {
         let slot = self.scene.sequence.as_ref().and_then(|l| l.slot_at(start.y));
         self.workspace.update(cx, |ws, cx| {
             if tool.message_sort().is_some() {
-                ws.connect_message(tool, source, target, slot);
+                ws.connect_message(tool, source, target, slot, Some(end.x));
             } else {
                 ws.connect(tool, source, target);
             }
@@ -2160,6 +2202,16 @@ impl DiagramCanvas {
         if labeled || routed {
             menu = menu.separator();
         }
+        if !nothing {
+            menu = menu
+                .submenu(t!("menu.order"), window, cx, |menu, _, _| {
+                    menu.menu(t!("menu.bring_to_front"), Box::new(BringToFront))
+                        .menu(t!("menu.bring_forward"), Box::new(BringForward))
+                        .menu(t!("menu.send_backward"), Box::new(SendBackward))
+                        .menu(t!("menu.send_to_back"), Box::new(SendToBack))
+                })
+                .separator();
+        }
         menu.menu_with_disabled(t!("menu.delete"), Box::new(DeleteSelection), nothing)
             .menu_with_disabled(
                 t!("menu.remove_from_diagram"),
@@ -2280,6 +2332,9 @@ impl DiagramCanvas {
                 *last = position;
             }
         }
+        if matches!(self.drag, Some(Drag::Pan { .. } | Drag::RightPan { panning: true, .. })) {
+            self.keep_in_view(cx);
+        }
         cx.notify();
     }
 
@@ -2373,7 +2428,7 @@ impl DiagramCanvas {
                 };
                 match (tool, target) {
                     (Tool::Edge(edge_tool), Some(target)) if target != source => {
-                        self.finish_connect(edge_tool, source, target, start, cx);
+                        self.finish_connect(edge_tool, source, target, start, p, cx);
                     }
                     // Released on the source: wait for the second click.
                     (Tool::Edge(_), Some(_)) => {
@@ -2458,12 +2513,13 @@ impl DiagramCanvas {
         let delta = ev.delta.pixel_delta(px(16.0));
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if ev.modifiers.control {
-            self.zoom_at(ev.position, (1.0 + dy * 0.002).clamp(0.5, 2.0));
+            self.zoom_at(ev.position, (1.0 + dy * 0.002).clamp(0.5, 2.0), cx);
         } else if ev.modifiers.shift {
             self.pan = self.pan.offset(dy, dx);
         } else {
             self.pan = self.pan.offset(dx, dy);
         }
+        self.keep_in_view(cx);
         cx.notify();
     }
 
@@ -2471,7 +2527,7 @@ impl DiagramCanvas {
     fn on_pinch(&mut self, ev: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
         if ev.delta != 0.0 {
             self.hover = None;
-            self.zoom_at(ev.position, (1.0 + ev.delta).clamp(0.5, 2.0));
+            self.zoom_at(ev.position, (1.0 + ev.delta).clamp(0.5, 2.0), cx);
             cx.notify();
         }
     }
@@ -2484,6 +2540,34 @@ impl DiagramCanvas {
         let at = snap_point(self.to_logical(window.mouse_position()));
         let id = dragged.id;
         self.update_workspace(cx, |ws| ws.show_element(id, at));
+    }
+
+    /// SVG files dropped on a diagram become pictures where they were dropped, each a little
+    /// below and right of the one before.
+    fn on_drop_files(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.shown_diagram.is_none() || self.shown_structogram().is_some() {
+            return;
+        }
+        let at = snap_point(self.to_logical(window.mouse_position()));
+        let paths = paths.paths().to_vec();
+        self.update_workspace(cx, |ws| {
+            let mut offset = 0.0;
+            let mut added = Vec::new();
+            for path in &paths {
+                if ws.add_picture(path, at.offset(offset, offset)) {
+                    added.extend(ws.selection.iter().copied());
+                    offset += 20.0;
+                }
+            }
+            if !added.is_empty() {
+                ws.select(added);
+            }
+        });
     }
 
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
@@ -2556,11 +2640,20 @@ impl DiagramCanvas {
         let (text, multi_line) = match e.kind() {
             ElementKind::Comment(c) => (c.body.clone(), true),
             ElementKind::InteractionOperand(o) => (o.guard.clone(), false),
+            // A call and the reply answering it share the return value.
             ElementKind::Message(m) if m.sort == umlcraft_model::MessageSort::Reply => {
-                (m.return_value.clone(), false)
+                (umlcraft_notation::sequence_edit::return_value(model, element), false)
             }
-            ElementKind::Message(m) if m.arguments.is_empty() => (e.name().to_owned(), false),
-            ElementKind::Message(m) => (format!("{}({})", e.name(), m.arguments), false),
+            ElementKind::Message(m) => {
+                let call = if m.arguments.is_empty() {
+                    e.name().to_owned()
+                } else {
+                    format!("{}({})", e.name(), m.arguments)
+                };
+                let value = umlcraft_notation::sequence_edit::return_value(model, element);
+                let text = if value.is_empty() { call } else { format!("{call} : {value}") };
+                (text, false)
+            }
             // A state's row `trigger [guard] / effect`, read back by `apply_text`.
             ElementKind::InternalTransition(t) => (t.label(), false),
             // A transition's label as drawn: a name it may have, then `trigger [guard] / effect`.
@@ -2885,7 +2978,7 @@ impl DiagramCanvas {
             }))
             .on_action(cx.listener(|this, a: &ConnectAs, _, cx| {
                 this.offer = None;
-                this.finish_connect(a.tool, a.source, a.target, a.start, cx);
+                this.finish_connect(a.tool, a.source, a.target, a.start, a.end, cx);
             }))
             .on_action(cx.listener(|this, a: &ChangeRelationship, _, cx| {
                 this.update_workspace(cx, |ws| ws.change_relationship(a.edge, a.tool));
@@ -3073,6 +3166,7 @@ struct Painter<'a> {
     edge_line: Option<Hsla>,
     /// Members show their visibility in UmlCraft's own column.
     column: bool,
+    images: &'a mut crate::images::Images,
 }
 
 pub(crate) fn hsla(c: Color) -> Hsla {
@@ -3353,6 +3447,10 @@ impl Painter<'_> {
         for primitive in draw::figure(node) {
             self.primitive(&primitive);
         }
+        if let Figure::Image { svg } = &node.figure {
+            let bounds = self.t.rect(node.rect);
+            self.images.paint(node.id, svg, bounds, self.window, self.cx);
+        }
         self.edge_line = None;
         // The rows' own colors keep their contrast to the node's own fill.
         if !draw::rows_on_backdrop(node) {
@@ -3626,6 +3724,7 @@ impl Render for DiagramCanvas {
         let (pan, zoom, drag) = (self.pan, self.zoom, self.drag.clone());
         let column = self.display.visibility_column;
         let corner = self.corner_radius;
+        let images = self.images.clone();
         // The row under the editor is hidden; a new member's empty row covers none.
         let editing_element =
             self.editing.as_ref().filter(|e| e.new_member.is_none()).map(|e| e.element);
@@ -3710,7 +3809,8 @@ impl Render for DiagramCanvas {
             )
             .on_scroll(cx.listener(Self::on_scroll))
             .on_pinch(cx.listener(Self::on_pinch))
-            .on_drop(cx.listener(Self::on_drop));
+            .on_drop(cx.listener(Self::on_drop))
+            .on_drop(cx.listener(Self::on_drop_files));
         // A structogram's commands go to its editor, a diagram's to the canvas.
         let element = match &structogram {
             Some(editor) => crate::nsd::bind_actions(element.key_context("NsdView"), editor),
@@ -3745,6 +3845,7 @@ impl Render for DiagramCanvas {
                         let t = Transform { origin: bounds.origin, pan, zoom };
                         window.with_content_mask(Some(ContentMask { bounds }), |window| {
                             let accent = colors.selection;
+                            let mut images = images.borrow_mut();
                             let mut p = Painter {
                                 t,
                                 c: colors,
@@ -3754,6 +3855,7 @@ impl Render for DiagramCanvas {
                                 node_fill: None,
                                 edge_line: None,
                                 column,
+                                images: &mut images,
                             };
                             p.grid(bounds, corner);
                             if let Some(editor) = &structogram {
@@ -3768,6 +3870,7 @@ impl Render for DiagramCanvas {
                             for node in &scene.nodes {
                                 p.node(node, editing_element);
                             }
+                            p.images.end_frame(p.window);
                             for node in scene.nodes.iter().filter(|n| draw::rows_on_backdrop(n)) {
                                 p.rows_on_backdrop(node, editing_element);
                             }
@@ -3969,8 +4072,20 @@ mod tests {
     use umlcraft_model::sample::order_system;
     use umlcraft_notation::scene::{self, ApproxMeasure, Preview};
 
-    use super::{cardinality_choices, lane_order, lane_room, lanes_of};
+    use super::{cardinality_choices, keep_axis, lane_order, lane_room, lanes_of};
     use crate::workspace::Workspace;
+
+    #[test]
+    fn scrolling_keeps_part_of_the_diagram_in_view() {
+        // A diagram from 0 to 400 at 100 % in a view 800 wide: free in between.
+        assert_eq!(keep_axis(100.0, 1.0, 800.0, 0.0, 400.0), 100.0);
+        // Scrolled far off to the left or right, a quarter of the view still shows it.
+        assert_eq!(keep_axis(-5000.0, 1.0, 800.0, 0.0, 400.0), -200.0);
+        assert_eq!(keep_axis(5000.0, 1.0, 800.0, 0.0, 400.0), 600.0);
+        // A small one stays wholly in view.
+        assert_eq!(keep_axis(-5000.0, 0.25, 800.0, 0.0, 400.0), 0.0);
+        assert_eq!(keep_axis(5000.0, 0.25, 800.0, 0.0, 400.0), 700.0);
+    }
 
     #[test]
     fn ratios_offer_the_shown_letter_besides_1_n_and_m() {

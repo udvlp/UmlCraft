@@ -189,6 +189,16 @@ impl Presentation {
         }
     }
 
+    /// A picture: the SVG document `svg` drawn into `bounds`.
+    pub fn image(bounds: Rect, svg: String) -> Self {
+        Self {
+            id: Id::generate(),
+            element: None,
+            shape: Shape::Image { bounds, svg },
+            style: Style::default(),
+        }
+    }
+
     /// A free line from `from` to `to`, solid and without arrowheads.
     pub fn line(from: Point, to: Point) -> Self {
         Self {
@@ -205,6 +215,7 @@ impl Presentation {
             Shape::Node { bounds, .. }
             | Shape::Fragment { bounds, .. }
             | Shape::Text { bounds, .. }
+            | Shape::Image { bounds, .. }
             | Shape::Topic { bounds, .. } => Some(bounds),
             Shape::Lifeline { head, .. } => Some(head),
             Shape::Edge { .. }
@@ -234,6 +245,7 @@ impl Presentation {
             | Shape::Fragment { .. }
             | Shape::Arrow { .. }
             | Shape::Text { .. }
+            | Shape::Image { .. }
             | Shape::Topic { .. }
             | Shape::Line { .. }
             | Shape::TimingMessage { .. }
@@ -292,7 +304,9 @@ impl Presentation {
                 numbers(&[Some(*y), *end_y, *gate_x, *loop_x]) && labels(l)
             }
             Shape::Arrow { ratio, labels: l, .. } => ratio.is_finite() && labels(l),
-            Shape::Text { bounds, .. } | Shape::Topic { bounds, .. } => rect(bounds),
+            Shape::Text { bounds, .. }
+            | Shape::Image { bounds, .. }
+            | Shape::Topic { bounds, .. } => rect(bounds),
             Shape::Line { from, to, .. } => point(from) && point(to),
             Shape::TimingMessage { send, receive, labels: l, .. } => {
                 numbers(&[Some(*send), Some(*receive)]) && labels(l)
@@ -399,6 +413,9 @@ pub enum Shape {
     /// A text of its own on the diagram, not tied to a model element (Astah's free text). It
     /// starts 10 right of the box's left edge, its first baseline 17 below the top.
     Text { bounds: Rect, text: String },
+    /// A picture of its own on the diagram, not tied to a model element: an SVG document,
+    /// kept as its text and drawn stretched to `bounds`.
+    Image { bounds: Rect, svg: String },
     /// Mind maps: a topic branching off the topic presentation `parent`. The central topic
     /// and floating topics have none; where the others stand follows from the tree
     /// (`umlcraft_notation::mindmap::tidy`). Siblings are ordered as in the view.

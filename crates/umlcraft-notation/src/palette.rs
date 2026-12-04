@@ -940,8 +940,15 @@ impl EdgeTool {
     pub fn accepts(self, source: &ElementKind, target: &ElementKind, same: bool) -> bool {
         use ElementKind as K;
         match self {
+            // From or to a sequence diagram's frame: a found or lost message.
             Self::Message | Self::AsyncMessage | Self::Reply => {
-                matches!((source, target), (K::Lifeline(_), K::Lifeline(_)))
+                let frame = |k: &ElementKind| matches!(k, K::Diagram(p) if p.diagram == DiagramKind::Sequence);
+                match (source, target) {
+                    (K::Lifeline(_), K::Lifeline(_)) => true,
+                    (K::Lifeline(_), t) => frame(t),
+                    (s, K::Lifeline(_)) => frame(s),
+                    _ => false,
+                }
             }
             // Found and lost messages have one lifeline: they are drawn from it to itself.
             Self::FoundMessage | Self::LostMessage => {
@@ -1417,6 +1424,89 @@ pub fn show_element(tx: &mut Tx<'_>, diagram: Id, element: Id, origin: Point) ->
         sequence_edit::tidy(tx, diagram)?;
     }
     Ok(node)
+}
+
+/// Shows the classifiers `container` (a package or the model) holds directly that `diagram`
+/// can show and does not show yet, side by side from `origin`, with their relationships to one
+/// another and to what the diagram shows. Returns the new nodes, to be arranged.
+pub fn show_contents(
+    tx: &mut Tx<'_>,
+    diagram: Id,
+    container: Id,
+    origin: Point,
+) -> Result<Vec<Id>> {
+    let model = tx.model();
+    let kind =
+        model.element(diagram)?.kind().as_diagram().ok_or(ModelError::NotADiagram(diagram))?;
+    let view = model.view_of(diagram)?;
+    let missing: Vec<Id> = model
+        .children(container)
+        .iter()
+        .copied()
+        .filter(|&c| {
+            model.get(c).is_some_and(|e| e.kind().is_classifier() && can_show(kind, e.kind()))
+                && view.presentations_of(c).next().is_none()
+        })
+        .collect();
+    let mut nodes = Vec::new();
+    let mut x = origin.x;
+    for element in missing {
+        let node = show_element(tx, diagram, element, Point::new(x, origin.y))?;
+        x += tx
+            .model()
+            .view_of(diagram)?
+            .get(node)
+            .and_then(|p| p.bounds())
+            .map_or(0.0, |b| b.width)
+            + 40.0;
+        nodes.push(node);
+    }
+    Ok(nodes)
+}
+
+/// A class drawn anew and named like one that exists, for instance one imported from source
+/// code, stands for that one: while `element` is still empty (no members, nothing refers to it,
+/// no documentation, shown once and only on `diagram`) and exactly one other class, interface,
+/// enumeration or data type of its kind bears its name and is not shown on `diagram` yet,
+/// `element` is deleted and the other one shown in its place, with its relationships to what
+/// the diagram shows. Returns the node that now shows the existing classifier, if it did.
+pub fn adopt_existing(tx: &mut Tx<'_>, diagram: Id, element: Id) -> Result<Option<Id>> {
+    let model = tx.model();
+    let Some(e) = model.get(element) else { return Ok(None) };
+    let name = e.name().trim().to_owned();
+    if name.is_empty()
+        || !is_class_like(e.kind())
+        || !model.children(element).is_empty()
+        || !e.data().documentation.trim().is_empty()
+        || !model.referrers(element).is_empty()
+    {
+        return Ok(None);
+    }
+    let shown: Vec<(Id, Id)> = model
+        .views()
+        .flat_map(|(d, v)| v.presentations_of(element).map(move |p| (d, p.id)))
+        .collect();
+    let [(on, presentation)] = shown[..] else { return Ok(None) };
+    if on != diagram {
+        return Ok(None);
+    }
+    let view = model.view_of(diagram)?;
+    let kind = std::mem::discriminant(e.kind());
+    let others: Vec<Id> = model
+        .elements()
+        .filter(|o| {
+            o.id() != element
+                && std::mem::discriminant(o.kind()) == kind
+                && o.name().trim() == name
+                && view.presentations_of(o.id()).next().is_none()
+        })
+        .map(|o| o.id())
+        .take(2)
+        .collect();
+    let [other] = others[..] else { return Ok(None) };
+    let Some(bounds) = view.get(presentation).and_then(|p| p.bounds()) else { return Ok(None) };
+    tx.delete(element)?;
+    show_element(tx, diagram, other, bounds.origin()).map(Some)
 }
 
 /// Whether nodes of this kind contain other nodes drawn inside them: the same kinds whose
@@ -1947,9 +2037,35 @@ pub fn connect_message(
     target: Id,
     slot: Option<Slot>,
 ) -> Result<Id> {
+    connect_message_toward(tx, diagram, tool, source, target, slot, None)
+}
+
+/// [`connect_message`], where one end may also be the diagram's frame: a message from the
+/// frame comes in as a found message, one to it goes out as a lost message, with its open end
+/// on the frame's border, on the side of `toward` (where the line was dropped), else on the
+/// side nearer to the lifeline.
+pub fn connect_message_toward(
+    tx: &mut Tx<'_>,
+    diagram: Id,
+    tool: EdgeTool,
+    source: Id,
+    target: Id,
+    slot: Option<Slot>,
+    toward: Option<f32>,
+) -> Result<Id> {
     let model = tx.model();
     let view = model.view_of(diagram)?;
     let (source, target) = (lifeline_of(model, view, source), lifeline_of(model, view, target));
+    let is_frame = |p: Id| view.get(p).is_some_and(|pr| pr.element == Some(diagram));
+    match (is_frame(source), is_frame(target)) {
+        (false, true) => {
+            return gate_message(tx, diagram, tool, source, MessageGate::Lost, slot, toward);
+        }
+        (true, false) => {
+            return gate_message(tx, diagram, tool, target, MessageGate::Found, slot, toward);
+        }
+        _ => {}
+    }
     let (s, t) = (element_of(view, source)?, element_of(view, target)?);
     let (sk, tk) = (model.element(s)?.kind(), model.element(t)?.kind());
     let kind = tool
@@ -1965,6 +2081,53 @@ pub fn connect_message(
     }
     let message = tx.create_at(owner, index, ElementData::new("", kind))?;
     sequence_edit::add_message(tx, diagram, message, source, target, y)
+}
+
+/// A found or lost message (`gate`) of `tool`'s sort on the lifeline presentation `lane`,
+/// with its open end on the frame's border, on the side of `toward` if given.
+fn gate_message(
+    tx: &mut Tx<'_>,
+    diagram: Id,
+    tool: EdgeTool,
+    lane: Id,
+    gate: MessageGate,
+    slot: Option<Slot>,
+    toward: Option<f32>,
+) -> Result<Id> {
+    let model = tx.model();
+    let view = model.view_of(diagram)?;
+    let lifeline = element_of(view, lane)?;
+    let (lk, fk) = (model.element(lifeline)?.kind(), model.element(diagram)?.kind());
+    let (from, to) = if gate == MessageGate::Lost { (lk, fk) } else { (fk, lk) };
+    let sort = tool
+        .message_sort()
+        .filter(|_| matches!(tool, EdgeTool::Message | EdgeTool::AsyncMessage | EdgeTool::Reply))
+        .filter(|_| tool.accepts(from, to, false))
+        .ok_or_else(|| cannot_connect(tool, from, to))?;
+    let mut kind = ElementKind::message(sort, lifeline, lifeline);
+    if let ElementKind::Message(p) = &mut kind {
+        p.gate = gate;
+    }
+    let y = slot.map_or_else(|| sequence_edit::next_y(model, diagram), |s| s.y);
+    let (owner, index) = slot_or_end(model, diagram, slot)?;
+    if slot.is_none() && gate == MessageGate::Lost && sort != MessageSort::Reply {
+        sequence_edit::continue_open_bar(tx, diagram, lane, y)?;
+    }
+    let message = tx.create_at(owner, index, ElementData::new("", kind))?;
+    let presentation = sequence_edit::add_message(tx, diagram, message, lane, lane, y)?;
+    // On the frame's border, as it is now that the message is in.
+    let view = tx.model().view_of(diagram)?;
+    let frame = view.presentations().iter().find(|p| p.element == Some(diagram));
+    let center = match view.get(lane).map(|p| &p.shape) {
+        Some(Shape::Lifeline { head, .. }) => head.center().x,
+        _ => return Ok(presentation),
+    };
+    if let Some(frame) = frame.and_then(|f| f.bounds()) {
+        let left = toward.map_or(center - frame.x < frame.right() - center, |x| x < center);
+        let x = if left { frame.x } else { frame.right() };
+        sequence_edit::set_gate(tx, diagram, presentation, x)?;
+    }
+    Ok(presentation)
 }
 
 /// The lifeline an activation bar `presentation` lies on, else `presentation` itself.
@@ -2281,6 +2444,99 @@ mod tests {
     use super::*;
     use umlcraft_model::Shape;
     use umlcraft_model::sample::order_system;
+
+    #[test]
+    fn a_package_shows_its_classes_with_their_relationships_arranged() {
+        let (mut doc, ids) = order_system();
+        let d = doc
+            .edit("diagram", |tx| {
+                tx.create(
+                    ids.domain,
+                    ElementData::new("all", ElementKind::diagram(DiagramKind::Class)),
+                )
+            })
+            .unwrap();
+        let measure = crate::scene::ApproxMeasure;
+        let nodes = doc
+            .edit("show", |tx| {
+                let nodes = show_contents(tx, d, ids.domain, Point::new(40.0, 40.0))?;
+                let down = crate::layout::Direction::Down;
+                crate::layout::arrange(tx, d, Some(&nodes), down, &measure)?;
+                Ok(nodes)
+            })
+            .unwrap();
+        let model = doc.model();
+        let view = model.view(d).unwrap();
+        let shown: Vec<Id> = nodes.iter().filter_map(|&n| view.get(n)?.element).collect();
+        for class in [ids.customer, ids.order, ids.premium] {
+            assert!(shown.contains(&class));
+        }
+        // The association and the generalization among them come along.
+        for relationship in [ids.order_customer, ids.premium_generalization] {
+            assert!(view.presentations_of(relationship).next().is_some());
+        }
+        // Arranged: no two boxes overlap.
+        let rects: Vec<Rect> = nodes.iter().filter_map(|&n| view.get(n)?.bounds()).collect();
+        for (i, a) in rects.iter().enumerate() {
+            assert!(rects[i + 1..].iter().all(|b| !a.intersects(b)), "{rects:?}");
+        }
+        model.check().unwrap();
+        // Shown again, nothing is missing.
+        let again = doc
+            .edit("show", |tx| show_contents(tx, d, ids.domain, Point::new(40.0, 400.0)))
+            .unwrap();
+        assert!(again.is_empty());
+    }
+
+    #[test]
+    fn a_new_class_named_like_an_existing_one_shows_that_one() {
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let invoice = doc
+            .edit("import", |tx| {
+                let invoice =
+                    tx.create(ids.domain, ElementData::new("Invoice", ElementKind::class()))?;
+                tx.create(invoice, ElementData::new("total", ElementKind::attribute(None)))?;
+                Ok(invoice)
+            })
+            .unwrap();
+        let at = Point::new(500.0, 400.0);
+        let (fresh, _) =
+            doc.edit("draw", |tx| create_node(tx, d, NodeTool::Class, at, "Class")).unwrap();
+        let node = doc
+            .edit("name", |tx| {
+                tx.update(fresh, |e| e.name = "Invoice".into())?;
+                adopt_existing(tx, d, fresh)
+            })
+            .unwrap()
+            .expect("shows the existing class");
+        let model = doc.model();
+        assert!(model.get(fresh).is_none());
+        let p = model.view(d).unwrap().get(node).unwrap();
+        assert_eq!(p.element, Some(invoice));
+        assert_eq!(p.bounds().unwrap().origin(), at);
+        model.check().unwrap();
+
+        // A class with members of its own, or a name nothing else bears, stays.
+        let (kept, _) =
+            doc.edit("draw", |tx| create_node(tx, d, NodeTool::Class, at, "Class")).unwrap();
+        let adopted = doc
+            .edit("name", |tx| {
+                tx.create(kept, ElementData::new("id", ElementKind::attribute(None)))?;
+                tx.update(kept, |e| e.name = "Customer".into())?;
+                adopt_existing(tx, d, kept)
+            })
+            .unwrap();
+        assert_eq!(adopted, None);
+        let adopted = doc
+            .edit("name", |tx| {
+                tx.update(kept, |e| e.name = "Nothing like it".into())?;
+                adopt_existing(tx, d, kept)
+            })
+            .unwrap();
+        assert_eq!(adopted, None);
+        assert!(doc.model().get(kept).is_some());
+    }
 
     #[test]
     fn an_alt_gets_its_else_once() {

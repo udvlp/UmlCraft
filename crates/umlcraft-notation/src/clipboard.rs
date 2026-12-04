@@ -57,7 +57,7 @@ pub struct Clip {
     pub relationships: Vec<ClipElement>,
     pub nodes: Vec<ClipNode>,
     pub edges: Vec<ClipEdge>,
-    /// Free texts and lines, which show no element and are copied as they are.
+    /// Free texts, pictures and lines, which show no element and are copied as they are.
     pub free: Vec<Presentation>,
     /// The notation of the ER diagram copied from.
     pub notation: Option<ErNotation>,
@@ -67,7 +67,7 @@ impl Clip {
     /// The area the copied nodes, texts and lines cover.
     pub fn bounds(&self) -> Option<Rect> {
         let free = self.free.iter().filter_map(|p| match &p.shape {
-            Shape::Text { bounds, .. } => Some(*bounds),
+            Shape::Text { bounds, .. } | Shape::Image { bounds, .. } => Some(*bounds),
             Shape::Line { from, to, .. } => Some(Rect::from_corners(*from, *to)),
             _ => None,
         });
@@ -75,11 +75,13 @@ impl Clip {
     }
 }
 
-/// `p` moved by `offset`, if it is a free text or line.
+/// `p` moved by `offset`, if it is a free text, picture or line.
 fn moved_free(p: &Presentation, offset: Point) -> Option<Presentation> {
     let mut p = p.clone();
     match &mut p.shape {
-        Shape::Text { bounds, .. } => *bounds = bounds.translate(offset.x, offset.y),
+        Shape::Text { bounds, .. } | Shape::Image { bounds, .. } => {
+            *bounds = bounds.translate(offset.x, offset.y)
+        }
         Shape::Line { from, to, .. } => {
             *from = from.offset(offset.x, offset.y);
             *to = to.offset(offset.x, offset.y);

@@ -41,8 +41,9 @@ Like UML, `umlcraft-model` separates **elements** from **presentations**:
   or operations and stand for a type (with bounds) or a value (with its type, C++'s `int N`),
   optionally with a default and variadic.
 - Every diagram element has a `View` with presentations in z-order. A node has `bounds`; an edge
-  connects two presentations of the same view. Free texts (`Shape::Text`) and free lines
-  (`Shape::Line`, dashed and with arrowheads as chosen) show no element.
+  connects two presentations of the same view. Free texts (`Shape::Text`), free lines
+  (`Shape::Line`, dashed and with arrowheads as chosen) and pictures (`Shape::Image`, an SVG
+  document kept as its text and drawn stretched to its box) show no element.
 - A structogram (`ElementKind::Structogram`) sits where a diagram may (`can_own` as for
   diagrams) and holds its whole `umlcraft_nsd::Diagram` in content form (see
   [Nassi-Shneiderman diagrams](#nassi-shneiderman-diagrams)), with no view. It may name the
@@ -82,7 +83,10 @@ everything is rolled back. `Tx` offers the composite edits:
   diagram, and undoing that, does not shift and reindex the rest of the list per
   presentation. A view counts what hangs on each presentation, so a removal does not look
   through the view for attached edges.
-- `set_bounds`, `bring_to_front` etc. change presentations.
+- `set_bounds`, `bring_to_front` etc. change presentations. `umlcraft_notation::zorder`
+  moves boxes to the front or back, or one step past the next box they overlap; lines stay
+  drawn over all boxes, combined fragments over everything on a sequence diagram, and the
+  diagram's own frame at the back.
 
 `Document::is_dirty` compares the topmost undo step with the save point.
 
@@ -135,7 +139,8 @@ Version 8 adds requirement diagrams with requirements and test cases (see
 [Requirement diagrams](#requirement-diagrams)); its migration does nothing. Version 9 adds
 flowcharts, communication and data flow diagrams (see [Flowcharts](#flowcharts),
 [Communication diagrams](#communication-diagrams) and
-[Data flow diagrams](#data-flow-diagrams)); its migration does nothing either.
+[Data flow diagrams](#data-flow-diagrams)); its migration does nothing either. Version 10
+adds pictures (`Shape::Image`); its migration does nothing.
 Every addition to the schema gets a new version, even one older files need no migration for:
 an older UmlCraft ignores fields it does not know and would drop them on saving, but it
 refuses a file of a newer version. `tests/order-system.ucraft` is the golden file of the
@@ -169,7 +174,10 @@ migrations. Writing serializes from the model's own data without copying it.
   passes over every view, and the model tree is not rebuilt for it (`Workspace::content_edit`).
 - `canvas.rs` paints the scene's primitives (`umlcraft_notation::draw`) and texts with
   `paint_quad`/`PathBuilder`/`shape_line` and handles pan and
-  zoom itself, separately for each diagram. Drag operations (move, resize, rubber band, connect)
+  zoom itself, separately for each diagram. Scrolling and panning stop where a quarter of
+  the view, or all of a smaller diagram, still shows it (`keep_axis`). Pictures are
+  rasterized with GPUI's SVG renderer at the size drawn and kept until their text or that
+  size changes (`images.rs`); SVG files dropped on the canvas become pictures. Drag operations (move, resize, rubber band, connect)
   are shown only as a `Preview` until the mouse is released and are then applied as one undo step.
   A right click selects what it hits and opens the context menu: for an association the
   navigability, aggregation and multiplicity per end, for edges the line style, ends back to
@@ -373,6 +381,9 @@ migrations. Writing serializes from the model's own data without copying it.
   one (`er::fit_pasted`).
 - `palette` defines which tools a diagram type offers, which connections are allowed (e.g.
   realization only from class to interface) and where new elements land in the ownership tree.
+  `show_contents` shows a package's classifiers the diagram lacks (the app arranges them
+  afterwards); `adopt_existing` replaces a class just drawn, still empty, by the one existing
+  classifier of its kind and name that the diagram does not show yet.
 - `sequence` draws sequence diagrams, `sequence_edit` edits them (see below).
 - `draw` turns a scene's figures and end markers into a few primitives (polyline, polygon,
   ellipse, frame, curve) with color roles (`Paint`) and says where text baselines go. The canvas paints
@@ -404,7 +415,9 @@ export to `.asta` and back without change:
 - A message is `Shape::Message`: the two lifeline presentations, the height where it leaves the
   sender and, for messages to self and messages that branch off another one, where it arrives.
   Found and lost messages keep the x of their open end (`gate_x`); on the frame's border it is a
-  gate without a dot. The ends meet the bars at those heights.
+  gate without a dot. The ends meet the bars at those heights. A message drawn to or from the
+  frame becomes a lost or found message on the frame's border (`connect_message_toward`); a
+  lost reply goes out where the found message it answers came in.
 - A combined fragment is `Shape::Fragment` with its bounds, the offsets of the operand
   separators and hand-placed guard offsets; an interaction use is a node presentation.
 - State invariants and terminations (`ElementKind::StateInvariant`, `Termination`) name their
@@ -419,8 +432,12 @@ export to `.asta` and back without change:
   create them, `add_mark` and `add_constraint` show existing ones.
 - Message numbers ("2.1") are not stored: a message sent from a bar is numbered below the call
   that started the bar; messages leaving the same point branch ("-A", "-B"). A reply's return
-  value is shown after the call it answers. Both can be switched off per diagram
-  (`DiagramProps::hide_message_numbers`, `hide_return_values`).
+  value is shown after the call it answers, and a reply without a name reads as the value.
+  A call and the reply that answers it (the one leaving the bar the call started,
+  `sequence_edit::call_and_reply`) share one value: the reply keeps it, a call without a reply
+  its own, and editing it on either (in place as `name(arguments) : value`, or in the
+  properties panel) changes both (`sequence_edit::set_return_value`). Both can be switched off
+  per diagram (`DiagramProps::hide_message_numbers`, `hide_return_values`).
 
 The interaction's order follows the drawing: `sequence_edit::tidy`, run after every edit of a
 sequence diagram, grows bars to end 20 below what lies in them and lifelines to reach 30 below
@@ -439,7 +456,8 @@ a sender's bar continues that bar instead of starting one, and a further call to
 receiver goes 20 below the bar the last one started there (`clear_of_calls`). A message drawn
 below everything from a lifeline whose call is not answered yet continues that call's bar
 (`continue_open_bar`), and a new operand moves what lies below its fragment down
-(`make_room`). Dragging a
+(`make_room`). Deleting a bar deletes the messages that start, leave or reach it and,
+through its calls, the bars they started (`with_bar_messages`). Dragging a
 message moves it with the bar it starts and everything sent from that bar (`move_item`); the
 sender's bar it leaves shrinks to what is still in it (`shrink_bar`), the only time a bar gets
 shorter. A message's label can be dragged on its own

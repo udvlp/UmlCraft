@@ -587,8 +587,9 @@ fn diagram_contents(model: &Model) -> Contents {
                     format!("{}: text {text:?} at {:.0},{:.0}", d.name(), bounds.x, bounds.y)
                 }
                 Shape::Topic { text, .. } => format!("{}: topic {text:?}", d.name()),
-                // Timing diagrams are not exported, so none comes back.
-                Shape::TimingMessage { .. }
+                // Timing diagrams and pictures are not exported, so none comes back.
+                Shape::Image { .. }
+                | Shape::TimingMessage { .. }
                 | Shape::TimingSpan { .. }
                 | Shape::TimingMark { .. } => {
                     continue;

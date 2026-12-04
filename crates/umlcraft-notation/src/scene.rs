@@ -521,6 +521,10 @@ pub enum Figure {
     },
     /// A free text: only its rows are drawn.
     Text,
+    /// A picture: the SVG document `svg` drawn stretched to the node.
+    Image {
+        svg: String,
+    },
     /// ER diagrams: an entity, a rectangle; a weak one has a second frame inside, an
     /// associative one a rhombus.
     ErEntity {
@@ -2083,6 +2087,7 @@ fn layout_node(
     let composite = kind == Some(DiagramKind::CompositeStructure);
     let (rect, figure, rows) = match (element, &p.shape) {
         (_, Shape::Text { text, .. }) => layout_text(text, &p.style, bounds, measure),
+        (_, Shape::Image { svg, .. }) => (bounds, Figure::Image { svg: svg.clone() }, Vec::new()),
         (Some(e), Shape::Node { .. }) if e.kind().is_data_flow_node() => {
             crate::dfd::layout(e, &p.style, bounds, dfd, measure)
         }

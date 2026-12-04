@@ -132,6 +132,8 @@ pub struct Export {
     layout: String,
     /// Structograms left out: Astah has none.
     structograms: usize,
+    /// Pictures left out: Astah's API cannot put them on a diagram.
+    images: usize,
 }
 
 impl Export {
@@ -140,7 +142,12 @@ impl Export {
         let (model, structograms) = without_structograms(model);
         let layout = serde_json::to_string(&layout::layout(&model, &ApproxMeasure))
             .expect("layout serialization cannot fail");
-        Self { project: umlcraft_format::to_string(&model), layout, structograms }
+        let images = model
+            .views()
+            .flat_map(|(_, v)| v.presentations())
+            .filter(|p| matches!(p.shape, umlcraft_model::Shape::Image { .. }))
+            .count();
+        Self { project: umlcraft_format::to_string(&model), layout, structograms, images }
     }
 
     /// Builds the Astah project and writes it to `target`, replacing what is there.
@@ -190,6 +197,9 @@ impl Export {
         };
         if self.structograms > 0 {
             result.dropped.insert("structogram".to_owned(), self.structograms);
+        }
+        if self.images > 0 {
+            result.dropped.insert("image".to_owned(), self.images);
         }
         if report.is_none() || !output.status.success() {
             let mut text = String::from_utf8_lossy(&output.stderr).into_owned();

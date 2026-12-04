@@ -162,6 +162,17 @@ pub fn split_call(text: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// Splits a call's label as typed, `name(arguments) : value`, into the call and the return
+/// value after it, if one is given.
+pub fn split_return(text: &str) -> (&str, Option<&str>) {
+    let text = text.trim();
+    let after = text.rfind(')').map_or(0, |i| i + 1);
+    match text[after..].find(':') {
+        Some(i) => (text[..after + i].trim_end(), Some(text[after + i + 1..].trim())),
+        None => (text, None),
+    }
+}
+
 /// The label of a message: `name(arguments)` for calls, the return value for replies.
 pub fn message_text(model: &Model, message: Id) -> String {
     let (stereotype, text) = message_parts(model, message, &Style::default(), true, false);
@@ -1126,22 +1137,35 @@ fn end(m: &Msg) -> f32 {
     m.end_y.unwrap_or(m.y)
 }
 
-/// The return values of replies, by the call they answer: the one that started the bar the
-/// reply leaves.
+/// The return values shown, by message presentation: a call and the reply that answers it
+/// (the one leaving the bar the call started) show the same value, the reply's or else the
+/// call's own; a call without a reply shows its own.
 fn returns(model: &Model, messages: &[Msg], lanes: &HashMap<Id, LaneState>) -> HashMap<Id, String> {
+    let own = |m: &Msg| match m.element.and_then(|e| model.get(e)).map(|e| e.kind()) {
+        Some(ElementKind::Message(p)) if !p.return_value.trim().is_empty() => {
+            Some(p.return_value.clone())
+        }
+        _ => None,
+    };
     let mut returns = HashMap::new();
     for reply in messages.iter().filter(|m| m.sort == MessageSort::Reply) {
-        let value = match reply.element.and_then(|e| model.get(e)).map(|e| e.kind()) {
-            Some(ElementKind::Message(p)) if !p.return_value.is_empty() => p.return_value.clone(),
-            _ => continue,
-        };
-        let Some(bar) = lanes[&reply.source].bar_at(reply.y, None) else { continue };
-        let call = messages.iter().find(|m| {
-            m.sort != MessageSort::Reply
-                && m.target == reply.source
-                && lanes[&m.target].bar_starting(end(m)).is_some_and(|b| b.id == bar.id)
+        let call = lanes[&reply.source].bar_at(reply.y, None).and_then(|bar| {
+            messages.iter().find(|m| {
+                m.sort != MessageSort::Reply
+                    && m.target == reply.source
+                    && lanes[&m.target].bar_starting(end(m)).is_some_and(|b| b.id == bar.id)
+            })
         });
+        let Some(value) = own(reply).or_else(|| call.and_then(own)) else { continue };
         if let Some(call) = call {
+            returns.insert(call.presentation, value.clone());
+        }
+        returns.insert(reply.presentation, value);
+    }
+    for call in messages.iter().filter(|m| m.sort != MessageSort::Reply) {
+        if !returns.contains_key(&call.presentation)
+            && let Some(value) = own(call)
+        {
             returns.insert(call.presentation, value);
         }
     }
@@ -1151,7 +1175,8 @@ fn returns(model: &Model, messages: &[Msg], lanes: &HashMap<Id, LaneState>) -> H
 /// What a message's label shows besides the message itself.
 struct Label<'a> {
     number: Option<&'a String>,
-    /// The return value of the reply to this call.
+    /// A call's return value, shown after it, or a reply's, shown as its text when the reply
+    /// has no name.
     returned: Option<&'a String>,
 }
 
@@ -1289,7 +1314,12 @@ fn message_edge(
         Some(ElementKind::Message(p)) if !p.guard.trim().is_empty() => format!("[{}] ", p.guard),
         _ => String::new(),
     };
-    let returned = label.returned.map(|v| format!(" : {v}")).unwrap_or_default();
+    // A reply without a name of its own reads as the value it returns.
+    let (text, returned) = match (m.sort, label.returned) {
+        (MessageSort::Reply, Some(v)) if text.is_empty() => (v.clone(), String::new()),
+        (MessageSort::Reply, _) | (_, None) => (text, String::new()),
+        (_, Some(v)) => (text, format!(" : {v}")),
+    };
     let text = match label.number {
         Some(n) => format!("{n}: {guard}{text}{returned}"),
         None => format!("{guard}{text}{returned}"),

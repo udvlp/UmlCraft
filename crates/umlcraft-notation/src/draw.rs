@@ -804,7 +804,8 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             frame(r, Paint::Translucent),
             line(vec![Point::new(r.x, *header), Point::new(r.right(), *header)], solid),
         ],
-        Figure::Text => Vec::new(),
+        // A picture is drawn by the canvas and the SVG export themselves.
+        Figure::Text | Figure::Image { .. } => Vec::new(),
         Figure::ErEntity { weak, associative } => {
             let mut result = vec![frame(r, Paint::Fill)];
             if *weak {

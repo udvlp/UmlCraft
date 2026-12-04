@@ -79,6 +79,8 @@ ribbon:
   wrap_in_fragment: In fragment
   auto_arrange: Arrange automatically
   route_lines: Route lines
+  order: Order
+  picture: Picture
   message_numbers: Numbers
   flat_numbers: Straight through
   notation:
@@ -122,6 +124,12 @@ menu:
   make_association_class: Convert to association class
   arrange_down: Top to bottom
   arrange_right: Left to right
+  order: Order
+  bring_to_front: Bring to front
+  bring_forward: Bring forward
+  send_backward: Send backward
+  send_to_back: Send to back
+  show_contents: Show contents on diagram
   type: Type
   change_kind: Change kind
   delete_attribute: Delete attribute
@@ -632,6 +640,8 @@ status:
   importing_astah: Importing the .asta project …
   importing_sql: Laying out the tables of the SQL dump …
   opening: Opening the project …
+  nothing_to_show: The open diagram already shows all of it that it can show.
+  picture_unreadable: "%{file} is no SVG picture that UmlCraft can draw."
   busy: Wait until the running file operation has finished.
   no_diagram_font: Neither Arial nor Liberation Sans is installed, so diagram texts use another font and may not fit their boxes.
   cancel: Cancel
@@ -682,6 +692,7 @@ dialog:
 export_dropped:
   displayOption: Display options Astah does not take for this kind of shape
   comment: Comments not shown on a diagram
+  image: Pictures
   interaction: Interactions without a diagram
   message: Messages not shown on their diagram
   systemBoundary: System boundaries
@@ -847,6 +858,9 @@ edit:
   text: Change text
   arrange: Arrange automatically
   route_lines: Route lines
+  order: Change order
+  show_contents: Show contents on diagram
+  picture: Insert picture
   import_sql: Import SQL dump
 skipped:
   method_body: method bodies

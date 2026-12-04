@@ -151,6 +151,7 @@ pub(crate) fn describe(model: &Model, view: &View, presentation: Id) -> String {
             Shape::Edge { .. } => "line",
             Shape::Activation { .. } => "bar",
             Shape::Text { .. } => "text",
+            Shape::Image { .. } => "picture",
             Shape::Line { .. } => "free line",
             _ => "presentation",
         }

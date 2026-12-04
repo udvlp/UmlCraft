@@ -182,7 +182,10 @@ line's source becoming the specific end or the client. A selected lifeline's end
 to make it longer, and an extend's context menu adds an extension point to the extended use
 case. Undo and redo for every change, copy,
 cut and paste (as a copy or as the same elements), rubber-band and multiple selection, alignment,
-waypoints, zoom to fit, drag and drop within the model tree and from the tree onto the canvas.
+front and back (Ctrl+Shift+] / Ctrl+] / Ctrl+[ / Ctrl+Shift+[), waypoints, zoom to fit, drag
+and drop within the model tree and from the tree onto the canvas. A package's Show contents on
+diagram puts its classes on the open diagram, arranged; a class just drawn and named like an
+existing one shows that one.
 The model tree lists the contents of packages sorted: packages, diagrams, then elements by
 kind and name. A new diagram goes into the package selected or right-clicked in the tree,
 else into the model itself; packages are made only on purpose.
@@ -194,7 +197,8 @@ their specifics, activities along their flows with partitions kept as columns, s
 machines along their transitions with each region on its own, actors beside the system
 boundary; with a selection only that, pushing other nodes aside.
 Free texts and lines on every diagram (Text and Line tools): texts edited in place, lines
-dashed or with arrowheads, their ends dragged one by one. Light, dark or system theme, German,
+dashed or with arrowheads, their ends dragged one by one. SVG pictures dragged onto a diagram
+or inserted with Edit › Picture. Light, dark or system theme, German,
 English and French. Members show their visibility right before the name (`- name`); UmlCraft's
 visibility column lines up all names of a compartment instead. Per class box, the properties
 panel hides its attributes or operations, those of a visibility or single ones (they stay in

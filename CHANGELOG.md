@@ -3,6 +3,39 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Pictures on diagrams**: an SVG file dragged onto a diagram, or chosen with Edit › New ›
+  Picture, becomes a picture there, at its own size up to 300 on its longer side. It moves,
+  resizes, copies and stacks like a box, and goes into the SVG and PNG export and onto the
+  clipboard as an image. Projects with pictures are saved in format version 10; the `.asta`
+  export leaves pictures out and says so.
+- **Front and back**: Edit › Arrange › Order, the context menu and Ctrl+Shift+] / Ctrl+] /
+  Ctrl+[ / Ctrl+Shift+[ bring the selected boxes to the front, one step forward past the next
+  box they overlap, one step back, or to the back. An interaction use sent to the back lets
+  the lifelines run over it; a sequence diagram's frame stays behind everything.
+- **A package's classes on a diagram**: Show contents on diagram in the model tree's menu of
+  a package (or the project) puts its classes, interfaces, enumerations and data types that
+  the open diagram does not show yet below what it shows, with their relationships, and
+  arranges them; they stay selected for moving and can be rearranged by hand.
+- **A new class named like an existing one shows that one**: a class just drawn and still
+  empty that gets the name of exactly one class (interface, enumeration, data type) of the
+  project the diagram does not show yet, for instance one imported from source code, is
+  replaced by that class, with its members and its relationships to what the diagram shows.
+- **Return values in sequence diagrams**: a call and the reply that answers it share one
+  return value. The call shows it after its name (`total() : sum`), the reply reads as the
+  value, and it can be changed or deleted on either, in place (`total() : sum`) or in the
+  properties panel. A call without a reply shows its own return value.
+- **Messages from and to the frame**: a message drawn from a lifeline to the diagram's frame
+  goes out as a lost message ending on the frame, one drawn from the frame to a lifeline comes
+  in as a found message, on the side where the line was dropped. A lost reply that answers a
+  found message goes back out where the found message came in.
+- **Deleting an activation bar** deletes the messages that start, leave or reach it, and the
+  bars the calls among them started on other lifelines, with everything on those in turn.
+- **Scrolling stays on the diagram**: the mouse wheel, the touchpad and panning stop where a
+  quarter of the view, or all of a smaller diagram, still shows it, so the diagram can no
+  longer get lost off the screen.
+
 ## 0.27.0 – 2026-12-04
 
 - **Requirement diagrams (SysML)**: requirements with an identifier and a text, which the box

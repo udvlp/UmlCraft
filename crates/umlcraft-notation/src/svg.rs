@@ -61,6 +61,9 @@ pub fn render_scaled(scene: &Scene, measure: &dyn TextMeasure, units: f32) -> St
         for p in draw::figure(node) {
             svg.primitive(&p);
         }
+        if let scene::Figure::Image { svg: picture } = &node.figure {
+            svg.image(node.rect, picture);
+        }
         svg.fill = None;
         svg.line = None;
         if draw::rows_on_backdrop(node) {
@@ -185,6 +188,20 @@ struct Svg<'a> {
 }
 
 impl Svg<'_> {
+    /// A picture: its SVG document as a data URL, stretched to `rect` as the canvas draws it.
+    fn image(&mut self, rect: Rect, picture: &str) {
+        let k = self.units;
+        self.out += &format!(
+            "<image x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" \
+             href=\"data:image/svg+xml;base64,{}\"/>\n",
+            num(rect.x * k),
+            num(rect.y * k),
+            num(rect.width * k),
+            num(rect.height * k),
+            base64(picture.as_bytes()),
+        );
+    }
+
     fn primitive(&mut self, p: &Primitive) {
         // Logical units written in image units.
         let k = self.units;
@@ -439,6 +456,24 @@ fn points_attr(points: &[Point], k: f32) -> String {
 }
 
 /// A coordinate with at most two decimals, without trailing zeros.
+/// `bytes` in Base64, as data URLs carry them.
+fn base64(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(DIGITS[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn num(v: f32) -> String {
     let rounded = (v * 100.0).round() / 100.0;
     // No "-0".
@@ -473,6 +508,29 @@ mod tests {
         let (doc, ids) = order_system();
         let scene = build(doc.model(), ids.class_diagram, &Preview::default(), &ApproxMeasure);
         render(&scene, &ApproxMeasure)
+    }
+
+    #[test]
+    fn pictures_go_in_as_data_urls() {
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let picture = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>"#;
+        let bounds = Rect::new(500.0, 500.0, 100.0, 60.0);
+        doc.edit("picture", |tx| {
+            tx.add_presentation(d, umlcraft_model::Presentation::image(bounds, picture.into()))
+        })
+        .unwrap();
+        let scene = build(doc.model(), d, &Preview::default(), &ApproxMeasure);
+        let svg = render(&scene, &ApproxMeasure);
+        let expected = format!(
+            "<image x=\"500\" y=\"500\" width=\"100\" height=\"60\" \
+             preserveAspectRatio=\"none\" href=\"data:image/svg+xml;base64,{}\"/>",
+            base64(picture.as_bytes())
+        );
+        assert!(svg.contains(&expected), "{svg}");
     }
 
     #[test]

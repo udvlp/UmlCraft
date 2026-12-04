@@ -20,6 +20,7 @@ use umlcraft_notation::palette::{self, EdgeTool, NodeTool, Tool};
 use umlcraft_notation::route::Route;
 use umlcraft_notation::scene::{self, Alignment, ApproxMeasure, TextMeasure};
 use umlcraft_notation::sequence::Slot;
+use umlcraft_notation::sequence_edit;
 use umlcraft_notation::state_edit;
 
 /// The open project and what the user is looking at. Shared by all panels as a GPUI entity.
@@ -483,10 +484,17 @@ impl Workspace {
     }
 
     /// Draws a message on the active sequence diagram at `slot` and selects it.
-    pub fn connect_message(&mut self, tool: EdgeTool, source: Id, target: Id, slot: Option<Slot>) {
+    pub fn connect_message(
+        &mut self,
+        tool: EdgeTool,
+        source: Id,
+        target: Id,
+        slot: Option<Slot>,
+        toward: Option<f32>,
+    ) {
         let Some(diagram) = self.active_diagram else { return };
         if let Some(edge) = self.change("edit.connect", |tx| {
-            palette::connect_message(tx, diagram, tool, source, target, slot)
+            palette::connect_message_toward(tx, diagram, tool, source, target, slot, toward)
         }) {
             self.select(vec![edge]);
         }
@@ -1071,46 +1079,36 @@ impl Workspace {
     /// set. A message takes `name(arguments)`, a reply its return value.
     pub fn apply_text(&mut self, element: Id, text: &str) {
         let Some(kind) = self.doc.model().get(element).map(|e| e.kind().clone()) else { return };
-        self.change("edit.properties", |tx| match kind {
-            ElementKind::Comment(_) => tx.update(element, |d| {
-                if let ElementKind::Comment(p) = &mut d.kind {
-                    p.body = text.to_owned();
-                }
-            }),
-            ElementKind::InteractionOperand(_) => tx.update(element, |d| {
-                if let ElementKind::InteractionOperand(p) = &mut d.kind {
-                    let guard = text.trim();
-                    let guard = guard.strip_prefix('[').unwrap_or(guard);
-                    p.guard = guard.strip_suffix(']').unwrap_or(guard).trim().to_owned();
-                }
-            }),
-            ElementKind::InternalTransition(_) => tx.update(element, |d| {
-                d.kind = ElementKind::InternalTransition(
-                    umlcraft_model::InternalTransitionProps::parse(text),
-                );
-            }),
-            // A transition's label is its trigger, guard and effect; a name it had goes.
-            ElementKind::Transition(_) => tx.update(element, |d| {
-                if let ElementKind::Transition(p) = &mut d.kind {
-                    p.set_label(text);
-                }
-                d.name.clear();
-            }),
-            ElementKind::Message(_) => tx.update(element, |d| {
-                let text = text.trim();
-                let ElementKind::Message(p) = &mut d.kind else { return };
-                if p.sort == umlcraft_model::MessageSort::Reply {
-                    p.return_value = text.to_owned();
-                } else {
-                    let (name, arguments) = umlcraft_notation::sequence::split_call(text);
-                    d.name = name.to_owned();
-                    if let Some(arguments) = arguments {
-                        p.arguments = arguments.to_owned();
-                    }
-                }
-            }),
-            _ => member::apply_member_text(tx, element, text),
+        let diagram = self.active_diagram;
+        let adopted = self.change("edit.properties", |tx| {
+            apply_text_to(tx, element, kind, text)?;
+            // A class drawn anew and named like an existing one shows that one.
+            diagram.map_or(Ok(None), |d| palette::adopt_existing(tx, d, element))
         });
+        if let Some(Some(node)) = adopted {
+            self.select(vec![node]);
+        }
+    }
+
+    /// Renames `element`; a class drawn anew and named like an existing one shows that one
+    /// instead, as when its name is typed on the diagram.
+    pub fn rename(&mut self, element: Id, name: &str) {
+        let diagram = self.active_diagram;
+        let adopted = self.change("edit.properties", |tx| {
+            tx.update(element, |d| d.name = name.to_owned())?;
+            diagram.map_or(Ok(None), |d| palette::adopt_existing(tx, d, element))
+        });
+        if let Some(Some(node)) = adopted {
+            self.select(vec![node]);
+        }
+    }
+
+    /// Sets the return value of a message, which a call shares with the reply answering it.
+    pub fn set_return_value(&mut self, message: Id, value: &str) {
+        if sequence_edit::return_value(self.doc.model(), message) == value.trim() {
+            return;
+        }
+        self.change("edit.properties", |tx| sequence_edit::set_return_value(tx, message, value));
     }
 
     /// Sets a requirement's identifier or, with `text`, its text, typed in its row.
@@ -1156,6 +1154,59 @@ impl Workspace {
                 object::set_slot(tx, instance, attribute, value)
             })
         });
+    }
+
+    /// Puts the SVG picture in the file `path` on the active diagram with its top left corner
+    /// at `at`, and selects it. Returns whether it did; what went wrong goes to the message.
+    pub fn add_picture(&mut self, path: &Path, at: Point) -> bool {
+        let Some(diagram) = self.active_diagram else { return false };
+        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let svg = std::fs::metadata(path)
+            .ok()
+            .filter(|m| m.len() <= crate::images::MAX_BYTES)
+            .and_then(|_| std::fs::read_to_string(path).ok());
+        let Some((svg, (width, height))) =
+            svg.and_then(|svg| crate::images::start_size(&svg).map(|size| (svg, size)))
+        else {
+            self.message = Some(t!("status.picture_unreadable", file = file).to_string());
+            return false;
+        };
+        let bounds = Rect::new(at.x, at.y, width, height);
+        let added = self.change("edit.picture", |tx| {
+            tx.add_presentation(diagram, Presentation::image(bounds, svg))
+        });
+        if let Some(p) = added {
+            self.select(vec![p]);
+        }
+        added.is_some()
+    }
+
+    /// Shows the classifiers `container` holds that the active diagram does not show yet below
+    /// what it shows, arranges them and selects them.
+    pub fn show_contents(&mut self, container: Id) {
+        let Some(diagram) = self.active_diagram else { return };
+        let Some(kind) = self.doc.model().diagram_kind(diagram) else { return };
+        let drawn = scene::build_geometry(self.doc.model(), diagram, &*self.measure);
+        let origin = drawn
+            .bounds()
+            .map_or(Point::new(40.0, 40.0), |b| Point::new(b.x.max(40.0), b.bottom() + 60.0));
+        let label = t!("edit.show_contents").to_string();
+        let measure = &*self.measure;
+        let result = edit::apply(&mut self.doc, label, measure, |tx| {
+            let nodes = palette::show_contents(tx, diagram, container, origin)?;
+            if !nodes.is_empty() {
+                let direction = layout::default_direction(kind);
+                layout::arrange(tx, diagram, Some(&nodes), direction, measure)?;
+            }
+            Ok(nodes)
+        });
+        match self.report(result) {
+            Some(nodes) if nodes.is_empty() => {
+                self.message = Some(t!("status.nothing_to_show").to_string());
+            }
+            Some(nodes) => self.select(nodes),
+            None => {}
+        }
     }
 
     /// Shows an existing element on the active diagram at `at` and selects it.
@@ -1340,6 +1391,21 @@ impl Workspace {
         self.change("edit.align", |tx| edit::set_node_bounds(tx, diagram, &moves));
     }
 
+    /// Moves the selected presentations in front of or behind the others.
+    pub fn reorder_selection(&mut self, order: umlcraft_notation::zorder::ZOrder) {
+        let Some(diagram) = self.active_diagram else { return };
+        let selection = self.selection.clone();
+        if selection.is_empty() {
+            return;
+        }
+        let label = t!("edit.order").to_string();
+        let measure = &*self.measure;
+        let result = edit::apply(&mut self.doc, label, measure, |tx| {
+            umlcraft_notation::zorder::reorder(tx, diagram, &selection, order, measure)
+        });
+        self.report(result);
+    }
+
     /// Deletes the elements behind the selection from the model; purely graphical items
     /// (note anchors) are removed from the diagram.
     pub fn delete_selection(&mut self) {
@@ -1364,6 +1430,29 @@ impl Workspace {
                 // A row of a table is the element it lists; its header is the table.
                 None if derived && p != diagram && model.contains(p) => elements.push(p),
                 None => {}
+            }
+        }
+        // An activation bar takes its messages along, and the bars its calls started.
+        let bars: Vec<Id> = graphics
+            .iter()
+            .copied()
+            .filter(|&p| matches!(view.get(p).map(|pr| &pr.shape), Some(Shape::Activation { .. })))
+            .collect();
+        if !bars.is_empty()
+            && let Ok((all_bars, messages)) =
+                umlcraft_notation::sequence_edit::with_bar_messages(model, diagram, &bars)
+        {
+            for bar in all_bars {
+                if !graphics.contains(&bar) {
+                    graphics.push(bar);
+                }
+            }
+            for m in messages {
+                match view.get(m).and_then(|pr| pr.element) {
+                    Some(e) if !elements.contains(&e) => elements.push(e),
+                    Some(_) => {}
+                    None => graphics.push(m),
+                }
             }
         }
         if elements.is_empty() && graphics.is_empty() {
@@ -1836,6 +1925,59 @@ fn free_structogram_text(model: &Model, owner: Id, base: &str) -> String {
         .map(|n| format!("{base}{n}"))
         .find(|t| !taken.contains(t))
         .expect("numbers do not run out")
+}
+
+/// Applies text typed in place to `element` of `kind` (see [`Workspace::apply_text`]).
+fn apply_text_to(
+    tx: &mut Tx<'_>,
+    element: Id,
+    kind: ElementKind,
+    text: &str,
+) -> Result<(), ModelError> {
+    match kind {
+        ElementKind::Comment(_) => tx.update(element, |d| {
+            if let ElementKind::Comment(p) = &mut d.kind {
+                p.body = text.to_owned();
+            }
+        }),
+        ElementKind::InteractionOperand(_) => tx.update(element, |d| {
+            if let ElementKind::InteractionOperand(p) = &mut d.kind {
+                let guard = text.trim();
+                let guard = guard.strip_prefix('[').unwrap_or(guard);
+                p.guard = guard.strip_suffix(']').unwrap_or(guard).trim().to_owned();
+            }
+        }),
+        ElementKind::InternalTransition(_) => tx.update(element, |d| {
+            d.kind = ElementKind::InternalTransition(
+                umlcraft_model::InternalTransitionProps::parse(text),
+            );
+        }),
+        // A transition's label is its trigger, guard and effect; a name it had goes.
+        ElementKind::Transition(_) => tx.update(element, |d| {
+            if let ElementKind::Transition(p) = &mut d.kind {
+                p.set_label(text);
+            }
+            d.name.clear();
+        }),
+        // A reply's text is its return value, a call's `name(arguments) : value`; the
+        // value is shared by a call and its reply.
+        ElementKind::Message(m) if m.sort == umlcraft_model::MessageSort::Reply => {
+            sequence_edit::set_return_value(tx, element, text)
+        }
+        ElementKind::Message(_) => {
+            let (call, value) = umlcraft_notation::sequence::split_return(text);
+            tx.update(element, |d| {
+                let ElementKind::Message(p) = &mut d.kind else { return };
+                let (name, arguments) = umlcraft_notation::sequence::split_call(call);
+                d.name = name.to_owned();
+                if let Some(arguments) = arguments {
+                    p.arguments = arguments.to_owned();
+                }
+            })?;
+            sequence_edit::set_return_value(tx, element, value.unwrap_or_default())
+        }
+        _ => member::apply_member_text(tx, element, text),
+    }
 }
 
 #[cfg(test)]

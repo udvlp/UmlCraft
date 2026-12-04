@@ -400,6 +400,12 @@ ICONS = {
     'langCsharp': [path(LETTER_C), path('M14 7V13M16.5 7V13M12.5 8.5H17.5M12.5 11.5H17.5')],
     'langCpp': [path(LETTER_C), path('M15 4.75V8.25M13.25 6.5H16.75'),
                 path('M15 11.75V15.25M13.25 13.5H16.75')],
+    # Z-order: the selected box in front of another one, or behind it (only what is left
+    # of it in view, filled).
+    'bringToFront': [rect(2.5, 2.5, 10, 10, 2), rect(7.5, 7.5, 10, 10, 2, FILL)],
+    'sendToBack': [path('M4.5 2.5H10.5C11.6 2.5 12.5 3.4 12.5 4.5V5.5H7.5C6.4 5.5 5.5 6.4 5.5 7.5'
+                        'V12.5H4.5C3.4 12.5 2.5 11.6 2.5 10.5V4.5C2.5 3.4 3.4 2.5 4.5 2.5Z', FILL),
+                   rect(7.5, 7.5, 10, 10, 2)],
     'langPython': [path('M3.5 16.5V4.5H7C8.93 4.5 10.5 5.8 10.5 7.75C10.5 9.7 8.93 11 7 11H3.5'),
                    path('M12 8.5L14.75 14M17.5 8.5L13.25 17')],
 }

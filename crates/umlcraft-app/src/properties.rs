@@ -1151,7 +1151,24 @@ impl PropertiesPanel {
         match field {
             Field::Name => {
                 let value = Self::value(&self.name, cx);
-                self.apply(id, cx, move |data| data.name = value);
+                // A class drawn anew and named like an existing one shows that one.
+                let class_like = self.workspace.read(cx).doc.model().get(id).is_some_and(|e| {
+                    matches!(
+                        e.kind(),
+                        ElementKind::Class(_)
+                            | ElementKind::Interface(_)
+                            | ElementKind::Enumeration(_)
+                            | ElementKind::DataType(_)
+                    ) && e.name() != value
+                });
+                if class_like {
+                    self.workspace.update(cx, |ws, cx| {
+                        ws.rename(id, &value);
+                        cx.notify();
+                    });
+                } else {
+                    self.apply(id, cx, move |data| data.name = value);
+                }
             }
             Field::Declaration => {
                 let value = Self::value(&self.declaration, cx);
@@ -1195,11 +1212,11 @@ impl PropertiesPanel {
                 });
             }
             Field::ReturnValue => {
+                // Shared by a call and the reply answering it.
                 let value = Self::value(&self.return_value, cx);
-                self.apply(id, cx, move |data| {
-                    if let ElementKind::Message(p) = &mut data.kind {
-                        p.return_value = value;
-                    }
+                self.workspace.update(cx, |ws, cx| {
+                    ws.set_return_value(id, &value);
+                    cx.notify();
                 });
             }
             Field::Guard => {
@@ -1602,6 +1619,8 @@ impl PropertiesPanel {
         let data = model.get(id).expect("checked above").data().clone();
         let style = ws.selected_presentation().map(|p| p.style.clone()).unwrap_or_default();
         let declaration = member_text(model, id);
+        // A message's return value, shared by a call and the reply answering it.
+        let return_value = umlcraft_notation::sequence_edit::return_value(model, id);
         // An ER participation's cardinality as the active diagram reads it.
         let cardinality = ws.shown_cardinality(id).map_or_else(String::new, |c| reading.text(c));
         // A template parameter's value type, bounds and default as text.
@@ -1751,7 +1770,7 @@ impl PropertiesPanel {
         match &data.kind {
             ElementKind::Message(p) => {
                 set(&self.arguments, p.arguments.clone(), window, cx);
-                set(&self.return_value, p.return_value.clone(), window, cx);
+                set(&self.return_value, return_value.clone(), window, cx);
                 set(&self.guard, p.guard.clone(), window, cx);
                 let s = SORTS.iter().position(|&s| s == p.sort);
                 choose(&self.sort, s, locale_changed.then(sort_items), window, cx);

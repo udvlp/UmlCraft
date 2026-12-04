@@ -527,6 +527,7 @@ impl Tx<'_> {
             Shape::Lifeline { head: b, .. }
             | Shape::Fragment { bounds: b, .. }
             | Shape::Text { bounds: b, .. }
+            | Shape::Image { bounds: b, .. }
             | Shape::Topic { bounds: b, .. } => *b = bounds,
             _ => {}
         })

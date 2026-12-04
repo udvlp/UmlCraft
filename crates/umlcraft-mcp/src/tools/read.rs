@@ -141,6 +141,7 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
         let kind = match (p.element, &p.shape) {
             (Some(e), _) => kind_name(model, e),
             (None, Shape::Text { .. }) => "text",
+            (None, Shape::Image { .. }) => "image",
             (None, Shape::Line { .. }) => "line",
             (None, Shape::Topic { .. }) => "topic",
             (None, Shape::Edge { .. }) if umlcraft_notation::mindmap::is_link(view, p) => {

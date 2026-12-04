@@ -254,8 +254,32 @@ fn home(state: &State) -> Vec<Group> {
     for (shape, key) in LINE_SHAPES {
         line_style = line_style.menu_entry(t!(key), SetLineShape { shape });
     }
+    let order = Item::new("order", icons::own_icon("bringToFront"), t!("ribbon.order"))
+        .size(Size::Small)
+        .enabled(selected)
+        .menu_icon_entry(
+            t!("menu.bring_to_front"),
+            icons::own_icon("bringToFront"),
+            BringToFront.boxed_clone(),
+        )
+        .menu_entry(t!("menu.bring_forward"), BringForward)
+        .menu_entry(t!("menu.send_backward"), SendBackward)
+        .menu_icon_entry(
+            t!("menu.send_to_back"),
+            icons::own_icon("sendToBack"),
+            SendToBack.boxed_clone(),
+        );
     vec![
-        group("new", vec![new_diagram()]),
+        group(
+            "new",
+            vec![
+                new_diagram(),
+                Item::new("picture", fluent("image"), t!("ribbon.picture"))
+                    .action(InsertPicture)
+                    .size(Size::Small)
+                    .enabled(state.props.is_some()),
+            ],
+        ),
         group(
             "clipboard",
             vec![
@@ -300,6 +324,7 @@ fn home(state: &State) -> Vec<Group> {
                 .into_iter()
                 .chain([
                     line_style,
+                    order,
                     Item::new("wrap", fluent("group"), t!("ribbon.wrap_in_fragment"))
                         .action(WrapInFragment)
                         .size(Size::Small)

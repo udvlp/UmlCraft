@@ -27,7 +27,7 @@ use umlcraft_model::{
 };
 
 pub const FORMAT_ID: &str = "umlcraft";
-pub const FORMAT_VERSION: u32 = 9;
+pub const FORMAT_VERSION: u32 = 10;
 pub const FILE_EXTENSION: &str = "ucraft";
 
 /// How deep the JSON of a project file may nest. The deepest structogram the model holds
@@ -67,7 +67,8 @@ type Migration = fn(&mut Value) -> Result<(), FormatError>;
 /// maps (`mindMap` diagrams with `topic` shapes), traceability maps (`traceabilityMap`
 /// diagrams with their settings in `trace`) and timing diagrams (`timing` diagrams with their
 /// ticks in `timing`, lifelines' states in `timing`, `timingMessage`, `timingSpan` and
-/// `timingMark` shapes); older files have none. Each addition gets a new
+/// `timingMark` shapes); older files have none. Version 10 adds pictures (`image` shapes,
+/// an SVG document each); older files have none. Each addition gets a new
 /// version even when older files need no change: an older
 /// UmlCraft ignores fields it does not know, and would drop them on saving instead of refusing
 /// the newer file.
@@ -79,6 +80,8 @@ const MIGRATIONS: &[Migration] = &[
     |_| Ok(()),
     |_| Ok(()),
     |_| Ok(()),
+    |_| Ok(()),
+    // Version 10 adds pictures; older files have none.
     |_| Ok(()),
 ];
 // One migration per version step.

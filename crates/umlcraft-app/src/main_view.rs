@@ -24,6 +24,7 @@ use umlcraft_model::{DiagramKind, Document, ElementData, ElementKind, Id, Model}
 use umlcraft_notation::clipboard::Clip;
 use umlcraft_notation::palette::NodeTool;
 use umlcraft_notation::scene::{self, Alignment, Preview};
+use umlcraft_notation::zorder::ZOrder;
 use umlcraft_reverse::Problem;
 
 use crate::canvas::{AppMeasure, DiagramCanvas, Display, DraggedElement, FontMeasure};
@@ -377,6 +378,10 @@ impl MainView {
             }),
             TreeCommandKind::Open => self.workspace.update(cx, |ws, cx| {
                 ws.open_diagram(target);
+                cx.notify();
+            }),
+            TreeCommandKind::ShowContents => self.workspace.update(cx, |ws, cx| {
+                ws.show_contents(target);
                 cx.notify();
             }),
             TreeCommandKind::Rename => {
@@ -1641,6 +1646,35 @@ impl MainView {
         self.with_workspace(cx, |ws| ws.align_selection(alignment));
     }
 
+    /// Asks for an SVG file and puts its picture on the open diagram, in the middle of the view.
+    fn insert_picture(&mut self, _: &InsertPicture, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.read(cx).active_diagram.is_none() {
+            return;
+        }
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update_in(cx, |this, _, cx| {
+                let at = this.canvas.read(cx).view_center();
+                this.with_workspace(cx, |ws| {
+                    ws.add_picture(&path, at);
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn order(&mut self, order: ZOrder, cx: &mut Context<Self>) {
+        self.with_workspace(cx, |ws| ws.reorder_selection(order));
+    }
+
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(copied) = self.workspace.read(cx).copy_selection() {
             self.clipboard = Some(copied);
@@ -2413,6 +2447,10 @@ fn tree_menu(meta: &TreeMeta, menu: PopupMenu) -> PopupMenu {
     if meta.kind.as_diagram().is_some() || matches!(meta.kind, ElementKind::Structogram(_)) {
         menu = menu.menu(t!("menu.open_diagram"), command(TreeCommandKind::Open)).separator();
     }
+    if matches!(meta.kind, ElementKind::Package | ElementKind::Model) {
+        menu =
+            menu.menu(t!("menu.show_contents"), command(TreeCommandKind::ShowContents)).separator();
+    }
     let items = [
         NewItem::Element(NodeTool::Package),
         NewItem::Element(NodeTool::Subsystem),
@@ -2823,6 +2861,13 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &WrapInFragment, _, cx| {
                 this.with_workspace(cx, Workspace::wrap_selection_in_fragment)
             }))
+            .on_action(cx.listener(Self::insert_picture))
+            .on_action(cx.listener(|this, _: &BringToFront, _, cx| this.order(ZOrder::Front, cx)))
+            .on_action(cx.listener(|this, _: &BringForward, _, cx| this.order(ZOrder::Forward, cx)))
+            .on_action(
+                cx.listener(|this, _: &SendBackward, _, cx| this.order(ZOrder::Backward, cx)),
+            )
+            .on_action(cx.listener(|this, _: &SendToBack, _, cx| this.order(ZOrder::Back, cx)))
             .on_action(cx.listener(|this, _: &AlignLeft, _, cx| this.align(Alignment::Left, cx)))
             .on_action(cx.listener(|this, _: &AlignCenter, _, cx| {
                 this.align(Alignment::HorizontalCenter, cx)

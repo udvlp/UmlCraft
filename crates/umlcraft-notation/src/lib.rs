@@ -18,6 +18,7 @@
 //! - [`edit`] makes edits as the app does: sizes, ports and routed lines follow them.
 //! - [`member`] writes and parses attributes and operations; [`object`] gives an object the
 //!   slots of its classifier.
+//! - [`zorder`] moves boxes in front of or behind others.
 //! - [`clipboard`] copies and pastes diagram content; [`invariants`] states what holds after
 //!   every edit.
 
@@ -52,3 +53,4 @@ pub mod svg;
 pub mod table;
 pub mod timing;
 pub mod trace;
+pub mod zorder;

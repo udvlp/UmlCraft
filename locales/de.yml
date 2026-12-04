@@ -79,6 +79,8 @@ ribbon:
   wrap_in_fragment: In Fragment
   auto_arrange: Automatisch anordnen
   route_lines: Linien führen
+  order: Reihenfolge
+  picture: Bild
   message_numbers: Nummern
   flat_numbers: Durchgehend
   notation:
@@ -122,6 +124,12 @@ menu:
   make_association_class: In Assoziationsklasse umwandeln
   arrange_down: Von oben nach unten
   arrange_right: Von links nach rechts
+  order: Reihenfolge
+  bring_to_front: In den Vordergrund
+  bring_forward: Eine Ebene nach vorne
+  send_backward: Eine Ebene nach hinten
+  send_to_back: In den Hintergrund
+  show_contents: Inhalt im Diagramm anzeigen
   type: Typ
   change_kind: Art ändern
   delete_attribute: Attribut löschen
@@ -630,6 +638,8 @@ status:
   exporting: Export ins .asta-Format läuft …
   importing: Quellcode wird importiert …
   opening: Projekt wird geöffnet …
+  nothing_to_show: Das geöffnete Diagramm zeigt davon schon alles, was es zeigen kann.
+  picture_unreadable: "%{file} ist kein SVG-Bild, das UmlCraft zeichnen kann."
   busy: Warte, bis der laufende Dateivorgang fertig ist.
   no_diagram_font: Weder Arial noch Liberation Sans ist installiert, deshalb nutzen Diagrammtexte eine andere Schrift und passen eventuell nicht in ihre Kästen.
   cancel: Abbrechen
@@ -682,6 +692,7 @@ dialog:
 export_dropped:
   displayOption: Anzeigeoptionen, die Astah für diese Art Form nicht übernimmt
   comment: Kommentare, die auf keinem Diagramm stehen
+  image: Bilder
   interaction: Interaktionen ohne Diagramm
   message: Nachrichten, die nicht auf ihrem Diagramm stehen
   systemBoundary: Systemgrenzen
@@ -847,6 +858,9 @@ edit:
   text: Text ändern
   arrange: Automatisch anordnen
   route_lines: Linien führen
+  order: Reihenfolge ändern
+  show_contents: Inhalt im Diagramm anzeigen
+  picture: Bild einfügen
   import_sql: SQL-Dump importieren
 skipped:
   method_body: Methodenrümpfe
