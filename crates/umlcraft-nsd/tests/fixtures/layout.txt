@@ -68,13 +68,13 @@
       Instruction 70 142 158 33 Plain { rotated: false }
       Instruction 70 175 158 33 Plain { rotated: false }
       Instruction 70 208 158 33 Plain { rotated: false }
-== 15-alt-wide.nsd 548x162
-[] 20 57 508 85
-  Alternative 20 57 508 85 Alternative { head: 52, split: 476 }
-    [] 20 109 456 33
-      Instruction 20 109 456 33 Plain { rotated: false }
-    [] 476 109 52 33
-      Instruction 476 109 52 33 Plain { rotated: false }
+== 15-alt-wide.nsd 556x162
+[] 20 57 516 85
+  Alternative 20 57 516 85 Alternative { head: 52, split: 484 }
+    [] 20 109 464 33
+      Instruction 20 109 464 33 Plain { rotated: false }
+    [] 484 109 52 33
+      Instruction 484 109 52 33 Plain { rotated: false }
 == 16-alt-lines.nsd 170x175
 [] 20 57 130 98
   Alternative 20 57 130 98 Alternative { head: 65, split: 70 }

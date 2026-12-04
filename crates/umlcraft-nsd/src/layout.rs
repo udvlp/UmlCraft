@@ -33,8 +33,31 @@ pub const COND_BASELINE: i32 = 19;
 pub const LABEL_BASELINE: i32 = 10;
 /// The least room between a branch label and the diagonal above it.
 const LABEL_GAP: i32 = 3;
-/// The least room between a line of an alternative's condition and a diagonal.
+/// The least room between a line of an alternative's condition and a diagonal, measured at
+/// right angles to the diagonal.
 pub const COND_GAP: i32 = 2;
+
+/// Where a condition line `w` wide may start so that its bottom corners at `depth` below the
+/// top of an alternative's head stay `COND_GAP` clear of both diagonals: the least and the
+/// greatest x, for a head from `left` to `right`, `head` high, with its diagonals meeting at
+/// `split`. The least is greater than the greatest where the line does not fit there.
+pub fn condition_room(
+    left: i32,
+    right: i32,
+    split: i32,
+    head: i32,
+    depth: i32,
+    w: i32,
+) -> (i32, i32) {
+    let head = f64::from(head.max(1));
+    let t = f64::from(depth) / head;
+    let gap = f64::from(COND_GAP);
+    // A clearance at right angles to a diagonal that runs `run` across the head's height.
+    let across = |run: i32| gap * (1.0 + (f64::from(run) / head).powi(2)).sqrt();
+    let lo = f64::from(left) + f64::from(split - left) * t + across(split - left);
+    let hi = f64::from(right) - f64::from(right - split) * t - across(right - split);
+    (lo.ceil() as i32, hi.floor() as i32 - w)
+}
 /// The include list above the title: its box's top and the space below it (its height and
 /// caption width depend on the platform's small font, `Metrics::includes`).
 pub const INCLUDES: (i32, i32) = (20, 10);
@@ -458,6 +481,22 @@ impl Layouter<'_> {
         // diagonals pass above the labels, which that rule does not ensure for a narrow column.
         l.w = l.w.max(2 * yes + 16).max(self.label_clearance(head, 10 + yes));
         r.w = r.w.max(no + 23).max(self.label_clearance(head, 16 + no) - 1);
+        // Structorizer's width leaves a line its room across, which on a shallow diagonal
+        // brings it within a fraction of a pixel of it (#118): widen the head, and with it the
+        // `then` column, until every line keeps `COND_GAP` at right angles at its baseline.
+        let mut w = min_w.max(l.w + r.w);
+        let fits = |w: i32| {
+            lines.iter().enumerate().all(|(i, line)| {
+                let baseline = COND_BASELINE + self.line() * i as i32;
+                let (lo, hi) =
+                    condition_room(0, w, w - r.w - 1, head, baseline, self.m.width(line, false));
+                lo <= hi
+            })
+        };
+        while !fits(w) && w < min_w.max(l.w + r.w) + 4 * head {
+            w += 1;
+        }
+        let min_w = if w > l.w + r.w { w } else { min_w };
         (head, min_w, l, r)
     }
 

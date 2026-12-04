@@ -6,8 +6,8 @@
 
 use crate::create::Keywords;
 use crate::layout::{
-    CASE_LABELS, CATCH_LABEL, COND_BASELINE, COND_GAP, ElementBox, FINALLY_LABEL, INCLUDES,
-    INCLUDES_LABEL, LABEL_BASELINE, Layout, PADDING, Rect, SeqBox, Shape, TRY_LABEL, case_parts,
+    CASE_LABELS, CATCH_LABEL, COND_BASELINE, ElementBox, FINALLY_LABEL, INCLUDES, INCLUDES_LABEL,
+    LABEL_BASELINE, Layout, PADDING, Rect, SeqBox, Shape, TRY_LABEL, case_parts, condition_room,
 };
 use crate::metrics::Metrics;
 use crate::model::{Color, Diagram, Element, ElementKind, RootKind, RootStyle, Sequence};
@@ -123,26 +123,21 @@ impl Drawing<'_> {
     /// Where the line `i` of the condition of the alternative `r` (with `head` and `split`)
     /// starts: at `x`, Structorizer's place for all lines, unless that would bring it within
     /// `COND_GAP` of a diagonal; then as near to `x` as stays clear of both (a multi-line
-    /// condition over columns of very different widths, #113). Clear down to the bottom of its
-    /// descenders where the head is wide enough, else down to its baseline, for which the
-    /// head's width is made.
+    /// condition over columns of very different widths, #113, or a shallow diagonal, #118).
+    /// Clear down to the bottom of its descenders where the head is wide enough, else as far
+    /// below its baseline as it is; the head is made wide enough for the baseline.
     fn condition_x(&self, line: &str, i: usize, x: i32, r: Rect, head: i32, split: i32) -> i32 {
         let w = self.m.width(line, false);
         let baseline = COND_BASELINE + self.m.line() * i as i32;
-        let room = |depth: i32| {
-            let t = f64::from(depth) / f64::from(head);
-            let left = f64::from(r.x) + f64::from(split - r.x) * t;
-            let right = f64::from(r.right()) - f64::from(r.right() - split) * t;
-            let lo = (left + f64::from(COND_GAP)).ceil() as i32;
-            let hi = (right - f64::from(COND_GAP)).floor() as i32 - w;
-            (lo, hi)
-        };
-        let (lo, hi) = room(baseline + self.m.line() / 4);
-        if lo <= hi {
-            return x.clamp(lo, hi);
+        let room = |depth: i32| condition_room(r.x, r.right(), split, head, depth, w);
+        for depth in (baseline..=baseline + self.m.line() / 4).rev() {
+            let (lo, hi) = room(depth);
+            if lo <= hi {
+                return x.clamp(lo, hi);
+            }
         }
         let (lo, hi) = room(baseline);
-        if lo <= hi { x.clamp(lo, hi) } else { (lo + hi) / 2 }
+        (lo + hi) / 2
     }
 
     /// Lines of text from `x`, the first baseline at `y`.
@@ -473,6 +468,7 @@ fn rounded(r: Rect, radius: i32) -> Vec<Px> {
 mod tests {
     use super::*;
     use crate::create::{lines, test_diagram};
+    use crate::layout::COND_GAP;
 
     /// The labels an alternative's branches are drawn with, for diagrams in `keywords`.
     fn branch_labels(keywords: Option<Keywords>) -> Vec<String> {
@@ -516,7 +512,8 @@ mod tests {
     }
 
     /// What of the alternative at `path` touches one of its diagonals: a line of its condition
-    /// (down to its baseline, for which Structorizer sizes the head) or a branch label.
+    /// that comes nearer than `COND_GAP` to one, at right angles, down to its baseline (#118),
+    /// or a branch label.
     fn touching_diagonals(d: &Diagram, m: &Metrics, path: &[usize]) -> Vec<String> {
         let layout = Layout::of(d, m);
         let b = layout.element(path).unwrap();
@@ -542,7 +539,14 @@ mod tests {
             let baseline = r.y + COND_BASELINE + m.line() * i as i32;
             let x = text_at(line, baseline).unwrap();
             let w = m.width(line, false);
-            if f64::from(x) <= left(baseline) || f64::from(x + w) >= right(baseline) {
+            // A horizontal distance to a diagonal that runs `run` across the head, at right
+            // angles to it.
+            let across =
+                |d: f64, run: i32| d / (1.0 + (f64::from(run) / f64::from(head)).powi(2)).sqrt();
+            let gap = f64::from(COND_GAP) - 1e-9;
+            if across(f64::from(x) - left(baseline), split - r.x) < gap
+                || across(right(baseline) - f64::from(x + w), r.right() - split) < gap
+            {
                 touching.push(line.to_string());
             }
         }
@@ -576,15 +580,34 @@ mod tests {
             ret("return false"),
             dash(),
         );
+        // Its German wording, whose last line came within a pixel of the left diagonal (#118).
+        let drei = alternative(
+            &[
+                "b.getTag() = tag und",
+                "beginn < b.getBeginn() + b.getDauer() und",
+                "b.getBeginn() < beginn + dauer?",
+            ],
+            ret("Rückgabe false"),
+            dash(),
+        );
         let innermost = alternative(&["c < a + b?"], ret("return false"), dash());
         let inner = alternative(&["b < c + 10?"], innermost, dash());
         let nested = alternative(&["a = 1?"], inner, dash());
         for m in [Metrics::linux(), Metrics::windows()] {
             for keywords in [Keywords::english(), Keywords::by_code("de").unwrap()] {
-                let mut d = test_diagram(vec![three.clone()]);
-                d.set_keywords(keywords);
-                let touching = touching_diagonals(&d, m, &[0]);
-                assert!(touching.is_empty(), "{}: {touching:?}", keywords.code());
+                for alt in [&three, &drei] {
+                    let mut d = test_diagram(vec![alt.clone()]);
+                    d.set_keywords(keywords);
+                    let touching = touching_diagonals(&d, m, &[0]);
+                    assert!(touching.is_empty(), "{}: {touching:?}", keywords.code());
+                    // In a loop, as in the issue: a narrower column.
+                    let mut l = Element::while_loop(&lines(&["solange b in buchungen"]));
+                    l.branches = vec![Sequence::new(vec![alt.clone()])];
+                    let mut d = test_diagram(vec![l]);
+                    d.set_keywords(keywords);
+                    let touching = touching_diagonals(&d, m, &[0, 0, 0]);
+                    assert!(touching.is_empty(), "{} in a loop: {touching:?}", keywords.code());
+                }
                 let mut d = test_diagram(vec![nested.clone()]);
                 d.set_keywords(keywords);
                 for path in [&[0][..], &[0, 0, 0], &[0, 0, 0, 0, 0]] {
