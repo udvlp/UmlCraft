@@ -15,9 +15,11 @@ updates:
       interval: weekly
     # GPUI and gpui-component move together; their updates need manual porting anyway. resvg
     # follows the version GPUI uses, so icons render alike in the app and in the PNG export.
+    # windows follows GPUI too: another version would build a second set of its crates.
     ignore:
       - dependency-name: gpui*
       - dependency-name: resvg
+      - dependency-name: windows
     groups:
       cargo:
         update-types: [minor, patch]
