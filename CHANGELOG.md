@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.27.1 – 2026-12-04
 
 - **Pictures on diagrams**: an SVG file dragged onto a diagram, or chosen with Edit › New ›
   Picture, becomes a picture there, at its own size up to 300 on its longer side. It moves,
