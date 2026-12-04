@@ -3,6 +3,17 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## 0.27.2 – 2026-12-04
+
+- **Editing in place**: a name or member being edited is written right where it is drawn, in
+  the diagram's font and size, without a box of its own around it, so the text no longer
+  shrinks or jumps when editing starts. While a new attribute, operation or ER column is
+  typed, its box grows by one row downward; an existing row opens with the cursor at its end
+  (#115).
+- **Structograms**: every line of an alternative's condition keeps 2 px from both diagonals,
+  measured at right angles to them, so a line no longer sits on a shallow diagonal over a wide
+  `then` column; where moving the line is not enough, the alternative gets wider (#118).
+
 ## 0.27.1 – 2026-12-04
 
 - **Pictures on diagrams**: an SVG file dragged onto a diagram, or chosen with Edit › New ›
