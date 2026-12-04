@@ -36,6 +36,7 @@ import com.change_vision.jude.api.inf.editor.CompositeStructureModelEditor;
 import com.change_vision.jude.api.inf.editor.DiagramEditor;
 import com.change_vision.jude.api.inf.editor.ERDiagramEditor;
 import com.change_vision.jude.api.inf.editor.ERModelEditor;
+import com.change_vision.jude.api.inf.editor.RequirementDiagramEditor;
 import com.change_vision.jude.api.inf.editor.SequenceDiagramEditor;
 import com.change_vision.jude.api.inf.editor.StateMachineDiagramEditor;
 import com.change_vision.jude.api.inf.editor.StructureDiagramEditor;
@@ -63,6 +64,8 @@ import com.change_vision.jude.api.inf.model.IERSchema;
 import com.change_vision.jude.api.inf.model.IERSubtypeRelationship;
 import com.change_vision.jude.api.inf.model.IConnector;
 import com.change_vision.jude.api.inf.model.IPort;
+import com.change_vision.jude.api.inf.model.IRequirement;
+import com.change_vision.jude.api.inf.model.ITestCase;
 import com.change_vision.jude.api.inf.model.ITemplateBinding;
 import com.change_vision.jude.api.inf.model.ICombinedFragment;
 import com.change_vision.jude.api.inf.model.IComponent;
@@ -986,6 +989,14 @@ public final class AstaExport {
                         structure(child);
                     }
                 }
+                // Requirements contain requirements, test cases test cases.
+                case "requirement", "testCase" -> {
+                    Object made = attempt(child, () -> requirement(child, type, owner));
+                    if (made != null) {
+                        created.put(child, made);
+                        structure(child);
+                    }
+                }
                 case "templateParameter" -> templateParameters.add(child);
                 case "attribute", "operation", "port" -> features.add(child);
                 case "association", "generalization", "realization", "dependency", "include", "extend" ->
@@ -1078,6 +1089,59 @@ public final class AstaExport {
         }
         common(id, (IElement) made, "package".equals(type) ? Set.of("subsystem") : Set.of());
         return made;
+    }
+
+    /// A requirement or test case, in a package or in the requirement (test case) containing it,
+    /// with its identifier and text.
+    private Object requirement(String id, String type, Object owner) throws Exception {
+        Map<String, Object> e = elements.get(id);
+        IElement made;
+        if ("requirement".equals(type)) {
+            IRequirement r = (IRequirement) named(id, n -> owner instanceof IRequirement parent
+                ? basic.createRequirement(parent, n) : basic.createRequirement(nearestPackage(id), n));
+            if (!text(e, "identifier").isEmpty()) {
+                r.setRequirementID(text(e, "identifier"));
+            }
+            if (!text(e, "text").isEmpty()) {
+                r.setRequirementText(text(e, "text"));
+            }
+            made = r;
+        } else {
+            ITestCase t = (ITestCase) named(id, n -> owner instanceof ITestCase parent
+                ? basic.createTestCase(parent, n) : basic.createTestCase(nearestPackage(id), n));
+            if (!text(e, "identifier").isEmpty()) {
+                t.setTestCaseID(text(e, "identifier"));
+            }
+            made = t;
+        }
+        common(id, made, Set.of(type));
+        return made;
+    }
+
+    /// A dependency of a requirement diagram through the API's own call for it, so that Astah
+    /// knows it as such; `null` when the stereotype names none or the ends do not fit. The
+    /// calls between two requirements take the supplier first, the others the client.
+    private IDependency requirementRelation(Map<String, Object> e, INamedElement client,
+            INamedElement supplier, String name) throws Exception {
+        List<Object> stereotypes = list(e.get("stereotypes"));
+        if (!(supplier instanceof IRequirement s)) {
+            return null;
+        }
+        boolean requirements = client instanceof IRequirement;
+        if (stereotypes.contains("deriveReqt") && requirements) {
+            return basic.createDeriveReqtDependency(s, (IRequirement) client, name);
+        } else if (stereotypes.contains("copy") && requirements) {
+            return basic.createCopyDependency(s, (IRequirement) client, name);
+        } else if (stereotypes.contains("trace") && requirements) {
+            return basic.createTraceDependency(s, (IRequirement) client, name);
+        } else if (stereotypes.contains("verify") && client instanceof ITestCase t) {
+            return basic.createVerifyDependency(t, s, name);
+        } else if (stereotypes.contains("satisfy") && !(client instanceof ITestCase)) {
+            return basic.createSatisfyDependency(client, s, name);
+        } else if (stereotypes.contains("refine") && !(client instanceof ITestCase)) {
+            return basic.createRefineDependency(client, s, name);
+        }
+        return null;
     }
 
     /// An association class: Astah makes the class and its association in one, between the
@@ -1393,6 +1457,11 @@ public final class AstaExport {
                     madeClient = usage.getClient();
                     made = usage;
                     implied = Set.of("use");
+                } else if (requirementRelation(e, client, supplier, name) instanceof IDependency relation) {
+                    madeClient = relation.getClient();
+                    made = relation;
+                    // The API gives the dependency its stereotype.
+                    implied = Set.of("deriveReqt", "copy", "trace", "verify", "satisfy", "refine");
                 } else {
                     IDependency dependency = basic.createDependency(supplier, client, name);
                     madeClient = dependency.getClient();
@@ -1519,6 +1588,13 @@ public final class AstaExport {
                 frame(id, diagram);
                 structureDiagram(id, editor);
                 current = editor;
+            }
+            case "requirement" -> {
+                RequirementDiagramEditor rd = accessor.getDiagramEditorFactory().getRequirementDiagramEditor();
+                diagram = (IDiagram) begun(id, n -> rd.createRequirementDiagram((INamedElement) owner, n));
+                frame(id, diagram);
+                structureDiagram(id, rd);
+                current = rd;
             }
             case "sequence" -> {
                 // A sequence diagram brings its own interaction, owned by the interaction's owner.

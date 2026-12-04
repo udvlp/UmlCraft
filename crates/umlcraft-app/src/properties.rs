@@ -157,6 +157,10 @@ enum Field {
     /// An ER entity's conditions and indexes, one per line.
     ErChecks,
     ErIndexes,
+    /// A requirement's or test case's identifier.
+    Identifier,
+    /// A requirement's text.
+    RequirementText,
 }
 
 /// Inputs for one association end.
@@ -219,6 +223,9 @@ pub struct PropertiesPanel {
     /// ER entities: their conditions and indexes, one per line.
     er_checks: Entity<TextareaState>,
     er_indexes: Entity<TextareaState>,
+    /// Requirements and test cases: their identifier; requirements: their text.
+    identifier: Entity<InputState>,
+    requirement_text: Entity<TextareaState>,
     /// ER attributes: no key, key or partial key.
     er_key: Entity<Choice>,
     /// IS-A: subtypes not stated, disjoint or overlapping.
@@ -553,6 +560,8 @@ impl PropertiesPanel {
         let er_values = input(window, cx);
         let er_checks = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
         let er_indexes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
+        let identifier = cx.new(|cx| InputState::new(window, cx).placeholder("REQ-1"));
+        let requirement_text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
         let er_key = cx.new(|cx| SelectState::new(er_key_items(), None, window, cx));
         let disjoint = cx.new(|cx| SelectState::new(disjoint_items(), None, window, cx));
         let on_delete = cx.new(|cx| SelectState::new(er_action_items(), None, window, cx));
@@ -612,6 +621,7 @@ impl PropertiesPanel {
         watch(&cardinality, Field::Cardinality, cx);
         watch(&er_check, Field::ErCheck, cx);
         watch(&er_values, Field::ErValues, cx);
+        watch(&identifier, Field::Identifier, cx);
         for (i, end) in ends.iter().enumerate() {
             watch(&end.role, Field::Role(i), cx);
             watch(&end.multiplicity, Field::Multiplicity(i), cx);
@@ -623,6 +633,7 @@ impl PropertiesPanel {
             (&constraints, Field::ElementConstraints),
             (&er_checks, Field::ErChecks),
             (&er_indexes, Field::ErIndexes),
+            (&requirement_text, Field::RequirementText),
         ];
         for (state, field) in areas {
             subscriptions.push(cx.subscribe_in(
@@ -812,6 +823,8 @@ impl PropertiesPanel {
             er_values,
             er_checks,
             er_indexes,
+            identifier,
+            requirement_text,
             er_key,
             disjoint,
             on_delete,
@@ -1113,6 +1126,22 @@ impl PropertiesPanel {
                         p.default_value = text;
                     }
                     _ => {}
+                });
+            }
+            Field::Identifier => {
+                let value = Self::value(&self.identifier, cx);
+                self.apply(id, cx, move |data| match &mut data.kind {
+                    ElementKind::Requirement(p) => p.identifier = value,
+                    ElementKind::TestCase(p) => p.identifier = value,
+                    _ => {}
+                });
+            }
+            Field::RequirementText => {
+                let value = self.requirement_text.read(cx).value().to_string();
+                self.apply(id, cx, move |data| {
+                    if let ElementKind::Requirement(p) = &mut data.kind {
+                        p.text = value;
+                    }
                 });
             }
             Field::PhysicalName | Field::Datatype | Field::LengthPrecision => {
@@ -1619,6 +1648,11 @@ impl PropertiesPanel {
                 set_area(&self.er_checks, checks, window, cx);
                 set_area(&self.er_indexes, indexes, window, cx);
             }
+            ElementKind::Requirement(p) => {
+                set(&self.identifier, p.identifier.clone(), window, cx);
+                set_area(&self.requirement_text, p.text.clone(), window, cx);
+            }
+            ElementKind::TestCase(p) => set(&self.identifier, p.identifier.clone(), window, cx),
             ElementKind::ErDomain(p) => {
                 set(&self.datatype, p.datatype.clone(), window, cx);
                 set(&self.length_precision, p.length_precision.clone(), window, cx);
@@ -2078,6 +2112,17 @@ impl PropertiesPanel {
             | ElementKind::ErIsA(_)
             | ElementKind::ErDomain(_)
             | ElementKind::ErParticipation(_) => self.er_options(body, kind, id, cx),
+            ElementKind::Requirement(_) => {
+                let muted = cx.theme().muted_foreground;
+                body.child(input(muted, "prop.identifier", &self.identifier)).child(area(
+                    muted,
+                    "prop.requirement_text",
+                    &self.requirement_text,
+                ))
+            }
+            ElementKind::TestCase(_) => {
+                body.child(input(cx.theme().muted_foreground, "prop.identifier", &self.identifier))
+            }
             _ => self.behavior_options(body, kind, id, model, cx),
         }
     }

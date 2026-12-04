@@ -246,6 +246,15 @@ tool:
   termination: Termination
   durationConstraint: Duration constraint
   timeConstraint: Time constraint
+  requirement: Requirement
+  testCase: Test case
+  containment: Containment
+  deriveReqt: Derive
+  copyReqt: Copy
+  satisfy: Satisfy
+  verify: Verify
+  refine: Refine
+  trace: Trace
 tool_tip:
   associationClass: "An association with a class of its own: drag from one class to the other. The class joins the middle of the line with a dashed line"
   inputPin: "An input pin: click on or near an action. It belongs to the action and stays on its border"
@@ -275,6 +284,15 @@ tool_tip:
   notation_ie: "Entities as tables with their columns, relationships as lines with crow's feet"
   notation_idef1x: "Entities as tables with their columns and types, relationships as lines with a dot at the child"
   erLine: "One line for everything: attribute to what it describes, relationship to an entity (with [0,n]), IS-A to a super- or subtype (the first one to the supertype)"
+  requirement: "A requirement: what the system must do, with an identifier and its text"
+  testCase: "A test case that verifies requirements"
+  containment: "Drag from a requirement to one it contains (or between test cases): the second becomes part of the first"
+  deriveReqt: "Drag from the derived requirement to the one it is derived from"
+  copyReqt: "Drag from the copy to the requirement it copies"
+  satisfy: "Drag from what satisfies a requirement (a class, a block, a use case …) to the requirement"
+  verify: "Drag from a test case to the requirement it verifies"
+  refine: "Drag from what makes a requirement more precise (a use case, an activity …) to the requirement"
+  trace: "Drag from a requirement to another one it is traced to"
 diagram:
   class: Class diagram
   object: Object diagram
@@ -286,6 +304,7 @@ diagram:
   deployment: Deployment diagram
   compositeStructure: Composite structure diagram
   entityRelationship: ER diagram
+  requirement: Requirement diagram
 panel:
   model: Model
   properties: Properties
@@ -462,6 +481,8 @@ prop:
   er_action_set_default: SET DEFAULT
   er_action_restrict: RESTRICT
   er_action_no_action: NO ACTION
+  identifier: Id
+  requirement_text: Text
 template_kind:
   type: type
   value: value
@@ -827,6 +848,8 @@ kind:
   durationConstraint: Duration constraint
   timeConstraint: Time constraint
   constraint: Constraint
+  requirement: Requirement
+  testCase: Test case
 error:
   pin_outside: A pin goes on an action. Click on or near the border of an action.
   stub_outside: A stub state goes into a submachine state. Click inside a submachine state.

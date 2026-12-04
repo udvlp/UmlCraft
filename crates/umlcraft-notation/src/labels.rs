@@ -18,7 +18,7 @@ use crate::scene::{
 pub enum LabelKind {
     /// The name, stereotypes, a flow's guard or a transition's `trigger [guard] / effect`.
     Name,
-    /// «include», «extend» or «bind».
+    /// «include», «extend», «bind» or a requirement relation's stereotype.
     Keyword,
     Role {
         source: bool,

@@ -3,6 +3,18 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Requirement diagrams (SysML)**: requirements with an identifier and a text, which the box
+  shows as `Id = …` and `text = …` broken into lines to its width, and test cases, in a `req`
+  frame. Containment nests one requirement in another (a line with a circled plus at the
+  container); «deriveReqt», «copy», «satisfy», «verify», «refine» and «trace» connect only
+  what SysML allows, e.g. «verify» from a test case and «satisfy» from a class or use case
+  dragged onto the diagram. Identifier and text are edited in place or in the properties
+  panel. The diagrams are saved in `.ucraft` files (format version 8), imported from and
+  exported to `.asta`, and drawn by the MCP server, whose `uml-modeling` skill explains them;
+  the sample project has one.
+
 ## 0.26.2 – 2026-12-01
 
 - **Signed and notarized macOS builds**: the app and the disk image carry a Developer ID

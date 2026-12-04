@@ -21,9 +21,10 @@ use umlcraft_model::{
     LifelineProps, LineShape, LinkEnd, LinkProps, MessageGate, MessageProps, MessageSort, Model,
     Multiplicity, Navigability, ObjectEffect, ObjectOrdering, Op, OperationProps,
     ParameterDirection, ParameterDirections, ParameterProps, Point, PortProps, Presentation,
-    PseudostateKind, Qualifier, Rect, Regions, Shape, SharedStyle, SlotProps, StateInvariantProps,
-    StateProps, Style, TaggedValue, TemplateParameterKind, TemplateParameterProps,
-    TerminationProps, TimeConstraintProps, TransitionProps, TypeExpr, TypeRef, Visibility,
+    PseudostateKind, Qualifier, Rect, Regions, RequirementProps, Shape, SharedStyle, SlotProps,
+    StateInvariantProps, StateProps, Style, TaggedValue, TemplateParameterKind,
+    TemplateParameterProps, TerminationProps, TestCaseProps, TimeConstraintProps, TransitionProps,
+    TypeExpr, TypeRef, Visibility,
 };
 use umlcraft_notation::composite;
 use umlcraft_notation::palette;
@@ -288,6 +289,22 @@ fn foreign_notation(tags: &[(String, String)]) -> Option<&'static str> {
             None
         }
     })
+}
+
+/// The requirement or test case Astah's tagged values make of a class
+/// (`jude.require.kind.requirement`, `.testcase`, with `jude.require.id` and `.text`).
+fn requirement_kind(tags: &[(String, String)]) -> Option<ElementKind> {
+    let tag = |key: &str| tags.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
+    let set = |key: &str| tag(key).is_some_and(|v| v == "true");
+    let identifier = tag("jude.require.id").unwrap_or_default();
+    if set("jude.require.kind.requirement") {
+        let text = tag("jude.require.text").unwrap_or_default();
+        Some(ElementKind::Requirement(RequirementProps { identifier, text }))
+    } else if set("jude.require.kind.testcase") {
+        Some(ElementKind::TestCase(TestCaseProps { identifier }))
+    } else {
+        None
+    }
 }
 
 /// Astah's names for regions it creates, `Region0`, `Region1` …, or none.
@@ -607,6 +624,14 @@ impl Importer<'_> {
                 let data = self.data(child, ElementKind::Package, &[]);
                 if let Some(package) = self.create(id, data, Some(child)) {
                     self.nested(child, |im| im.er_walk(child, package));
+                }
+                continue;
+            }
+            // Requirements and test cases are classes marked by tagged values.
+            if let Some(kind) = requirement_kind(&tags) {
+                let data = self.data(child, kind, &["requirement", "testCase"]);
+                if let Some(requirement) = self.create(id, data, Some(child)) {
+                    self.nested(child, |im| im.walk(child, requirement));
                 }
                 continue;
             }
@@ -1632,6 +1657,7 @@ impl Importer<'_> {
             (_, "Component Diagram") => DiagramKind::Component,
             (_, "Deployment Diagram") => DiagramKind::Deployment,
             (_, "CompositeStructure Diagram") => DiagramKind::CompositeStructure,
+            (_, "Requirement Diagram") => DiagramKind::Requirement,
             _ => {
                 self.skip(object);
                 return;
@@ -1686,6 +1712,37 @@ mod tests {
         assert_eq!(neutral_tag("jude.c_sharp.override"), "csharp.override");
         assert_eq!(neutral_tag("jude.c_plus.virtual"), "cpp.virtual");
         assert_eq!(neutral_tag("author"), "author");
+    }
+
+    /// Astah keeps requirements and test cases as classes with tagged values, which become the
+    /// elements' own kinds and are not kept as tags.
+    #[test]
+    fn requirement_tags_make_requirements_and_test_cases() {
+        let tags = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs.iter().map(|&(k, v)| (k.to_owned(), v.to_owned())).collect()
+        };
+        let requirement = tags(&[
+            ("jude.require.kind.requirement", "true"),
+            ("jude.require.id", "REQ-1"),
+            ("jude.require.text", "Customers order goods."),
+        ]);
+        assert_eq!(
+            requirement_kind(&requirement),
+            Some(ElementKind::Requirement(RequirementProps {
+                identifier: "REQ-1".into(),
+                text: "Customers order goods.".into(),
+            }))
+        );
+        let test = tags(&[("jude.require.kind.testcase", "true"), ("jude.require.id", "TC-1")]);
+        assert_eq!(
+            requirement_kind(&test),
+            Some(ElementKind::TestCase(TestCaseProps { identifier: "TC-1".into() }))
+        );
+        assert_eq!(requirement_kind(&tags(&[("jude.require.kind.requirement", "false")])), None);
+        assert_eq!(requirement_kind(&tags(&[("author", "ulf")])), None);
+        for (key, _) in requirement.iter().chain(&test) {
+            assert!(is_internal_tag(key), "{key}");
+        }
     }
 
     #[test]

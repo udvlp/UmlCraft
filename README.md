@@ -37,6 +37,7 @@ between releases is in the [changelog](CHANGELOG.md).
 | Component and deployment | Components, artifacts and nodes with their icons, objects and instances, deployments |
 | Composite structure | The inside of a class or component: parts `name : Type [m]` drawn in it, ports on the border of the class and of typed parts, connectors between parts and ports, realizations and dependencies from ports to interfaces, which can be drawn as a circle or, when required, as a socket. A part dragged over its class's border takes the border along, and ports stay on their border when it moves or changes size |
 | Entity-relationship | Chen, IE (crow's feet) or IDEF1X, switched per diagram, which converts it and keeps the entities in place. IE and IDEF1X: tables with the primary key above a divider and the other columns below, foreign key columns marked `(FK)`, types and lengths optional, logical or physical names; identifying, non-identifying and many-to-many lines from parent to child that copy the parent's key into the child, cardinalities as crow's feet or IDEF1X dots, subtypes with their symbol and discriminator. Chen notation: entities (also weak and associative), attributes with keys and partial keys, derived, multivalued and composite attributes, relationships (binary, n-ary, identifying, with attributes) and IS-A (total, disjoint or overlapping); one line tool that makes what its ends call for; `[min,max]` cardinalities on the lines, the maximum a number or a letter for many (`[0,n]`, `[0,m]`, `[1,q]`), read look-across or, switched per diagram, as `(min,max)` at the entity or as Chen's ratios (`1 : n`), set from the context menu or edited in place, total participation as a double line; database properties of entities, attributes and relationships (physical name, type, length, not null, default, unique, numbered by the database, `ON DELETE`/`ON UPDATE`). Arranged automatically like the UML diagrams; Astah's ER diagrams are imported from and exported to `.asta` |
+| Requirement (SysML) | Requirements with their identifier and text (`Id = …`, `text = …`, broken into lines to the box's width as in Astah and edited in place or in the properties panel), test cases, packages and notes, in a `req` frame; containment (a circled plus at the container, which also nests the requirement in the model), «deriveReqt», «copy», «satisfy», «verify», «refine» and «trace», each allowed only between what SysML allows: «verify» from a test case, «satisfy» and «refine» from classes, use cases and other model elements dragged onto the diagram from the model tree. Imported from and exported to `.asta` |
 
 Diagrams imported from `.asta` files keep their layout, sizes and colors. The properties panel
 sets per class box what it shows of its members (stereotypes, visibility, types, initial
@@ -48,7 +49,7 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
 ## Files
 
 - **Open `.asta` files** (File › Import .asta project, or simply open the file): Astah project
-  files with the model, all UML diagram kinds above and ER diagrams, positions, sizes, waypoints, line styles, notes,
+  files with the model, all UML diagram kinds above, ER and requirement diagrams, positions, sizes, waypoints, line styles, notes,
   free texts and lines, and colors. Anything UmlCraft cannot represent yet is skipped and reported.
 - **Export to `.asta`** (File › Export › .asta project …): writes `.asta` files through the
   official API of an installed Astah; without one the menu item explains what is missing. What
@@ -264,9 +265,11 @@ drawn with the app's settings (column, guillemets, …), as by the MCP server.
   regions, exception handlers, and signals as model elements of their own (a send signal or
   accept event action names its signal); pins not shown on a diagram are left out of the
   `.asta` export
-- Data flow diagrams, flowcharts, communication, timing, requirement
-  and mind map diagrams and matrices in `.asta` files (skipped on import); of ER models, the
-  domains (their datatype is kept), entity types and indexes
+- Data flow diagrams, flowcharts, communication, timing and mind map diagrams, requirement
+  tables and matrices in `.asta` files (skipped on import); of ER models, the domains (their
+  datatype is kept), entity types and indexes
+- SysML block definition, internal block and parametric diagrams, which Astah Professional
+  does not have either (Astah SysML does)
 - ER diagrams in Chen notation are exported to `.asta` in IE notation, as Astah has no Chen;
   relationships of more than two entities or with attributes of their own, `UNIQUE` and
   disjoint or overlapping subtypes are left out of the export

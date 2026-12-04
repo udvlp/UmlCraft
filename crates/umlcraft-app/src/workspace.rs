@@ -999,6 +999,17 @@ impl Workspace {
         });
     }
 
+    /// Sets a requirement's identifier or, with `text`, its text, typed in its row.
+    pub fn set_requirement_field(&mut self, element: Id, text: bool, value: &str) {
+        self.change("edit.properties", |tx| {
+            tx.update(element, |d| match &mut d.kind {
+                ElementKind::Requirement(p) if text => p.text = value.to_owned(),
+                ElementKind::Requirement(p) => p.identifier = value.trim().to_owned(),
+                _ => {}
+            })
+        });
+    }
+
     /// Sets the value `instance` gives `attribute`, typed in place as `name = value`.
     pub fn set_slot(&mut self, instance: Id, attribute: Id, text: &str) {
         self.change("edit.set_slots", |tx| object::set_slot(tx, instance, attribute, text));
@@ -1298,6 +1309,7 @@ impl NewItem {
             Self::Diagram(DiagramKind::Deployment) => "diagram.deployment".into(),
             Self::Diagram(DiagramKind::CompositeStructure) => "diagram.compositeStructure".into(),
             Self::Diagram(DiagramKind::EntityRelationship) => "diagram.entityRelationship".into(),
+            Self::Diagram(DiagramKind::Requirement) => "diagram.requirement".into(),
             Self::ObjectDiagram => "diagram.object".into(),
             Self::Structogram => "kind.structogram".into(),
         }

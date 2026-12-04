@@ -8,9 +8,9 @@ use umlcraft_model::{
     ElementData, ElementKind, ErAttributeProps, ErEntityProps, ErIsAProps, ErKey,
     ErRelationshipProps, ExtendProps, Id, IncludeProps, InstanceKind, InstanceProps,
     InteractionOperandProps, InteractionOperator, InteractionUseProps, LifelineProps, MessageGate,
-    MessageSort, Model, ModelError, Point, PseudostateKind, Rect, Result, Shape, Size,
-    StateInvariantProps, StateProps, TerminationProps, TimeConstraintProps, Tx, TypeRef, View,
-    Visibility,
+    MessageSort, Model, ModelError, Point, PseudostateKind, Rect, RequirementProps,
+    RequirementRelation, Result, Shape, Size, StateInvariantProps, StateProps, TerminationProps,
+    TestCaseProps, TimeConstraintProps, Tx, TypeRef, View, Visibility,
 };
 
 use crate::sequence::{self, Slot};
@@ -111,6 +111,9 @@ pub enum NodeTool {
     ErRelationship,
     ErIdentifyingRelationship,
     ErIsA,
+    /// Requirement diagrams (SysML).
+    Requirement,
+    TestCase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -154,6 +157,11 @@ pub enum EdgeTool {
     ErManyToMany,
     /// ER diagrams in IE and IDEF1X: from a supertype to a subtype.
     ErSubtype,
+    /// Requirement diagrams: from a requirement to one it contains, which becomes its child
+    /// (likewise between test cases); drawn with a circled plus at the container.
+    Containment,
+    /// Requirement diagrams: a dependency with the relation's stereotype.
+    Requirement(RequirementRelation),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -324,6 +332,19 @@ pub fn palette(kind: DiagramKind) -> Vec<Tool> {
             ],
             &[E::ErLine, E::NoteAnchor],
         ),
+        DiagramKind::Requirement => (
+            &[N::Requirement, N::TestCase, N::Package, N::Note],
+            &[
+                E::Containment,
+                E::Requirement(RequirementRelation::DeriveReqt),
+                E::Requirement(RequirementRelation::Copy),
+                E::Requirement(RequirementRelation::Satisfy),
+                E::Requirement(RequirementRelation::Verify),
+                E::Requirement(RequirementRelation::Refine),
+                E::Requirement(RequirementRelation::Trace),
+                E::NoteAnchor,
+            ],
+        ),
     };
     std::iter::once(Tool::Select)
         .chain(nodes.iter().map(|&n| Tool::Node(n)))
@@ -458,6 +479,8 @@ impl NodeTool {
             Self::ErRelationship => "erRelationship",
             Self::ErIdentifyingRelationship => "erIdentifyingRelationship",
             Self::ErIsA => "erIsA",
+            Self::Requirement => "requirement",
+            Self::TestCase => "testCase",
         }
     }
 
@@ -626,6 +649,8 @@ impl NodeTool {
                 ElementKind::ErRelationship(ErRelationshipProps::new(true))
             }
             Self::ErIsA => ElementKind::ErIsA(ErIsAProps::default()),
+            Self::Requirement => ElementKind::Requirement(RequirementProps::default()),
+            Self::TestCase => ElementKind::TestCase(TestCaseProps::default()),
         }
     }
 
@@ -718,6 +743,9 @@ impl NodeTool {
             | Self::ErDerivedAttribute => Size::new(80.0, 30.0),
             Self::ErRelationship | Self::ErIdentifyingRelationship => Size::new(80.0, 50.0),
             Self::ErIsA => Size::new(80.0, 50.0),
+            // Astah's sizes of an empty requirement and test case.
+            Self::Requirement => Size::new(115.0, 76.375),
+            Self::TestCase => Size::new(98.0, 68.1875),
         }
     }
 }
@@ -736,7 +764,14 @@ fn is_class_like(kind: &ElementKind) -> bool {
 /// by depending on them.
 fn is_dependable(kind: &ElementKind) -> bool {
     kind.is_classifier()
-        || matches!(kind, ElementKind::Package | ElementKind::Instance(_) | ElementKind::Port(_))
+        || matches!(
+            kind,
+            ElementKind::Package
+                | ElementKind::Instance(_)
+                | ElementKind::Port(_)
+                | ElementKind::Requirement(_)
+                | ElementKind::TestCase(_)
+        )
 }
 
 impl EdgeTool {
@@ -769,6 +804,15 @@ impl EdgeTool {
             Self::ErNonIdentifying => "erNonIdentifying",
             Self::ErManyToMany => "erManyToMany",
             Self::ErSubtype => "erSubtype",
+            Self::Containment => "containment",
+            Self::Requirement(r) => match r {
+                RequirementRelation::DeriveReqt => "deriveReqt",
+                RequirementRelation::Copy => "copyReqt",
+                RequirementRelation::Satisfy => "satisfy",
+                RequirementRelation::Verify => "verify",
+                RequirementRelation::Refine => "refine",
+                RequirementRelation::Trace => "trace",
+            },
         }
     }
 
@@ -887,6 +931,14 @@ impl EdgeTool {
             Self::ErIdentifying | Self::ErSubtype => {
                 !same && matches!((source, target), (K::ErEntity(_), K::ErEntity(_)))
             }
+            Self::Containment => {
+                !same
+                    && matches!(
+                        (source, target),
+                        (K::Requirement(_), K::Requirement(_)) | (K::TestCase(_), K::TestCase(_))
+                    )
+            }
+            Self::Requirement(r) => !same && r.accepts(source, target),
         }
     }
 
@@ -905,7 +957,7 @@ impl EdgeTool {
             Self::Link => Some(ElementKind::link(source, target)),
             Self::Generalization => Some(ElementKind::generalization(source, target)),
             Self::Realization => Some(ElementKind::Realization(directed)),
-            Self::Dependency => Some(ElementKind::Dependency(directed)),
+            Self::Dependency | Self::Requirement(_) => Some(ElementKind::Dependency(directed)),
             Self::Include => {
                 Some(ElementKind::Include(IncludeProps { including: source, addition: target }))
             }
@@ -926,6 +978,7 @@ impl EdgeTool {
             // What it becomes depends on the kinds of its ends; `er::connect` makes it, and
             // `er::relate` the lines of IE and IDEF1X.
             Self::NoteAnchor
+            | Self::Containment
             | Self::ErLine
             | Self::ErIdentifying
             | Self::ErNonIdentifying
@@ -1042,6 +1095,18 @@ pub fn can_show(diagram: DiagramKind, kind: &ElementKind) -> bool {
                 | ElementKind::ErIsA(_)
                 | ElementKind::Comment(_)
         ),
+        // Requirements and test cases, and what satisfies or refines them.
+        DiagramKind::Requirement => {
+            kind.is_classifier()
+                || matches!(
+                    kind,
+                    ElementKind::Requirement(_)
+                        | ElementKind::TestCase(_)
+                        | ElementKind::Package
+                        | ElementKind::Instance(_)
+                        | ElementKind::Comment(_)
+                )
+        }
     }
 }
 
@@ -1077,6 +1142,8 @@ pub fn default_size_for(kind: &ElementKind) -> Size {
         ElementKind::ErAttribute(_) => NodeTool::ErAttribute,
         ElementKind::ErRelationship(_) => NodeTool::ErRelationship,
         ElementKind::ErIsA(_) => NodeTool::ErIsA,
+        ElementKind::Requirement(_) => NodeTool::Requirement,
+        ElementKind::TestCase(_) => NodeTool::TestCase,
         _ => NodeTool::Class,
     };
     tool.default_size()
@@ -1252,8 +1319,9 @@ fn add_node_for(tx: &mut Tx<'_>, diagram: Id, element: Id, bounds: Rect) -> Resu
     };
     // New class boxes and objects size themselves to their content, as in Astah.
     let object = matches!(kind, ElementKind::Instance(p) if p.instance == InstanceKind::Object);
+    let requirement = matches!(kind, ElementKind::Requirement(_) | ElementKind::TestCase(_));
     presentation.style.auto_size =
-        (crate::scene::is_boxed_classifier(kind) || object) && !structured;
+        (crate::scene::is_boxed_classifier(kind) || object || requirement) && !structured;
     if is_container(kind) || fragment || structured {
         let id = presentation.id;
         let index = behind_contents(model, diagram, bounds);
@@ -1425,6 +1493,9 @@ fn connect_as(
     if let Some(line) = crate::er::IeLine::of(tool) {
         return crate::er::relate(tx, diagram, line, source, target);
     }
+    if tool == EdgeTool::Containment {
+        return contain(tx, diagram, source, target);
+    }
     if matches!(tool, EdgeTool::DurationConstraint | EdgeTool::TimeConstraint) {
         if (source == target) != (tool == EdgeTool::TimeConstraint) {
             return Err(ModelError::Refused(Refusal::NotOnMessage));
@@ -1461,7 +1532,11 @@ fn connect_as(
             };
             // A constraint between associations is mostly an exclusive or.
             let name = if tool == EdgeTool::Constraint { CONSTRAINT_NAME } else { "" };
-            let element = tx.create(owner, ElementData::new(name, kind))?;
+            let mut data = ElementData::new(name, kind);
+            if let EdgeTool::Requirement(r) = tool {
+                data.stereotypes = vec![r.stereotype().into()];
+            }
+            let element = tx.create(owner, data)?;
             let edge = tx.add_edge(diagram, Some(element), source, target, waypoints)?;
             if tool == EdgeTool::AssociationClass {
                 let owner = tx.model().element(element)?.owner().unwrap_or(owner);
@@ -1483,6 +1558,33 @@ fn connect_as(
             tx.add_edge(diagram, None, source, target, Vec::new())
         }
     }
+}
+
+/// Draws a containment line from the requirement (or test case) at `source` to the one at
+/// `target`, which becomes its child. Lines showing the target's old containment, on any
+/// diagram, go: they no longer say what the model does.
+fn contain(tx: &mut Tx<'_>, diagram: Id, source: Id, target: Id) -> Result<Id> {
+    let model = tx.model();
+    let view = model.view_of(diagram)?;
+    let (s, t) = (element_of(view, source)?, element_of(view, target)?);
+    let (sk, tk) = (model.element(s)?.kind(), model.element(t)?.kind());
+    if !EdgeTool::Containment.accepts(sk, tk, s == t) || model.is_ancestor(t, s) {
+        let (tool, from, to) = (EdgeTool::Containment.key(), sk.type_name(), tk.type_name());
+        return Err(ModelError::Refused(Refusal::CannotConnect { tool, from, to }));
+    }
+    if model.element(t)?.owner() != Some(s) {
+        let old: Vec<(Id, Id)> = model
+            .shown_on(t)
+            .into_iter()
+            .filter(|&(d, p)| model.view(d).and_then(|v| v.get(p)).is_some_and(|p| p.is_edge()))
+            .collect();
+        for (d, p) in old {
+            tx.remove_presentation(d, p)?;
+        }
+        let index = tx.model().children(s).len();
+        tx.move_element(t, s, index)?;
+    }
+    tx.add_edge(diagram, Some(t), source, target, Vec::new())
 }
 
 /// The constraint a new constraint between associations states.
@@ -1609,6 +1711,10 @@ pub fn relationship_kinds(
     edge: Id,
 ) -> Option<(EdgeTool, Vec<(EdgeTool, bool)>)> {
     let (element, s, t) = relationship_ends(model, diagram, edge).ok()?;
+    // The relations of requirements are what they are; Change kind does not apply.
+    if RequirementRelation::of(&model.get(element)?.data().stereotypes).is_some() {
+        return None;
+    }
     let current = relationship_tool(model.get(element)?.kind())?;
     let kinds = RELATIONSHIP_TOOLS.iter().map(|&tool| (tool, may_become(model, s, t, tool)));
     Some((current, kinds.collect()))
@@ -2448,6 +2554,62 @@ mod tests {
             })
             .unwrap();
         assert_eq!(doc.model().view(d).unwrap().presentations()[0].id, lane);
+    }
+
+    #[test]
+    fn requirements_contain_requirements_and_relate_by_their_rules() {
+        let (mut doc, ids) = order_system();
+        let d = ids.requirement_diagram;
+        let at = |x: f32, y: f32| Point::new(x, y);
+        let (whole, part, test, contained, verify) = doc
+            .edit("create", |tx| {
+                let (w, nw) =
+                    create_node(tx, d, NodeTool::Requirement, at(600.0, 80.0), "Requirement")?;
+                let (p, np) =
+                    create_node(tx, d, NodeTool::Requirement, at(600.0, 300.0), "Requirement")?;
+                let (t, nt) = create_node(tx, d, NodeTool::TestCase, at(800.0, 80.0), "TestCase")?;
+                let contained = connect(tx, d, EdgeTool::Containment, nw, np)?;
+                let verify =
+                    connect(tx, d, EdgeTool::Requirement(RequirementRelation::Verify), nt, np)?;
+                Ok((w, p, t, contained, verify))
+            })
+            .unwrap();
+        let model = doc.model();
+        model.check().unwrap();
+        assert_eq!(model.get(whole).unwrap().name(), "Requirement1");
+        // The contained requirement is the other one's child, and the line shows it.
+        assert_eq!(model.get(part).unwrap().owner(), Some(whole));
+        let view = model.view(d).unwrap();
+        assert_eq!(view.get(contained).unwrap().element, Some(part));
+        let verify = model.get(view.get(verify).unwrap().element.unwrap()).unwrap();
+        assert_eq!(verify.data().stereotypes, ["verify"]);
+        assert!(matches!(
+            verify.kind(),
+            ElementKind::Dependency(p) if p.client == test && p.supplier == part
+        ));
+        let scene =
+            crate::scene::build(model, d, &Default::default(), &crate::scene::ApproxMeasure);
+        let line = scene.edges.iter().find(|e| e.id == contained).unwrap();
+        assert_eq!(line.source_marker, crate::scene::EndMarker::Containment);
+        // A requirement cannot verify, nor contain what contains it; a test case can satisfy
+        // nothing.
+        let node = |m: &Model, id: Id| m.view(d).unwrap().presentations_of(id).next().unwrap().id;
+        let m = doc.model();
+        let (nw, np, nt, order) =
+            (node(m, whole), node(m, part), node(m, test), node(m, ids.order));
+        for (tool, s, t) in [
+            (EdgeTool::Requirement(RequirementRelation::Verify), nw, np),
+            (EdgeTool::Requirement(RequirementRelation::Satisfy), nt, np),
+            (EdgeTool::Containment, np, nw),
+            (EdgeTool::Containment, nt, nw),
+        ] {
+            assert!(doc.edit("refused", |tx| connect(tx, d, tool, s, t)).is_err(), "{tool:?}");
+        }
+        // The order may satisfy a requirement.
+        doc.edit("satisfy", |tx| {
+            connect(tx, d, EdgeTool::Requirement(RequirementRelation::Satisfy), order, nw)
+        })
+        .unwrap();
     }
 
     #[test]

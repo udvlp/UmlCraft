@@ -1,6 +1,6 @@
 //! A small example project with a diagram of each UML kind but composite structures (class,
-//! use case, sequence, activity, state machine, component, deployment); no ER diagram and no
-//! structogram.
+//! use case, sequence, activity, state machine, component, deployment) and a SysML requirement
+//! diagram; no ER diagram and no structogram.
 //! Used by tests and the format round trip; the app's sample project is its own
 //! (`umlcraft-mcp/src/sample.rs`).
 
@@ -9,8 +9,9 @@ use crate::document::Document;
 use crate::element::{
     ActivityNodeKind, Aggregation, ClassifierProps, CombinedFragmentProps, DirectedProps,
     ElementData, ElementKind, InstanceKind, InstanceProps, InteractionOperandProps,
-    InteractionOperator, LifelineProps, MessageSort, Multiplicity, PseudostateKind, SlotProps,
-    StateProps, TransitionProps, TypeRef, Visibility,
+    InteractionOperator, LifelineProps, MessageSort, Multiplicity, PseudostateKind,
+    RequirementProps, RequirementRelation, SlotProps, StateProps, TestCaseProps, TransitionProps,
+    TypeRef, Visibility,
 };
 use crate::geometry::{Point, Rect};
 use crate::id::Id;
@@ -35,6 +36,8 @@ pub struct OrderSystem {
     pub deployment_diagram: Id,
     /// A class diagram showing objects and a link.
     pub object_diagram: Id,
+    /// Requirements, a test case and the order satisfying one of them.
+    pub requirement_diagram: Id,
 }
 
 pub fn order_system() -> (Document, OrderSystem) {
@@ -472,6 +475,61 @@ pub fn order_system() -> (Document, OrderSystem) {
                 tx.add_edge(state_diagram, Some(transition), from.1, to.1, waypoints)?;
             }
 
+            // What the orders must do: a requirement containing another one, which the order
+            // satisfies and a test case verifies.
+            let requirement = |identifier: &str, text: &str| {
+                ElementKind::Requirement(RequirementProps {
+                    identifier: identifier.into(),
+                    text: text.into(),
+                })
+            };
+            let orders = tx.create(
+                domain,
+                ElementData::new("Orders", requirement("REQ-1", "Customers order goods.")),
+            )?;
+            let totals = tx.create(
+                orders,
+                ElementData::new("Totals", requirement("REQ-1.1", "An order shows its total.")),
+            )?;
+            let test = tx.create(
+                domain,
+                ElementData::new(
+                    "Total test",
+                    ElementKind::TestCase(TestCaseProps { identifier: "TC-1".into() }),
+                ),
+            )?;
+            let relation = |client: Id, supplier: Id, r: RequirementRelation| {
+                ElementData::new("", ElementKind::Dependency(DirectedProps { client, supplier }))
+                    .with_stereotype(r.stereotype())
+            };
+            let verify = tx.create(domain, relation(test, totals, RequirementRelation::Verify))?;
+            let satisfy =
+                tx.create(domain, relation(order, totals, RequirementRelation::Satisfy))?;
+            let requirement_diagram = tx.create(
+                domain,
+                ElementData::new("Requirements", ElementKind::diagram(DiagramKind::Requirement)),
+            )?;
+            let n_orders = tx.add_node(
+                requirement_diagram,
+                Some(orders),
+                Rect::new(80.0, 80.0, 115.0, 76.375),
+            )?;
+            let n_totals = tx.add_node(
+                requirement_diagram,
+                Some(totals),
+                Rect::new(80.0, 240.0, 115.0, 91.469),
+            )?;
+            let n_test =
+                tx.add_node(requirement_diagram, Some(test), Rect::new(320.0, 80.0, 98.0, 68.19))?;
+            let n_order = tx.add_node(
+                requirement_diagram,
+                Some(order),
+                Rect::new(320.0, 260.0, 160.0, 100.0),
+            )?;
+            tx.add_edge(requirement_diagram, Some(totals), n_orders, n_totals, vec![])?;
+            tx.add_edge(requirement_diagram, Some(verify), n_test, n_totals, vec![])?;
+            tx.add_edge(requirement_diagram, Some(satisfy), n_order, n_totals, vec![])?;
+
             Ok(OrderSystem {
                 domain,
                 customer,
@@ -488,6 +546,7 @@ pub fn order_system() -> (Document, OrderSystem) {
                 component_diagram,
                 deployment_diagram,
                 object_diagram,
+                requirement_diagram,
             })
         })
         .expect("sample model is valid");

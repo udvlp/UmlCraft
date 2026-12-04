@@ -1,7 +1,7 @@
 //! Localized names for model elements.
 
 use rust_i18n::t;
-use umlcraft_model::{Element, ElementKind, Id, Model, Visibility};
+use umlcraft_model::{Element, ElementKind, Id, Model, RequirementRelation, Visibility};
 use umlcraft_notation::palette::NodeTool;
 use umlcraft_notation::sequence::{interaction_use_text, message_text, operator_keyword};
 
@@ -97,6 +97,9 @@ fn shown_name(model: &Model, e: &Element) -> String {
         ElementKind::Transition(p) => p.label(),
         ElementKind::InternalTransition(p) => p.label(),
         ElementKind::Class(_) => umlcraft_notation::member::display_name(model, e.id()),
+        // A requirement relation by its stereotype, as the diagram labels it.
+        ElementKind::Dependency(_) => RequirementRelation::of(&e.data().stereotypes)
+            .map_or_else(String::new, |r| format!("«{}»", r.stereotype())),
         // A structogram is named by its root's text (the signature).
         ElementKind::Structogram(p) => p.structogram.text().join("\n"),
         _ => String::new(),
@@ -359,5 +362,20 @@ mod tests {
             "Wareneingang aus Einkauf bearbeiten"
         );
         assert_eq!(one_line("Kunde"), "Kunde");
+    }
+
+    #[test]
+    fn requirement_relations_are_named_by_their_stereotype() {
+        let (doc, ids) = order_system();
+        let model = doc.model();
+        let shown: Vec<String> = model
+            .children(ids.domain)
+            .iter()
+            .filter_map(|&c| model.get(c))
+            .filter(|c| matches!(c.kind(), ElementKind::Dependency(_)))
+            .map(|c| super::tree_name(model, c))
+            .collect();
+        assert!(shown.contains(&"«verify»".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"«satisfy»".to_owned()), "{shown:?}");
     }
 }

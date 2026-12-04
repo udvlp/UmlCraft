@@ -487,6 +487,9 @@ struct InlineEdit {
     /// edited, with how the diagram wrote ER cardinalities when the editing began: the text
     /// is read that way even if the diagram's reading changes before it is written back.
     end: Option<(usize, bool, er::CardinalityReading)>,
+    /// A requirement's identifier (`RowRole::RequirementId`) or text (`RequirementText`)
+    /// typed in its row.
+    requirement: Option<RowRole>,
     editor: Editor,
     _subscription: Subscription,
 }
@@ -2297,6 +2300,13 @@ impl DiagramCanvas {
                     false,
                 )
             }
+            // A requirement's rows `Id = …` and `text = …` edit what follows the `=`.
+            ElementKind::Requirement(r) if role == RowRole::RequirementId => {
+                (r.identifier.clone(), false)
+            }
+            ElementKind::Requirement(r) if role == RowRole::RequirementText => {
+                (r.text.clone(), true)
+            }
             _ if role == RowRole::Member => (member_text(model, element), false),
             // A slot shows as `name = value`; only the value is taken back.
             _ if role == RowRole::Slot => {
@@ -2324,6 +2334,11 @@ impl DiagramCanvas {
             cx.notify();
         });
         self.open_editor(element, slot_of, false, rect, text, multi_line, window, cx);
+        if let Some(edit) = &mut self.editing
+            && matches!(role, RowRole::RequirementId | RowRole::RequirementText)
+        {
+            edit.requirement = Some(role);
+        }
         true
     }
 
@@ -2398,6 +2413,7 @@ impl DiagramCanvas {
             original,
             new_member: None,
             end: None,
+            requirement: None,
             editor: editor.0,
             _subscription: editor.1,
         });
@@ -2509,6 +2525,11 @@ impl DiagramCanvas {
             return;
         }
         let element = edit.element;
+        if let Some(role) = edit.requirement {
+            let text_row = role == RowRole::RequirementText;
+            self.update_workspace(cx, |ws| ws.set_requirement_field(element, text_row, &text));
+            return;
+        }
         match edit.slot_of {
             _ if edit.free_text => self.update_workspace(cx, |ws| ws.set_free_text(element, &text)),
             Some(object) => self.update_workspace(cx, |ws| ws.set_slot(object, element, &text)),

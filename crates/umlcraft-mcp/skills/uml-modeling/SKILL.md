@@ -1,6 +1,6 @@
 ---
 name: uml-modeling
-description: Draw and change UML diagrams, ER diagrams and structograms in UmlCraft with its MCP tools. Use when asked to model a system, sketch classes, use cases, sequences, activities, states, components or a database, or to turn code or a description into a diagram.
+description: Draw and change UML diagrams, ER diagrams and structograms in UmlCraft with its MCP tools. Use when asked to model a system, sketch classes, use cases, sequences, activities, states, components, requirements or a database, or to turn code or a description into a diagram.
 ---
 
 # Modeling with UmlCraft
@@ -33,6 +33,7 @@ everywhere, removing it from a diagram keeps it in the model.
 | Which machines run which artifacts? | `deployment` |
 | Which parts and ports does a class hold inside? | `composite_structure` |
 | Which tables, keys and relationships? | `entity_relationship` (see [ER diagrams](references/er-diagrams.md)) |
+| What must the system do, and what satisfies and verifies it? | `requirement` (SysML; see [requirement diagrams](references/requirement-diagrams.md)) |
 | How does one algorithm or method run? | a structogram (see [structograms](references/structograms.md)) |
 
 The references hold what each kind needs beyond the steps below; read the one for the kind

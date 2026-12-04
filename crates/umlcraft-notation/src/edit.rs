@@ -233,7 +233,8 @@ pub fn behavior_of(kind: DiagramKind) -> Option<ElementKind> {
         | DiagramKind::Component
         | DiagramKind::Deployment
         | DiagramKind::CompositeStructure
-        | DiagramKind::EntityRelationship => None,
+        | DiagramKind::EntityRelationship
+        | DiagramKind::Requirement => None,
     }
 }
 
@@ -246,9 +247,18 @@ pub fn create_diagram(tx: &mut Tx<'_>, owner: Id, kind: DiagramKind, name: &str)
             let behavior = tx.create(owner, ElementData::new(name, behavior))?;
             tx.create(behavior, diagram)
         }
+        // A requirement diagram starts with its frame, as in Astah and SysML.
+        None if kind == DiagramKind::Requirement => {
+            let diagram = tx.create(owner, diagram)?;
+            tx.add_node(diagram, Some(diagram), REQUIREMENT_FRAME)?;
+            Ok(diagram)
+        }
         None => tx.create(owner, diagram),
     }
 }
+
+/// Where a new requirement diagram's frame goes; it grows around what the diagram shows.
+const REQUIREMENT_FRAME: Rect = Rect::new(10.0, 10.0, 300.0, 200.0);
 
 /// Moves all constraint labels of the line `presentation` by `by`, as Astah's editor moves them
 /// together; each keeps its own offset from where the layout puts it. Offsets that come to

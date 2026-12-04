@@ -327,6 +327,11 @@ pub enum Figure {
         compartments: Vec<Compartment>,
         template: Option<Rect>,
     },
+    /// A requirement or test case: a box with a 2 px border and a line at `separator` between
+    /// its name and its identifier and text.
+    Requirement {
+        separator: f32,
+    },
     /// Interface drawn as a small circle.
     Lollipop,
     /// Required interface drawn as a socket: a half circle of the lollipop's size, open toward
@@ -653,6 +658,10 @@ pub enum RowRole {
     Member,
     /// A slot of an object; the row's element is the slot's attribute, the node's the object.
     Slot,
+    /// A requirement's `Id = …` (its identifier), on one or more rows.
+    RequirementId,
+    /// A requirement's `text = …`, on one or more rows.
+    RequirementText,
 }
 
 /// One line of text inside or below a node.
@@ -1702,6 +1711,14 @@ impl Lines<'_> {
             _ => None,
         });
         let keyword = binding.is_some().then(|| keyword_text("bind", measure.display().guillemets));
+        // A requirement relation's stereotypes stand above the middle of the line, its name
+        // below, as Astah draws them.
+        let relation_keyword = element.and_then(|e| {
+            let stereotypes = &e.data().stereotypes;
+            (matches!(e.kind(), ElementKind::Dependency(_))
+                && umlcraft_model::RequirementRelation::of(stereotypes).is_some())
+            .then(|| keyword_text(&stereotypes.join(", "), measure.display().guillemets))
+        });
         // A line to a socket is its «use» already, as Astah draws it.
         let to_socket = sockets.contains(target) || sockets.contains(source);
         let label = element.and_then(|e| {
@@ -1712,6 +1729,7 @@ impl Lines<'_> {
                 .map(String::as_str)
                 .filter(|s| binding.is_none() || *s != "bind")
                 .filter(|s| !to_socket || *s != "use")
+                .filter(|_| relation_keyword.is_none())
                 .collect();
             let stereotypes = stereotypes.join(", ");
             let name = name(e);
@@ -1765,6 +1783,7 @@ impl Lines<'_> {
             name: label,
             has_name: element.is_some_and(|e| !name(e).is_empty()),
             bind_keyword: keyword,
+            relation_keyword,
             constraints,
             to_lollipop,
             placed: labels,
@@ -1935,15 +1954,21 @@ fn package_frame(model: &Model, diagram: Id, nodes: &mut [NodeShape], measure: &
     };
     // Astah's keywords and where the name after them starts, measured.
     let (keyword, name_x, name) = match d.and_then(|d| d.kind().as_diagram()) {
-        Some(DiagramKind::UseCase) => ("uc", 26.0, own_name()),
-        Some(DiagramKind::Activity) => ("act", 29.34, own_name()),
-        Some(DiagramKind::StateMachine) => ("stm", 34.0, own_name()),
-        Some(DiagramKind::Component) => ("cmp", 37.0, owner_name()),
-        _ => ("pkg", 33.0, owner_name()),
+        Some(DiagramKind::UseCase) => ("uc", 26.0, own_name().to_owned()),
+        Some(DiagramKind::Activity) => ("act", 29.34, own_name().to_owned()),
+        Some(DiagramKind::StateMachine) => ("stm", 34.0, own_name().to_owned()),
+        Some(DiagramKind::Component) => ("cmp", 37.0, owner_name().to_owned()),
+        // SysML's header: `req [package] Package [Diagram]`, the package left out at the root.
+        Some(DiagramKind::Requirement) => {
+            let root = d.and_then(|d| d.owner()) == Some(model.root());
+            let package = if root { String::new() } else { format!("{} ", owner_name()) };
+            ("req", 31.0, format!("[package] {package}[{}]", own_name()))
+        }
+        _ => ("pkg", 33.0, owner_name().to_owned()),
     };
     frame.rect = r;
     (frame.figure, frame.rows) =
-        sequence::frame_with_tab(keyword, name_x, name, r, diagram, measure);
+        sequence::frame_with_tab(keyword, name_x, &name, r, diagram, measure);
 }
 
 fn is_interface(model: &Model, element: Option<Id>) -> bool {
@@ -2098,6 +2123,9 @@ fn layout_element(
             (r, Figure::Actor, rows)
         }
         ElementKind::UseCase(_) => layout_use_case(model, e, style, bounds, measure),
+        ElementKind::Requirement(_) | ElementKind::TestCase(_) => {
+            layout_requirement(e, style, bounds, false, measure)
+        }
         ElementKind::ErEntity(_)
         | ElementKind::ErAttribute(_)
         | ElementKind::ErRelationship(_)
@@ -3765,6 +3793,11 @@ pub fn fitted_box(
             measure,
         )));
     }
+    if p.style.auto_size
+        && matches!(element.kind(), ElementKind::Requirement(_) | ElementKind::TestCase(_))
+    {
+        return Some(summary(layout_requirement(element, &p.style, bounds, true, measure)));
+    }
     if !p.style.auto_size || p.style.iconic || !is_boxed_classifier(element.kind()) {
         return None;
     }
@@ -4126,6 +4159,116 @@ fn layout_classifier(
     (r, Figure::Classifier { separators, compartments: kinds, template }, rows)
 }
 
+/// Astah's narrowest requirement box.
+const REQUIREMENT_MIN_WIDTH: f32 = 115.0;
+/// Astah's narrowest test case box.
+const TEST_CASE_MIN_WIDTH: f32 = 98.0;
+/// The least height of the compartment below a requirement's or test case's name.
+const REQUIREMENT_MIN_COMPARTMENT: f32 = 30.0;
+
+/// A requirement or test case as Astah draws it: «requirement» or «testCase» and the bold
+/// name centered at the top, then a compartment with a requirement's `Id = …` and `text = …`,
+/// broken at the box's width (a test case's stays empty). The box is at least 115 wide (98 for
+/// a test case) and grows only for its name; with `fit`, at the size Astah gives it when it
+/// sizes the box automatically, else never below the stored size.
+fn layout_requirement(
+    e: &Element,
+    style: &Style,
+    bounds: Rect,
+    fit: bool,
+    measure: &dyn TextMeasure,
+) -> (Rect, Figure, Vec<Row>) {
+    let id = e.id();
+    let size = style.font_size.unwrap_or(FONT_SIZE);
+    let (keyword, min_width) = match e.kind() {
+        ElementKind::TestCase(_) => ("testCase", TEST_CASE_MIN_WIDTH),
+        _ => ("requirement", REQUIREMENT_MIN_WIDTH),
+    };
+    let mut stereotypes = vec![keyword.to_owned()];
+    if !style.hide_stereotypes {
+        stereotypes.extend(e.data().stereotypes.iter().filter(|s| *s != keyword).cloned());
+    }
+    let mut header = stereotype_lines([&stereotypes], size, id, measure);
+    let mut name = Line::broken(e.name(), size, RowRole::Name, Some(id));
+    name.bold = true;
+    header.extend(name.split());
+    let needs =
+        header.iter().map(|l| l.astah_width_of(&l.text, measure)).fold(0.0, f32::max) + 20.0;
+    // Astah gives a test case whole pixels, a requirement the exact width.
+    let needs = if keyword == "testCase" { needs.ceil() } else { needs };
+    let width = if fit { needs.max(min_width) } else { needs.max(min_width).max(bounds.width) };
+    let mut details = Vec::new();
+    if let ElementKind::Requirement(p) = e.kind() {
+        let max = width - 2.0 * BOX_PAD_X;
+        for (role, text) in [
+            (RowRole::RequirementId, format!("Id = {}", p.identifier)),
+            (RowRole::RequirementText, format!("text = {}", p.text)),
+        ] {
+            details.extend(
+                break_lines(&text, max, size, measure)
+                    .into_iter()
+                    .map(|line| Line::new(line, size, role, Some(id))),
+            );
+        }
+    }
+    let header_h = 2.0 * BOX_PAD_Y + header.iter().map(|l| line_height(l.size)).sum::<f32>();
+    let details_h = (2.0 * BOX_PAD_Y + details.iter().map(|l| line_height(l.size)).sum::<f32>())
+        .max(REQUIREMENT_MIN_COMPARTMENT);
+    let content_h = header_h + details_h;
+    let height = if fit { content_h } else { content_h.max(bounds.height) };
+    let r = Rect::new(bounds.x, bounds.y, width, height);
+    let (rows, separators) = place_compartments(r, header, vec![details]);
+    let separator = separators.first().copied().unwrap_or(r.y + header_h);
+    (r, Figure::Requirement { separator }, rows)
+}
+
+/// Breaks `text` into lines no wider than `max` as Java's line breaker does for Astah's
+/// requirements: at its line breaks, after spaces and hyphens, and inside a word that does not
+/// fit on a line of its own.
+fn break_lines(text: &str, max: f32, size: f32, measure: &dyn TextMeasure) -> Vec<String> {
+    let width = |s: &str| measure.width(s.trim_end(), size, false);
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let paragraph = single_line(paragraph.strip_suffix('\r').unwrap_or(paragraph));
+        // Pieces ending after a space or a hyphen.
+        let mut pieces: Vec<String> = Vec::new();
+        let mut piece = String::new();
+        for c in paragraph.chars() {
+            piece.push(c);
+            if c == ' ' || c == '-' {
+                pieces.push(std::mem::take(&mut piece));
+            }
+        }
+        if !piece.is_empty() {
+            pieces.push(piece);
+        }
+        let mut current = String::new();
+        for piece in pieces {
+            let joined = format!("{current}{piece}");
+            if width(&joined) <= max || joined.trim().is_empty() {
+                current = joined;
+                continue;
+            }
+            if !current.trim().is_empty() {
+                lines.push(current.trim_end().to_owned());
+            }
+            current = String::new();
+            // A piece wider than a line goes on character by character.
+            for c in piece.chars() {
+                let joined = format!("{current}{c}");
+                if !current.is_empty() && width(&joined) > max && c != ' ' {
+                    lines.push(std::mem::take(&mut current).trim_end().to_owned());
+                    current.push(c);
+                } else {
+                    current = joined;
+                }
+            }
+        }
+        lines.push(current.trim_end().to_owned());
+    }
+    lines
+}
+
 /// Places a box's `header` and `compartments` in `r`: the header's lines centered one below the
 /// other from `BOX_PAD_Y` below the top, then per compartment a separator and its lines
 /// left-aligned `BOX_PAD_X` inside, `BOX_PAD_Y` above and below them. Returns the rows and the
@@ -4224,6 +4367,8 @@ struct LineParts<'a> {
     name: Option<String>,
     has_name: bool,
     bind_keyword: Option<String>,
+    /// A requirement relation's stereotypes, which stand above the middle like «bind».
+    relation_keyword: Option<String>,
     /// Constraints shown below the name, without braces.
     constraints: Vec<String>,
     to_lollipop: bool,
@@ -4247,6 +4392,7 @@ fn edge_for(line: LineParts<'_>, measure: &dyn TextMeasure) -> EdgeShape {
         name: name_label,
         has_name,
         bind_keyword,
+        relation_keyword,
         constraints,
         to_lollipop,
         placed,
@@ -4300,9 +4446,10 @@ fn edge_for(line: LineParts<'_>, measure: &dyn TextMeasure) -> EdgeShape {
     let mut label = name_label;
     let mut second_line: Option<String> = None;
     // «include», «extend» and «bind» stand above the middle of the line, apart from any name.
-    // Astah centers «bind» right above the middle however the line runs.
-    let bind = bind_keyword.is_some();
-    let mut keyword = bind_keyword;
+    // Astah centers «bind» and a requirement relation's stereotype right above the middle
+    // however the line runs.
+    let centered = bind_keyword.is_some() || relation_keyword.is_some();
+    let mut keyword = bind_keyword.or(relation_keyword);
     let end_marker = |end: &AssociationEnd| match (end.aggregation, end.navigability) {
         (Aggregation::None, Navigability::Navigable) => EndMarker::OpenArrow,
         (Aggregation::None, Navigability::NonNavigable) => EndMarker::Cross,
@@ -4423,7 +4570,10 @@ fn edge_for(line: LineParts<'_>, measure: &dyn TextMeasure) -> EdgeShape {
             ends = [(None, multiplicity(0), false), (None, multiplicity(1), false)];
         }
         // A containment line runs from the owner to the nested element the edge stands for.
-        Some(k) if k.is_classifier() => {
+        Some(k)
+            if k.is_classifier()
+                || matches!(k, ElementKind::Requirement(_) | ElementKind::TestCase(_)) =>
+        {
             edge.source_marker = EndMarker::Containment;
             label = None;
         }
@@ -4490,7 +4640,7 @@ fn edge_for(line: LineParts<'_>, measure: &dyn TextMeasure) -> EdgeShape {
     });
     let further: Vec<String> = lines.collect();
     let across = (center.offset(-1.0, 0.0), center.offset(1.0, 0.0));
-    let segment = if bind { across } else { (a, b) };
+    let segment = if centered { across } else { (a, b) };
     if let Some(text) = keyword {
         let index = edge.labels.len();
         note_free(&mut edge.free_labels, index, placed.keyword.is_none(), LabelKind::Keyword, 1);
@@ -7385,5 +7535,141 @@ mod tests {
         assert_eq!(text_lines("Web server"), ["Web server"]);
         assert_eq!(text_lines("Web server\r\n(Linux VM)\n"), ["Web server", "(Linux VM)", ""]);
         assert_eq!(text_lines("a\tb\u{1}"), ["a b"]);
+    }
+
+    /// Requirements and test cases at the sizes Astah gives them, measured from its SVG of a
+    /// probe made through its API (2026-12-04).
+    #[test]
+    fn requirements_are_sized_and_broken_as_astah_draws_them() {
+        use umlcraft_model::{Document, RequirementProps, TestCaseProps};
+        let mut doc = Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let cases: [(&str, &str, &str, f32, f32); 7] = [
+            ("A", "", "", 115.0, 76.375),
+            ("B", "A-very-long-identifier-0001", "Short", 115.0, 91.469),
+            ("C", "R-2", "Supercalifragilisticexpialidociousness", 115.0, 121.656),
+            (
+                "D",
+                "R-3",
+                "one two three four five six seven eight nine ten eleven twelve thirteen",
+                115.0,
+                136.75,
+            ),
+            ("E", "R-4", "line one\nline two", 115.0, 91.469),
+            ("F", "R-5", "The system shall do it.", 115.0, 106.5625),
+            ("A rather long requirement name here", "R-1", "Short", 230.72, 76.375),
+        ];
+        let ids = doc
+            .edit("make", |tx| {
+                let mut ids = Vec::new();
+                for (name, identifier, text, _, _) in cases {
+                    let kind = ElementKind::Requirement(RequirementProps {
+                        identifier: identifier.into(),
+                        text: text.into(),
+                    });
+                    ids.push(tx.create(root, ElementData::new(name, kind))?);
+                }
+                for name in ["T", "A rather long test case name here"] {
+                    let kind = ElementKind::TestCase(TestCaseProps { identifier: "TC-9".into() });
+                    ids.push(tx.create(root, ElementData::new(name, kind))?);
+                }
+                Ok(ids)
+            })
+            .unwrap();
+        let measure = crate::arial::ArialMeasure;
+        let size = |id: Id| {
+            let e = doc.model().get(id).unwrap();
+            let bounds = Rect::new(0.0, 0.0, 10.0, 10.0);
+            let (r, _, rows) = layout_requirement(e, &Style::default(), bounds, true, &measure);
+            (r.size(), rows)
+        };
+        for (i, (name, _, _, width, height)) in cases.iter().enumerate() {
+            let (s, _) = size(ids[i]);
+            assert!((s.width - width).abs() < 1.0, "{name}: width {}", s.width);
+            assert!((s.height - height).abs() < 0.01, "{name}: height {}", s.height);
+        }
+        // Where Astah breaks the lines.
+        let texts = |i: usize| -> Vec<String> {
+            size(ids[i]).1.into_iter().skip(2).map(|r| r.text).collect()
+        };
+        assert_eq!(texts(1), ["Id = A-very-long-", "identifier-0001", "text = Short"]);
+        assert_eq!(
+            texts(2),
+            ["Id = R-2", "text =", "Supercalifragilisti", "cexpialidociousne", "ss"]
+        );
+        assert_eq!(texts(5), ["Id = R-5", "text = The", "system shall do", "it."]);
+        // A test case keeps its compartment empty, 30 high.
+        let (s, rows) = size(ids[7]);
+        assert_eq!((s.width, s.height), (98.0, 68.1875));
+        assert_eq!(rows.len(), 2);
+        let (s, _) = size(ids[8]);
+        assert!((s.width - 213.0).abs() <= 1.0, "{}", s.width);
+    }
+
+    /// Astah centers a requirement relation's stereotype right above the middle of its line, a
+    /// name below it where every line's name goes (measured: baselines 2.09 above and 14.55
+    /// below the middle, both centered).
+    #[test]
+    fn requirement_relations_show_their_stereotype_above_the_name() {
+        use umlcraft_model::{DirectedProps, Document, RequirementProps, RequirementRelation};
+        let mut doc = Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let (d, lines) = doc
+            .edit("make", |tx| {
+                let requirement = |name: &str| {
+                    let props = RequirementProps::default();
+                    ElementData::new(name, ElementKind::Requirement(props))
+                };
+                let d = tx.create(
+                    root,
+                    ElementData::new("R", ElementKind::diagram(DiagramKind::Requirement)),
+                )?;
+                let mut nodes = Vec::new();
+                for (i, y) in [100.0, 300.0].into_iter().enumerate() {
+                    let a = tx.create(root, requirement(&format!("A{i}")))?;
+                    let b = tx.create(root, requirement(&format!("B{i}")))?;
+                    let na = tx.add_node(d, Some(a), Rect::new(100.0, y, 115.0, 76.375))?;
+                    let nb = tx.add_node(d, Some(b), Rect::new(400.0, y, 115.0, 76.375))?;
+                    nodes.push((a, b, na, nb));
+                }
+                let mut lines = Vec::new();
+                for (i, (a, b, na, nb)) in nodes.into_iter().enumerate() {
+                    let name = if i == 0 { "" } else { "named" };
+                    let props = DirectedProps { client: b, supplier: a };
+                    let data = ElementData::new(name, ElementKind::Dependency(props))
+                        .with_stereotype(RequirementRelation::Trace.stereotype());
+                    let dependency = tx.create(root, data)?;
+                    lines.push(tx.add_edge(d, Some(dependency), nb, na, vec![])?);
+                }
+                Ok((d, lines))
+            })
+            .unwrap();
+        let measure = crate::arial::ArialMeasure;
+        // Where Astah puts them; drawn, they keep a few pixels from the line (`labels::place`).
+        let scene = build_geometry(doc.model(), d, &measure);
+        let labels = |line: Id| -> Vec<(String, f32, f32)> {
+            let edge = scene.edges.iter().find(|e| e.id == line).unwrap();
+            edge.labels
+                .iter()
+                .map(|l| {
+                    let middle = l.anchor.x + label_width(&l.text, &measure) / 2.0;
+                    (l.text.clone(), middle, l.anchor.y)
+                })
+                .collect()
+        };
+        let close = |a: f32, b: f32| (a - b).abs() < 0.01;
+        // The line runs from x 400 to 215 at y 138.19, its middle at 307.5.
+        let unnamed = labels(lines[0]);
+        assert_eq!(unnamed.len(), 1, "{unnamed:?}");
+        assert_eq!(unnamed[0].0, "<<trace>>");
+        assert!(
+            close(unnamed[0].1, 307.5) && close(unnamed[0].2, 138.1875 - LABEL_HEIGHT),
+            "{unnamed:?}"
+        );
+        let named = labels(lines[1]);
+        assert_eq!(named.len(), 2, "{named:?}");
+        assert_eq!((named[0].0.as_str(), named[1].0.as_str()), ("<<trace>>", "named"));
+        assert!(close(named[0].2, 338.1875 - LABEL_HEIGHT), "{named:?}");
+        assert!(close(named[1].1, 307.5) && close(named[1].2, 338.1875 + 9.0 - LABEL_HEIGHT / 2.0));
     }
 }

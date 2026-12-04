@@ -246,6 +246,15 @@ tool:
   termination: Terminierung
   durationConstraint: Dauerbedingung
   timeConstraint: Zeitbedingung
+  requirement: Anforderung
+  testCase: Testfall
+  containment: Enthält
+  deriveReqt: Abgeleitet
+  copyReqt: Kopie
+  satisfy: Erfüllt
+  verify: Prüft
+  refine: Verfeinert
+  trace: Verfolgt
 tool_tip:
   associationClass: "Eine Assoziation mit eigener Klasse: von einer Klasse zur anderen ziehen. Die Klasse hängt mit einer gestrichelten Linie an der Mitte der Linie"
   inputPin: "Ein Eingabe-Pin: auf oder nahe eine Aktion klicken. Er gehört zur Aktion und bleibt an ihrem Rand"
@@ -275,6 +284,15 @@ tool_tip:
   notation_ie: "Entities als Tabellen mit ihren Spalten, Beziehungen als Linien mit Krähenfüßen"
   notation_idef1x: "Entities als Tabellen mit Spalten und Typen, Beziehungen als Linien mit einem Punkt am Kind"
   erLine: "Eine Linie für alles: Attribut zu dem, was es beschreibt, Beziehung zu einer Entity (mit [0,n]), IS-A zu Ober- oder Untertyp (die erste zum Obertyp)"
+  requirement: "Eine Anforderung: was das System können muss, mit Kennung und Text"
+  testCase: "Ein Testfall, der Anforderungen prüft"
+  containment: "Von einer Anforderung zu einer, die sie enthält, ziehen (oder zwischen Testfällen): die zweite wird Teil der ersten"
+  deriveReqt: "Von der abgeleiteten Anforderung zu der ziehen, aus der sie abgeleitet ist"
+  copyReqt: "Von der Kopie zu der Anforderung ziehen, die sie kopiert"
+  satisfy: "Von dem, was eine Anforderung erfüllt (Klasse, Block, Anwendungsfall …), zur Anforderung ziehen"
+  verify: "Von einem Testfall zu der Anforderung ziehen, die er prüft"
+  refine: "Von dem, was eine Anforderung genauer fasst (Anwendungsfall, Aktivität …), zur Anforderung ziehen"
+  trace: "Von einer Anforderung zu einer anderen ziehen, auf die sie zurückgeht"
 diagram:
   class: Klassendiagramm
   object: Objektdiagramm
@@ -286,6 +304,7 @@ diagram:
   deployment: Verteilungsdiagramm
   compositeStructure: Kompositionsstrukturdiagramm
   entityRelationship: ER-Diagramm
+  requirement: Anforderungsdiagramm
 panel:
   model: Modell
   properties: Eigenschaften
@@ -462,6 +481,8 @@ prop:
   er_action_set_default: SET DEFAULT
   er_action_restrict: RESTRICT
   er_action_no_action: NO ACTION
+  identifier: Kennung
+  requirement_text: Text
 template_kind:
   type: Typ
   value: Wert
@@ -827,6 +848,8 @@ kind:
   durationConstraint: Dauerbedingung
   timeConstraint: Zeitbedingung
   constraint: Einschränkung
+  requirement: Anforderung
+  testCase: Testfall
 error:
   pin_outside: Ein Pin gehört an eine Aktion. Auf oder nahe den Rand einer Aktion klicken.
   stub_outside: Ein Stummelzustand gehört in einen Unterautomatenzustand. In einen Unterautomatenzustand klicken.

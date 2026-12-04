@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 9] = [
+pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 10] = [
     ("class", DiagramKind::Class),
     ("use_case", DiagramKind::UseCase),
     ("sequence", DiagramKind::Sequence),
@@ -12,6 +12,7 @@ pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 9] = [
     ("deployment", DiagramKind::Deployment),
     ("composite_structure", DiagramKind::CompositeStructure),
     ("entity_relationship", DiagramKind::EntityRelationship),
+    ("requirement", DiagramKind::Requirement),
 ];
 
 pub(super) fn diagram_key(kind: DiagramKind) -> &'static str {

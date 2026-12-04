@@ -1170,6 +1170,7 @@ mod tests {
             sorted("de"),
             [
                 "Aktivitätsdiagramm",
+                "Anforderungsdiagramm",
                 "Anwendungsfalldiagramm",
                 "ER-Diagramm",
                 "Klassendiagramm",
@@ -1192,6 +1193,7 @@ mod tests {
                 "Deployment diagram",
                 "ER diagram",
                 "Object diagram",
+                "Requirement diagram",
                 "Sequence diagram",
                 "State machine diagram",
                 "Structogram",
@@ -1204,6 +1206,7 @@ mod tests {
             [
                 "Diagramme d'activité",
                 "Diagramme d'états-transitions",
+                "Diagramme d'exigences",
                 "Diagramme d'objets",
                 "Diagramme de cas d'utilisation",
                 "Diagramme de classes",

@@ -29,10 +29,10 @@ pub use element::{
     InteractionOperator, InteractionUseProps, InternalTransitionProps, LifelineProps, LinkEnd,
     LinkProps, MessageGate, MessageProps, MessageSort, Multiplicity, Navigability, ObjectEffect,
     ObjectOrdering, OperationProps, ParameterDirection, ParameterProps, ParseMultiplicityError,
-    PortProps, PseudostateKind, PseudostateProps, Qualifier, RefRole, SlotProps,
-    StateInvariantProps, StateProps, StructogramProps, TaggedValue, TemplateParameterKind,
-    TemplateParameterProps, TerminationProps, TimeConstraintProps, TransitionProps, TypeExpr,
-    TypeRef, Visibility,
+    PortProps, PseudostateKind, PseudostateProps, Qualifier, RefRole, RequirementProps,
+    RequirementRelation, SlotProps, StateInvariantProps, StateProps, StructogramProps, TaggedValue,
+    TemplateParameterKind, TemplateParameterProps, TerminationProps, TestCaseProps,
+    TimeConstraintProps, TransitionProps, TypeExpr, TypeRef, Visibility,
 };
 pub use er::{
     Cardinality, CardinalityMax, CardinalityMin, ErAction, ErAttributeProps, ErDisplay,

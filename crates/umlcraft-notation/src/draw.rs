@@ -277,6 +277,11 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             }));
             result
         }
+        // Like a classifier: a 2 px border, the line below the name 1 px.
+        Figure::Requirement { separator } => vec![
+            thick_frame(r),
+            line(vec![Point::new(r.x, *separator), Point::new(r.right(), *separator)], solid),
+        ],
         Figure::Lollipop => {
             let radius = crate::scene::LOLLIPOP_RADIUS;
             vec![thick_ellipse(r.center(), radius, radius)]

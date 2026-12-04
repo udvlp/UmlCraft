@@ -298,6 +298,10 @@ impl Importer<'_> {
                 Some(Point::new(at.x - origin.x, top - origin.y))
             });
         }
+        // Requirements and test cases follow their content as Astah's do when it sizes them.
+        if matches!(class, "RequirementPresentation" | "TestCasePresentation") {
+            style.auto_size = r.g.bool_field(p, "doAutoResize") == Some(true);
+        }
         // Astah never breaks a use case's name at spaces; it widens the ellipse instead.
         if class == "UseCasePresentation" {
             style.auto_size = true;
@@ -651,10 +655,15 @@ impl Importer<'_> {
         let keyword = r.list(p, "stereotypePresentations").first().and_then(|&k| place(k, middle));
         // A binding's substitutions (`<T->int>`) take the place of a name.
         let binding = r.class(p) == "TemplateBindingPresentation";
-        let own_keyword = matches!(
-            r.class(p),
-            "IncludePresentation" | "ExtendPresentation" | "TemplateBindingPresentation"
-        );
+        // A requirement relation's stereotype is a label of its own too, as UmlCraft draws it.
+        let requirement = r
+            .obj(p, "model")
+            .is_some_and(|m| umlcraft_model::RequirementRelation::of(&r.stereotypes(m)).is_some());
+        let own_keyword = requirement
+            || matches!(
+                r.class(p),
+                "IncludePresentation" | "ExtendPresentation" | "TemplateBindingPresentation"
+            );
         let mut name =
             label(if binding { "boundInfoPresentation" } else { "namePresentation" }, middle);
         // Other lines show their stereotypes with the name; without a name they stand where

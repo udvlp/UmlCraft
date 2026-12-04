@@ -37,13 +37,16 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
     // A comment shows its text, not a name: `name` sets the text too.
     let comment = matches!(kind, ElementKind::Comment(_));
     let (name, text) = if comment { (None, text.or(name)) } else { (name, text) };
+    let requirement = matches!(kind, ElementKind::Requirement(_));
     if text.is_some()
         && !transition
         && !comment
+        && !requirement
         && !matches!(kind, ElementKind::Attribute(_) | ElementKind::Operation(_))
     {
         return Err(format!(
-            "only attributes, operations, transitions and comments take `text`, not a {}",
+            "only attributes, operations, transitions, comments and requirements take `text`, \
+             not a {}",
             kind.type_name()
         ));
     }
@@ -143,12 +146,21 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
             ElementKind::InternalTransition(p) => *p = InternalTransitionProps::parse(text),
             ElementKind::Transition(p) => p.set_label(text),
             ElementKind::Comment(p) => p.body = text.clone(),
+            ElementKind::Requirement(p) => p.text = text.clone(),
             _ => {}
         }
         // The text sets a transition's trigger, guard and effect at once; a `guard` given
         // beside it wins.
         if matches!(settings, ElementKind::Transition(_) | ElementKind::InternalTransition(_)) {
             set_properties(model, &mut settings, args)?;
+        }
+    }
+    if let Some(identifier) = opt_str(args, "identifier") {
+        let identifier = identifier.trim().to_owned();
+        match &mut settings {
+            ElementKind::Requirement(p) => p.identifier = identifier,
+            ElementKind::TestCase(p) => p.identifier = identifier,
+            _ => return Err(format!("a {} has no `identifier`", kind.type_name())),
         }
     }
     set_er(&mut settings, args)?;
@@ -239,7 +251,7 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
         if let Some(associative) = associative {
             er::set_associative(tx, id, associative)?;
         }
-        if let Some(text) = text.as_ref().filter(|_| !transition && !comment) {
+        if let Some(text) = text.as_ref().filter(|_| !transition && !comment && !requirement) {
             member::apply_member_text(tx, id, text)?;
         }
         if let Some(name) = name {
@@ -322,6 +334,11 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
     }
     match model.get(id).map(|e| e.kind()) {
         Some(ElementKind::Comment(p)) => reply["text"] = json!(p.body),
+        Some(ElementKind::Requirement(p)) => {
+            reply["identifier"] = json!(p.identifier);
+            reply["text"] = json!(p.text);
+        }
+        Some(ElementKind::TestCase(p)) => reply["identifier"] = json!(p.identifier),
         Some(ElementKind::Extend(p)) => {
             reply["condition"] = json!(p.condition);
             reply["extension_points"] = json!(p.extension_points);

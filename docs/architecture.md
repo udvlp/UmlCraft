@@ -131,10 +131,12 @@ that a diff shows which element changed. Version 5 adds entity-relationship diag
 IE and IDEF1X notations (see [Entity-relationship diagrams](#entity-relationship-diagrams)).
 Version 7 adds `{xor}` constraints, ER domains, keys, indexes, checks and column details, and
 the `simpleStates`, `lookHere` and `sharedChosen` settings; its migration does nothing either.
+Version 8 adds requirement diagrams with requirements and test cases (see
+[Requirement diagrams](#requirement-diagrams)); its migration does nothing.
 Every addition to the schema gets a new version, even one older files need no migration for:
 an older UmlCraft ignores fields it does not know and would drop them on saving, but it
 refuses a file of a newer version. `tests/order-system.ucraft` is the golden file of the
-current version, `order-system-v6.ucraft` one of the previous version, which must load and
+current version, `order-system-v7.ucraft` one of the previous version, which must load and
 write back as the current version with nothing else changed.
 
 What `save` writes must open again: `to_string_checked` reads the text back (with
@@ -1391,6 +1393,35 @@ counts the tables and foreign keys and lists what it `left_out`.
   Locally, a MySQL started on its own (`mysqld --initialize-insecure` into an empty folder,
   then on another port) takes `DIR/*-MySql.sql`; with `UMLCRAFT_DDL_OUT=DIR` the tests of
   `tests/ddl.rs` write their SQL there as well.
+
+## Requirement diagrams
+
+SysML requirement diagrams (`DiagramKind::Requirement`, file format 8). A requirement is an
+element of its own (`ElementKind::Requirement` with `identifier` and `text`), as is a test case
+(`TestCase` with `identifier`); both are owned by packages or, for containment, by another
+requirement (test cases by test cases). Containment is that ownership: its line is an edge
+whose element is the contained requirement, so moving a requirement in the model tree and
+drawing or deleting the line are one thing (`palette::contain` moves the element and drops its
+old containment lines). The other relations are dependencies whose stereotype names the
+relation (`RequirementRelation`: deriveReqt, copy, satisfy, verify, refine, trace), as Astah
+keeps them; `RequirementRelation::accepts` holds SysML's rules for their ends, which the
+palette and `connect` enforce and the properties panel does not offer to change.
+
+The scene draws a requirement as Astah does (`layout_requirement`): a 2 px border, the
+stereotype and name in a header of 38.19, then `Id = …` and `text = …` broken at the box's
+width less 20 after spaces and hyphens, and inside a word longer than the line. New boxes are
+sized automatically (115 wide at least, test cases 98) and grow downwards with the text. A new
+requirement diagram starts with its frame (`req [package] Owner [Name]`), which grows around
+what the diagram shows. A relation's stereotype is a keyword label of its own, like «bind»:
+centered right above the middle of the line, the name below it where line names go; it can
+be dragged on its own, and the import takes its place from Astah's `stereotypePresentations`.
+
+The `.asta` import makes requirements and test cases of classes tagged
+`jude.require.kind.requirement` / `.testcase` (`jude.require.id`, `jude.require.text`); the
+export creates them with `BasicModelEditor.createRequirement`, `createTestCase` and the
+`create…Dependency` methods (deriveReqt, copy and trace take the supplier first, satisfy,
+verify and refine the client), and draws them with `RequirementDiagramEditor`. The API draws
+no containment lines; the export reports them as dropped.
 
 ## MCP server
 

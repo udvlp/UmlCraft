@@ -474,7 +474,9 @@ pub fn list() -> Vec<Value> {
              a `stateInvariant` (its `name` is the condition, e.g. `x > 0`) or a `termination` \
              (the × that ends a lifeline) goes on the lifeline `on`, with its top at `y` or \
              below everything; a termination stays below what happens on its lifeline. \
-             Duration and time constraints are drawn with `connect`.",
+             Duration and time constraints are drawn with `connect`. On requirement diagrams \
+             a `requirement` or `testCase` gets its identifier and text with \
+             `update_element`; its box grows to hold the text.",
             merged(
                 json!({
                     "diagram": id("The diagram."),
@@ -542,7 +544,14 @@ pub fn list() -> Vec<Value> {
              use case to the extended one and may take its `condition` and \
              `extension_points`. A `constraint` (class diagrams) joins two associations, \
              `source` and `target`, with a dashed line between the middles of their lines; \
-             `name` is the constraint, `xor` unless given (drawn `{xor}`).",
+             `name` is the constraint, `xor` unless given (drawn `{xor}`). On requirement \
+             diagrams `containment` runs from a requirement to one it contains (which moves \
+             into it in the model tree; the line ends in a circled plus at the container), \
+             `deriveReqt` from the derived requirement to the one it comes from, `copyReqt` \
+             from the copy to the original, `satisfy` from what satisfies a requirement (a \
+             class, use case, …) to it, `verify` from a test case to the requirement it \
+             verifies, `refine` from what refines a requirement to it, `trace` from a \
+             requirement to the one it is traced to.",
             merged(
                 json!({
                     "diagram": id("The diagram."),
@@ -673,7 +682,8 @@ pub fn list() -> Vec<Value> {
              (weak, key, cardinality, …); the route of a line (`waypoints`, anchors, \
              `line_shape`, `auto_route`, as `get_diagram` lists them), also of a line given \
              by its presentation, such as a note anchor; the condition and extension points of \
-             an extend; the text of a comment (note).",
+             an extend; the text of a comment (note); the identifier and text of a \
+             requirement, the identifier of a test case.",
             merged(
                 json!({
                     "id": id("The element."),
@@ -681,7 +691,11 @@ pub fn list() -> Vec<Value> {
                     "text": text("Attributes and operations: the whole member as text; \
                                   transitions and internal transitions: `trigger [guard] / \
                                   effect`; comments (notes): the text they show, lines \
-                                  joined with \\n (`name` sets it too)."),
+                                  joined with \\n (`name` sets it too); requirements: what \
+                                  they require, shown as `text = …` and broken into lines \
+                                  to the box's width."),
+                    "identifier": text("Requirements and test cases: their id, shown as \
+                                        `Id = …`, e.g. `REQ-1`."),
                     "entry": text("States: the entry activity, without `entry /`; \"\" for none."),
                     "do": text("States: the do activity, without `do /`; \"\" for none."),
                     "exit": text("States: the exit activity, without `exit /`; \"\" for none."),

@@ -37,8 +37,11 @@ icons are embedded.
 UmlCraft's own icons for the diagram tools, named after the palette's tool keys
 (`Tool::key()`, e.g. `useCase.svg`, `asyncMessage.svg`), except the line tool, whose key is
 `line` and whose icon is `freeLine.svg`; select and text have none here. A few have no tool yet:
-`navigableAssociation`, `aggregation`, `composition`, `associationClass`, `containment` and
-`requiredInterface`. `structogram.svg` stands for structograms in the model tree and on their
+`navigableAssociation`, `aggregation`, `composition`, `associationClass` and
+`requiredInterface`. `containment` is the requirement diagram's tool. The requirement
+relations (`deriveReqt`, `copyReqt`, `satisfy`, `verify`, `refine`, `trace`) are a dashed
+arrow with an open head, told apart by a small glyph each; a requirement diagram uses the
+`requirement` icon in the New diagram menu. `structogram.svg` stands for structograms in the model tree and on their
 tabs, `erDiagram.svg` for ER diagrams in the ribbon's New diagram menu. Elements that no tool draws have icons of their own for the model tree: `model` (the
 project), `attribute`, `operation`, `enumerationLiteral` and `slot` (the compartment of a box
 they live in, filled), `parameter`, `templateParameter`, `extensionPoint`, `interaction`,

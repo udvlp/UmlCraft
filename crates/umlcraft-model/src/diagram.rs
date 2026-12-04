@@ -24,10 +24,12 @@ pub enum DiagramKind {
     CompositeStructure,
     /// Entities, attributes, relationships and IS-As in Chen notation.
     EntityRelationship,
+    /// SysML: requirements, test cases and the relationships between them and other elements.
+    Requirement,
 }
 
 impl DiagramKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Class,
         Self::UseCase,
         Self::Sequence,
@@ -37,6 +39,7 @@ impl DiagramKind {
         Self::Deployment,
         Self::CompositeStructure,
         Self::EntityRelationship,
+        Self::Requirement,
     ];
 }
 

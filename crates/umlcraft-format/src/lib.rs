@@ -27,7 +27,7 @@ use umlcraft_model::{
 };
 
 pub const FORMAT_ID: &str = "umlcraft";
-pub const FORMAT_VERSION: u32 = 7;
+pub const FORMAT_VERSION: u32 = 8;
 pub const FILE_EXTENSION: &str = "ucraft";
 
 /// How deep the JSON of a project file may nest. The deepest structogram the model holds
@@ -56,11 +56,12 @@ type Migration = fn(&mut Value) -> Result<(), FormatError>;
 /// 7 adds `{xor}` constraints between associations (`constraint` elements), domains, keys,
 /// indexes, checks and column details of ER diagrams, the diagrams' `simpleStates` and
 /// `lookHere`, the styles' `sharedChosen` and letters besides `n` and `m` as the maximum of a
-/// cardinality (`"[1,q]"`); older files have none of them. Each addition
+/// cardinality (`"[1,q]"`); older files have none of them. Version 8 adds SysML requirement
+/// diagrams (`requirement` and `testCase` elements); older files have none. Each addition
 /// gets a new version even when older files need no change: an older UmlCraft ignores fields it
 /// does not know, and would drop them on saving instead of refusing the newer file.
 const MIGRATIONS: &[Migration] =
-    &[|_| Ok(()), rename_language_tags, |_| Ok(()), |_| Ok(()), |_| Ok(()), |_| Ok(())];
+    &[|_| Ok(()), rename_language_tags, |_| Ok(()), |_| Ok(()), |_| Ok(()), |_| Ok(()), |_| Ok(())];
 // One migration per version step.
 const _: () = assert!(MIGRATIONS.len() == FORMAT_VERSION as usize - 1);
 

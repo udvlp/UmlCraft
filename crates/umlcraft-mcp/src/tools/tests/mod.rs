@@ -10,6 +10,7 @@ use umlcraft_notation::{labels, sequence};
 mod class_diagrams;
 mod er_diagrams;
 mod general;
+mod requirement_diagrams;
 mod sequence_diagrams;
 mod states_activities;
 mod structogram_tools;

@@ -72,6 +72,7 @@ FRAGMENT = [rect(2.5, 3.5, 15, 13, 2), path('M2.5 7.5H7.5L9.5 5.5V3.5')]
 OPEN_HEAD = path('M12.5 6L17.5 9.5L12.5 13')
 MESSAGE_HEAD = path('M12.5 6.5L17.5 9.5L12.5 12.5Z', FILL)
 NAVIGABLE = [path('M2.5 9.5H17.5'), OPEN_HEAD]
+LOW_DEPENDENCY = [dashed('M17 14.5H2'), path('M12.5 11L17.5 14.5L12.5 18')]
 DIAMOND = 'M9.5 9.5L13.5 6.5L17.5 9.5L13.5 12.5Z'
 NSD_ALTERNATIVE = [rect(2.5, 3.5, 15, 13), path('M2.5 3.5L10 9.5L17.5 3.5M2.5 9.5H17.5'),
                    path('M10 9.5V16.5')]
@@ -269,6 +270,20 @@ ICONS = {
     'generalization': [path('M2.5 9.5H11.5'), path('M11.5 5.5L17.5 9.5L11.5 13.5Z')],
     'realization': [dashed('M11 9.5H2'), path('M11.5 5.5L17.5 9.5L11.5 13.5Z')],
     'dependency': [dashed('M17 9.5H2'), OPEN_HEAD],
+    # Requirement diagrams: a requirement's box with its stereotype above the line and its
+    # text below, a test case's with a check mark; the relations are dependencies, low, with
+    # a sign above: a fork (derive), two sheets (copy), a check (satisfy), a checked box
+    # (verify), a magnifier (refine) and a trail of dots (trace).
+    'requirement': [rect(2.5, 3.5, 15, 13, 2), path('M2.5 7.5H17.5M7 5.5H13'),
+                    path('M5.5 10.5H14.5M5.5 13.5H11.5')],
+    'testCase': [rect(2.5, 3.5, 15, 13, 2), path('M2.5 7.5H17.5M7 5.5H13'),
+                 path('M6.5 11.5L9 14L13.5 9.5')],
+    'deriveReqt': LOW_DEPENDENCY + [path('M6 8.5V6M6 6L3.5 3.5M6 6L8.5 3.5')],
+    'copyReqt': LOW_DEPENDENCY + [rect(2.5, 4.5, 4, 4, 0.5), path('M4.5 4.5V2.5H8.5V6.5H6.5')],
+    'satisfy': LOW_DEPENDENCY + [path('M3 5.5L5 7.5L9 3.5')],
+    'verify': LOW_DEPENDENCY + [rect(2.5, 2.5, 6, 6, 1), path('M4 5.5L5.25 6.75L7.25 4.25')],
+    'refine': LOW_DEPENDENCY + [circle(5, 5, 2.5), path('M7 7L9 9')],
+    'trace': LOW_DEPENDENCY + [dot(3.5, 5.5, 1), dot(6.5, 5.5, 1), dot(9.5, 5.5, 1)],
     'requiredInterface': [path('M2.5 9.5H11.5'),
                           path('M15.5 5.5C13.29 5.5 11.5 7.29 11.5 9.5'
                                'C11.5 11.71 13.29 13.5 15.5 13.5')],

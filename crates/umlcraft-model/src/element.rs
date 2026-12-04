@@ -1178,6 +1178,92 @@ pub struct DiagramProps {
     pub simple_states: bool,
 }
 
+/// A SysML requirement: what is required, with an identifier of the user's own (`REQ-1`).
+/// Requirements nest: a requirement owns the requirements it contains.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequirementProps {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub identifier: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+}
+
+/// A SysML test case, which verifies requirements, with an identifier of the user's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestCaseProps {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub identifier: String,
+}
+
+/// The relationships of SysML's requirement diagrams. Each is a dependency carrying its
+/// stereotype, as in SysML and in Astah's files: client and supplier as below, the arrow
+/// pointing at the supplier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RequirementRelation {
+    /// A requirement derived from another one (client: the derived one).
+    DeriveReqt,
+    /// A requirement that is a read-only copy of another one (client: the copy).
+    Copy,
+    /// A model element that satisfies a requirement.
+    Satisfy,
+    /// A test case that verifies a requirement.
+    Verify,
+    /// A model element that makes a requirement more precise.
+    Refine,
+    /// A requirement traced to another one.
+    Trace,
+}
+
+impl RequirementRelation {
+    pub const ALL: [Self; 6] =
+        [Self::DeriveReqt, Self::Copy, Self::Satisfy, Self::Verify, Self::Refine, Self::Trace];
+
+    /// The stereotype the dependency carries, as SysML and Astah spell it.
+    pub fn stereotype(self) -> &'static str {
+        match self {
+            Self::DeriveReqt => "deriveReqt",
+            Self::Copy => "copy",
+            Self::Satisfy => "satisfy",
+            Self::Verify => "verify",
+            Self::Refine => "refine",
+            Self::Trace => "trace",
+        }
+    }
+
+    /// The relation a dependency with these stereotypes stands for.
+    pub fn of(stereotypes: &[String]) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| stereotypes.iter().any(|s| s == r.stereotype()))
+    }
+
+    /// Whether the relation may run from an element of kind `client` to one of kind
+    /// `supplier`: SysML's rules, which Astah's API enforces.
+    pub fn accepts(self, client: &ElementKind, supplier: &ElementKind) -> bool {
+        let requirement = |k: &ElementKind| matches!(k, ElementKind::Requirement(_));
+        match self {
+            Self::DeriveReqt | Self::Copy | Self::Trace => {
+                requirement(client) && requirement(supplier)
+            }
+            Self::Verify => matches!(client, ElementKind::TestCase(_)) && requirement(supplier),
+            Self::Satisfy | Self::Refine => {
+                requirement(supplier)
+                    && !matches!(client, ElementKind::TestCase(_))
+                    && (client.is_classifier()
+                        || matches!(
+                            client,
+                            ElementKind::Requirement(_)
+                                | ElementKind::Package
+                                | ElementKind::Instance(_)
+                                | ElementKind::Port(_)
+                                | ElementKind::Attribute(_)
+                                | ElementKind::Operation(_)
+                        ))
+            }
+        }
+    }
+}
+
 /// Marks what a source import made and may change or delete on a new import: associations made
 /// from fields, structograms made from method bodies until they are edited by hand.
 pub const IMPORTED_TAG: &str = "umlcraft.imported";
@@ -1285,6 +1371,9 @@ pub enum ElementKind {
     ErParticipation(ErParticipationProps),
     ErSubtyping(ErSubtypingProps),
     ErDomain(ErDomainProps),
+    /// SysML requirement diagrams: a requirement and a test case.
+    Requirement(RequirementProps),
+    TestCase(TestCaseProps),
 }
 
 /// How an element refers to another element, and what the target must be.
@@ -1613,6 +1702,8 @@ impl ElementKind {
             Self::ErParticipation(_) => "erParticipation",
             Self::ErSubtyping(_) => "erSubtyping",
             Self::ErDomain(_) => "erDomain",
+            Self::Requirement(_) => "requirement",
+            Self::TestCase(_) => "testCase",
         }
     }
 
@@ -1741,6 +1832,9 @@ impl ElementKind {
             }
             K::ErParticipation(_) => matches!(self, K::ErRelationship(_) | K::ErEntity(_)),
             K::ErSubtyping(_) => matches!(self, K::ErIsA(_)),
+            // A requirement contains requirements, a test case test cases (SysML's containment).
+            K::Requirement(_) => self.is_namespace() || matches!(self, K::Requirement(_)),
+            K::TestCase(_) => self.is_namespace() || matches!(self, K::TestCase(_)),
         }
     }
 
@@ -1832,7 +1926,9 @@ impl ElementKind {
             | Self::ErIsA(_)
             | Self::ErParticipation(_)
             | Self::ErSubtyping(_)
-            | Self::ErDomain(_) => {}
+            | Self::ErDomain(_)
+            | Self::Requirement(_)
+            | Self::TestCase(_) => {}
         }
     }
 
@@ -1992,7 +2088,9 @@ impl ElementKind {
             | Self::Diagram(_)
             | Self::ErEntity(_)
             | Self::ErRelationship(_)
-            | Self::ErDomain(_) => {}
+            | Self::ErDomain(_)
+            | Self::Requirement(_)
+            | Self::TestCase(_) => {}
         }
     }
 
@@ -2117,7 +2215,9 @@ impl ElementKind {
             | Self::Diagram(_)
             | Self::ErEntity(_)
             | Self::ErRelationship(_)
-            | Self::ErDomain(_) => {}
+            | Self::ErDomain(_)
+            | Self::Requirement(_)
+            | Self::TestCase(_) => {}
         }
     }
 
@@ -2219,7 +2319,9 @@ impl ElementKind {
             | Self::ErRelationship(_)
             | Self::ErParticipation(_)
             | Self::ErSubtyping(_)
-            | Self::ErDomain(_) => false,
+            | Self::ErDomain(_)
+            | Self::Requirement(_)
+            | Self::TestCase(_) => false,
         };
         ids || types
     }

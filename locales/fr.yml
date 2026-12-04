@@ -246,6 +246,15 @@ tool:
   termination: Terminaison
   durationConstraint: Contrainte de durée
   timeConstraint: Contrainte de temps
+  requirement: Exigence
+  testCase: Cas de test
+  containment: Contient
+  deriveReqt: Dérive
+  copyReqt: Copie
+  satisfy: Satisfait
+  verify: Vérifie
+  refine: Raffine
+  trace: Trace
 tool_tip:
   associationClass: "Une association dotée de sa propre classe : faites glisser d'une classe à l'autre. La classe est reliée au milieu de la ligne par une ligne pointillée"
   inputPin: "Une broche d'entrée : cliquez sur une action ou à proximité. Elle appartient à l'action et reste sur son bord"
@@ -275,6 +284,15 @@ tool_tip:
   notation_ie: "Entités en tables avec leurs colonnes, associations en lignes avec pattes de corbeau"
   notation_idef1x: "Entités en tables avec leurs colonnes et leurs types, associations en lignes avec un point du côté de l'enfant"
   erLine: "Une ligne pour tout : d'un attribut à ce qu'il décrit, d'une association à une entité (avec [0,n]), d'un IS-A à un surtype ou à un sous-type (la première vers le surtype)"
+  requirement: "Une exigence : ce que le système doit faire, avec un identifiant et son texte"
+  testCase: "Un cas de test qui vérifie des exigences"
+  containment: "Faites glisser d'une exigence vers une exigence qu'elle contient (ou entre cas de test) : la seconde devient une partie de la première"
+  deriveReqt: "Faites glisser de l'exigence dérivée vers celle dont elle est dérivée"
+  copyReqt: "Faites glisser de la copie vers l'exigence qu'elle copie"
+  satisfy: "Faites glisser de ce qui satisfait une exigence (classe, bloc, cas d'utilisation …) vers l'exigence"
+  verify: "Faites glisser d'un cas de test vers l'exigence qu'il vérifie"
+  refine: "Faites glisser de ce qui précise une exigence (cas d'utilisation, activité …) vers l'exigence"
+  trace: "Faites glisser d'une exigence vers une autre dont elle découle"
 diagram:
   class: Diagramme de classes
   object: Diagramme d'objets
@@ -286,6 +304,7 @@ diagram:
   deployment: Diagramme de déploiement
   compositeStructure: Diagramme de structure composite
   entityRelationship: Diagramme entité-association
+  requirement: Diagramme d'exigences
 panel:
   model: Modèle
   properties: Propriétés
@@ -462,6 +481,8 @@ prop:
   er_action_set_default: SET DEFAULT
   er_action_restrict: RESTRICT
   er_action_no_action: NO ACTION
+  identifier: Identifiant
+  requirement_text: Texte
 template_kind:
   type: type
   value: valeur
@@ -827,6 +848,8 @@ kind:
   durationConstraint: Contrainte de durée
   timeConstraint: Contrainte de temps
   constraint: Contrainte
+  requirement: Exigence
+  testCase: Cas de test
 error:
   pin_outside: Une broche se place sur une action. Cliquez sur le bord d'une action ou à proximité.
   stub_outside: Un état souche se place dans un état sous-machine. Cliquez à l'intérieur d'un état sous-machine.

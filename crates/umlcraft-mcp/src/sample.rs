@@ -12,8 +12,9 @@ use umlcraft_model::{
     ErKey, ErNotation, ErRelationshipProps, ExtendProps, Id, IncludeProps, InstanceKind,
     InstanceProps, InteractionOperandProps, InteractionOperator, InternalTransitionProps,
     LifelineProps, LinkProps, MessageSort, Model, ModelError, Multiplicity, Navigability,
-    OperationProps, ParameterProps, Point, Presentation, PseudostateKind, Rect, Regions, Result,
-    Shape, SlotProps, StateProps, StructogramProps, TransitionProps, Tx, TypeRef, Visibility,
+    OperationProps, ParameterProps, Point, Presentation, PseudostateKind, Rect, Regions,
+    RequirementProps, RequirementRelation, Result, Shape, SlotProps, StateProps, StructogramProps,
+    TestCaseProps, TransitionProps, Tx, TypeRef, Visibility,
 };
 use umlcraft_notation::scene::{self, TextMeasure};
 use umlcraft_notation::sequence_edit;
@@ -109,6 +110,77 @@ impl Builder<'_, '_> {
         self.lifecycle(&domain)?;
         let database = self.create(root, "database", ElementKind::Package)?;
         self.database(database)?;
+        let requirements = self.create(root, "requirements", ElementKind::Package)?;
+        self.requirements(requirements, &domain, &cases)?;
+        Ok(())
+    }
+
+    /// What renting must do: requirements containing and derived from each other, a test case
+    /// verifying one, the class satisfying another and the use case refining the first.
+    fn requirements(&mut self, owner: Id, domain: &Domain, cases: &UseCases) -> Result<()> {
+        let d = self.diagram(owner, "Renting", DiagramKind::Requirement)?;
+        let requirement = |identifier: &str, text: &str| {
+            ElementKind::Requirement(RequirementProps {
+                identifier: identifier.into(),
+                text: text.into(),
+            })
+        };
+        let rent = self.create(
+            owner,
+            "Rent at any station",
+            requirement(
+                "REQ-1",
+                "A rider can rent a bike at any station with the app or the Velo card.",
+            ),
+        )?;
+        let unlock = self.create(
+            rent,
+            "Quick unlock",
+            requirement("REQ-1.1", "The dock unlocks the bike within 3 seconds."),
+        )?;
+        let pay = self.create(
+            rent,
+            "Pay per ride",
+            requirement("REQ-1.2", "The ride is charged when the bike is returned."),
+        )?;
+        let offline = self.create(
+            owner,
+            "Offline unlock",
+            requirement("REQ-2", "A dock unlocks a reserved bike without a network connection."),
+        )?;
+        let test = self.create(
+            owner,
+            "Unlock timing",
+            ElementKind::TestCase(TestCaseProps { identifier: "TC-1".into() }),
+        )?;
+        let n_rent = self.class_box(d, rent, (320.0, 60.0))?;
+        let n_unlock = self.class_box(d, unlock, (120.0, 260.0))?;
+        let n_pay = self.class_box(d, pay, (480.0, 260.0))?;
+        let n_offline = self.class_box(d, offline, (40.0, 460.0))?;
+        let n_test = self.class_box(d, test, (240.0, 460.0))?;
+        let n_rental = self.class_box(d, domain.rental, (480.0, 460.0))?;
+        // As tall as on the use case diagram, for its extension point.
+        let n_case = self.node(d, cases.rent, (620.0, 60.0, 160.0, 80.0))?;
+        for (part, node) in [(unlock, n_unlock), (pay, n_pay)] {
+            self.edge(d, Some(part), n_rent, node, &[])?;
+        }
+        for (client, supplier, relation, from, to) in [
+            (offline, unlock, RequirementRelation::DeriveReqt, n_offline, n_unlock),
+            (test, unlock, RequirementRelation::Verify, n_test, n_unlock),
+            (domain.rental, pay, RequirementRelation::Satisfy, n_rental, n_pay),
+            (cases.rent, rent, RequirementRelation::Refine, n_case, n_rent),
+        ] {
+            let data =
+                ElementData::new("", ElementKind::Dependency(DirectedProps { client, supplier }))
+                    .with_stereotype(relation.stereotype());
+            let dependency = self.tx.create(owner, data)?;
+            self.edge(d, Some(dependency), from, to, &[])?;
+        }
+        // The frame around it all, as Astah draws every requirement diagram.
+        // 20 around the content, which starts at (40, 60).
+        if let Some(content) = self.tx.model().view_of(d)?.content_bounds() {
+            self.node(d, d, (20.0, 20.0, content.right(), content.bottom()))?;
+        }
         Ok(())
     }
 

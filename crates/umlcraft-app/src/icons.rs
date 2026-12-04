@@ -77,6 +77,7 @@ pub fn diagram_icon(kind: DiagramKind) -> SharedString {
         DiagramKind::Deployment => NodeTool::DeploymentNode,
         DiagramKind::CompositeStructure => NodeTool::Part,
         DiagramKind::EntityRelationship => return uml("erDiagram"),
+        DiagramKind::Requirement => NodeTool::Requirement,
     }))
 }
 
@@ -182,6 +183,8 @@ pub fn kind_icon(kind: &ElementKind) -> Option<SharedString> {
         ElementKind::ErParticipation(_) | ElementKind::ErSubtyping(_) => edge(E::ErLine),
         ElementKind::ErDomain(p) if !p.values.is_empty() => node(N::Enumeration),
         ElementKind::ErDomain(_) => node(N::Class),
+        ElementKind::Requirement(_) => node(N::Requirement),
+        ElementKind::TestCase(_) => node(N::TestCase),
         // Elements no tool draws, with icons of their own.
         ElementKind::Model => Some(uml("model")),
         ElementKind::EnumerationLiteral => Some(uml("enumerationLiteral")),
