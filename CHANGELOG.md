@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.28.0 – 2026-12-06
 
 - **Tidy up** (Home › Layout, the context menu, Ctrl+Shift+T, MCP `tidy_diagram`): corrects
   the layout instead of replacing it. Nodes go onto the 10 px grid, what is almost lined up
