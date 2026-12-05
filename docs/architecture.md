@@ -298,7 +298,9 @@ migrations. Writing serializes from the model's own data without copying it.
   multiplicity around the bend after a short end segment, beside the segment it reaches, or on
   that segment's extension), or far enough off it not to cross it, with a small cost per step
   away from Astah's spot. Arrowheads, diamonds and crosses count as obstacles. Nodes with others
-  inside only count by their border and name. Two greedy rounds, the second among all labels.
+  inside only count by their border and name. Among the spots that cover nothing, a role or
+  multiplicity takes the one least crowded by other lines and fixed labels within 6 of it: the
+  free side of its line. Two greedy rounds, the second among all labels.
   Labels placed by hand, and so all labels from `.asta` files, stay and count as obstacles.
   The scene is placed anew on every frame of a drag, so the obstacles and the stretches of
   lines are sorted into the cells of a coarse grid once per placement, and each label looks
@@ -314,8 +316,14 @@ migrations. Writing serializes from the model's own data without copying it.
   "line" drops the waypoints, right angles turn them into corners.
 - `autoroute` routes edges around the nodes, orthogonally, after Wybrow, Marriott and Stuckey
   (2009): a grid of the padded node sides, their centers and the middles of the gaps between
-  them; A* over (grid point, direction) with costs for length, bends and stretches other lines
-  use already. A line may leave and enter a side at any grid line across it (not too close to
+  them; A* over (grid point, direction) with costs for length, bends (50 each) and stretches
+  other lines use already, and 100 for crossing a line that stays (slanted ones too). The
+  search keeps its states in a dense, generation-stamped table reused from line to line; its
+  estimate (`autoroute::Reach`) is, per side of the target, the exact least of the way to an
+  entry and that entry's cost (from prefix and suffix minima over the entries sorted along
+  the side), plus the bends the heading still needs (none, one or two; three when it points
+  away from that side). Of two states with the same estimate the one further along goes
+  first. A line may leave and enter a side at any grid line across it (not too close to
   the corners; the grid has a line through the middle of where its two boxes overlap): off the
   middle costs 0.2 per unit, so a port slides for a straight line between
   boxes that overlap, however narrowly, and away from a port an earlier line or a self-loop
@@ -323,8 +331,23 @@ migrations. Writing serializes from the model's own data without copying it.
   a text. Z-shaped routes with a short middle stretch are straightened
   where the boxes overlap; then lines on one stretch (or closer than its spacing) are spread
   apart within their channel, 8 apart, 20 where a stretch ends at a port so that the labels
-  fit between the lines, and end stretches slide their port along the node side. Generalizations and realizations join the sides the
-  boxes turn to each other, so they form trees. Boxes around an end (packages, components,
+  fit between the lines (more where the labels beside those stretches, as built, are wider:
+  `autoroute::Rooms`; where that squeezes lines closer than 8, the plain spacing), and end
+  stretches slide their port along the node side. Labels count as soft obstacles: those of
+  lines that stay which were placed by hand, and where the roles and multiplicities of lines
+  routed earlier in the same pass may go (either side of their end stretches; not for a line
+  to or from the same node, which the spreading leaves room to), cost 2 per unit of length
+  run through. After the spreading, short jogs (a stretch of at most 80 between two that run
+  the same way) are smoothed out (`autoroute::smooth`): one neighbour moves to the other's
+  level, port included, if every changed stretch keeps clear of the boxes, a moved port stays
+  on its side away from dividers and other ports, the neighbouring stretches keep their
+  direction, and crossings, lines running alongside and texts or labels hit do not grow.
+  Generalizations and realizations join the sides the
+  boxes turn to each other, so they form trees; where the common line a tree's lines meet on
+  no longer lies between the general and its specifics (after arranging), it goes back to the
+  default line (`shared::default_line`). A realization of an interface shown as a circle is
+  a plain line (`scene`), so it is routed like one: not held to the facing sides, no room for a marker.
+  Boxes around an end (packages, components,
   nodes) can be crossed, swimlanes are ignored, sequence diagrams are left alone. A routed
   edge is a right-angled line with `Style::auto_route` set; `Workspace::edit` takes
   `autoroute::snapshots` before every edit and routes such edges again afterwards where their
@@ -336,10 +359,16 @@ migrations. Writing serializes from the model's own data without copying it.
   when drawn. Shared generalizations (below) are left alone.
 - `shared` draws Astah's shared style of generalizations: all generalizations to one general
   node with the same `Style::shared` (vertical or horizontal) meet on a common line and end in
-  one triangle. Each edge keeps the common line in its waypoints; the scene takes the first
-  edge's (`common_lines`) and runs every edge of the group up from its specific, along the
-  common line and up to the general's middle. `set_style` switches a whole group,
-  `move_common_line` moves it when one of its lines is dragged.
+  one triangle. UmlCraft gives realizations the same style (Astah has it for generalizations
+  only): the realizations of one supplier, such as an interface, make a dashed tree. A group
+  is the end node, the style and the kind of tree (`shared::Group`, `Tree`), so
+  generalizations and realizations to one node never join. Each edge keeps the common line
+  in its waypoints; the scene takes the first edge's (`common_lines`) and runs every edge of
+  the group up from its specific, along the common line and up to the general's middle.
+  `set_style` switches a whole group, `move_common_line` moves it when one of its lines is
+  dragged. A node carries one shared tree (both would leave it on one stem): sharing one
+  kind makes the other separate lines again. Realizations of an interface drawn as a circle
+  cannot be shared (`can_share`; the menu does not offer it, `set_style` refuses).
 - `layout` arranges class, component and deployment diagrams in layers, after Sugiyama:
   generals above their specifics, suppliers above clients and wholes above their parts (other
   edges give way where they would close a cycle); then barycenter sweeps for few crossings, and
@@ -350,8 +379,12 @@ migrations. Writing serializes from the model's own data without copying it.
   it belongs to; where the two disagree in a circle (a substate drawn around its state), the
   model wins. Generals with two or more specifics beyond them in the layout direction get the
   shared style, unless the stem, the common line or a drop to a specific would cross another
-  node. Arranging a selection keeps its top left corner; nodes it grows into move right or
-  down. All its lines are routed afterwards. The other kinds but sequence diagrams use the
+  node; so do suppliers with two or more realizations, unless drawn as a circle or their
+  generalizations are or become shared (one tree per node, as both would leave it on one
+  stem). Arranging a selection keeps its top left corner; nodes it grows into move right or
+  down. All its lines are routed afterwards, and labels placed by hand along them
+  (`EdgeLabels`, constraint offsets, the names of message arrows on them) go back to the
+  layout (`release_labels`; `er_layout` does the same for every line). The other kinds but sequence diagrams use the
   same layers: flows and transitions point from layer to layer (cycles give way at the edges
   met last going out from the initial node), include and extend from the base use case to
   the other. State machines, use case and ER diagrams run left to right unless told otherwise
@@ -361,6 +394,65 @@ migrations. Writing serializes from the model's own data without copying it.
   use cases. A whole activity is laid out in rows from the layers: partitions stay columns
   side by side, every node in the one it was in, and fork and join bars span what they join,
   with straight lines to the nodes above and below.
+  Class (and object), component and deployment diagrams can instead be placed by `stress`
+  (`layout::stressed`): only generalizations and realizations rank (associations, links and
+  compositions are peers), an attribute typed by a data type or enumeration on the diagram is
+  a weak edge, the layers give the start, constrained stress majorization (`stress::solve`,
+  after IPSep-CoLa) pulls every edge to its length with generals kept above their specifics
+  (a weak edge counts at its own length, also between the nodes it leads to further on, but
+  its two ends pull less on each other), objects of one class and the specifics of one general (so that a shared tree
+  needs no steps) are put in one row first, then the ends of lines that run almost
+  straight are put in line (after HOLA, greedily, never with a box in the way),
+  `tidy::tidy_boxes` puts the result on the grid and `compact` closes empty rows and columns
+  wider than 80 px. An interface drawn as a ball is a peer of what provides it, not ranked
+  above it. Containers are clusters: what each holds is laid out first, then the containers
+  among their siblings with every line between their contents pulling on them; afterwards
+  `face_outside` mirrors a container's children left to right or top to bottom (not across
+  the layers of a general and its specifics) where that brings the inner ends of the lines
+  leaving it clearly nearer to their outer ends. Arrange tries the layers and the stress
+  layout from two starts (the layers of all edges, of the hierarchy alone), each also
+  followed by Tidy (not for a selection, whose place Tidy would move), and keeps the one
+  `quality::score` rates best (the corners of a shared tree are notation, not bends); other
+  kinds try the layers with and without Tidy; a diagram with two objects of one class tries
+  only the stress layouts, which put them in a row. The ways run side by side, each on a
+  copy of the model in a thread of its own (`try_ways`); text is measured on the calling
+  thread, which may hold the window's fonts, through a channel (`Relay`, remembering each
+  width). The best try is taken over as it is: each thread takes its changes back and hands
+  them over (`Tx::try_out_kept`), and the transaction makes the best ones again
+  (`Tx::replay`), so trying costs little more than the slowest way alone. Each try routes
+  every line, and Tidy routes them again: above 80 nodes the ways are tried without Tidy,
+  above 160 class-like diagrams try only the two stress starts (the layers take longest
+  there). The layers'
+  crossing reduction starts from the order met going down from the left and again from the
+  right and keeps the order with fewer crossings.
+- `tidy` corrects a layout instead of replacing it (Tidy up, Ctrl+Shift+T, MCP `tidy_diagram`):
+  what lies left of, above or next to what stays so. `tidy_boxes` works on rectangles alone.
+  It groups boxes per axis into rows and columns: those already lined up, the two ends of a
+  straight line that is almost horizontal or vertical (unless the straight line would run
+  through another box), and sides within 12 px. Each group shares one variable. Gaps within
+  a row or column that are almost equal become equal. Overlaps are removed with the least
+  movement by separation constraints, one axis at a time (Dwyer, Marriott and Stuckey's
+  `satisfy`), and the result goes onto the 10 px grid. Snapping can bring two boxes within
+  reach of each other, so this repeats until nothing moves; tidying twice changes nothing.
+  Boxes lined up move together, which can leave two of them in each other's way; whatever
+  still overlaps after that is separated once more with every box on its own.
+  `tidy` applies it to a diagram inside out: what a container holds first, the container
+  then grows where something reaches out of it and moves in whole grid steps, carrying its
+  contents, ports and pins. A node reaching out of a container belongs to the one its middle
+  lies in. Swimlanes are only a background: what lies in them is tidied together across the
+  lanes, so lines between lanes stay straight, and each node stays in its lane. What lies in
+  a state with regions stays where it is. Afterwards right-angled and auto-routed lines at
+  what moved are routed again (not on ER diagrams), and bends of other lines between two
+  nodes that both moved move along with them. Arrange stays the complete new layout; Tidy is
+  offered on every kind but sequence and timing diagrams, mind maps, tables and matrices.
+- `quality` scores a diagram's layout for tests and comparisons: overlaps, crossings, bends,
+  lines through nodes, labels covering something, the share of lines straight on an axis,
+  the spread of line lengths, aspect ratio and area per node, combined into one weighted
+  total; `displacement` tells how far nodes moved and how often two changed order. The
+  example `layout-report` (`cargo run -p umlcraft-mcp --example layout-report`) scores a
+  corpus (the Velo sample, Astah's samples where installed, a Sakila-like SQL schema in IE
+  and Chen notation, two source imports) as stored, tidied, arranged and arranged then
+  tidied, and writes one HTML page with every diagram and its scores side by side.
 - `member` produces and parses the text form of attributes and operations and writes it back to
   the model; known classifiers become real type references.
 - `object` derives an object's slots from its classifier: one per attribute, inherited ones
@@ -1170,14 +1262,40 @@ canvas. `umlcraft-erm-sql` makes such diagrams from SQL dumps and writes them ba
   `draw::double_line`); a participation shows its cardinality and role at the entity, placed
   and dragged like an association's multiplicity and role.
 - **Layout** (`er_layout`), for "Arrange" and the SQL import. Entities, relationships and
-  IS-As form the core graph; a relationship goes below the entity on its "one" side (the line
-  whose cardinality has the maximum 1, which is the referenced table after an import) and
-  above the others, an IS-A below its supertype; run to the right (the default for Arrange,
-  the SQL import runs down), "below" is "right of", and the middles of these nodes rather
-  than their tops go on the grid, so that the line from an entity 40 high to a relationship
-  50 high runs straight. Each core node reserves room for its
-  attributes, the boxes go to `layout::layered`, and a second round reserves the room on the
-  sides that turned out to be free of lines. Attributes then go around their owner, keys
+  IS-As form the core graph. Each core node keeps the same room for its attributes on all
+  sides (in Chen rounded to whole double grid steps, so a corner on the grid puts the middle
+  on it). The core nodes are placed by `stress::solve`: lines ask for room for their widest
+  label (at least 60), an IS-A stands below its supertype and above its subtypes (hard
+  separations), and in IE and IDEF1X a referenced table (the "one" side) comes before the
+  tables that refer to it as a weak order of the middles only, so that a child can stand
+  beside its parent and a junction table between its two parents. In Chen a relationship
+  between two entities is no stress node: it goes in the middle of the gap between them,
+  several between one pair side by side; ternary and recursive ones and IS-As are nodes.
+  Stress starts from the layers down the direction, across it and from a deterministic
+  classical scaling; `line_up` then puts lines within 45° of an axis onto it and the
+  subtypes of an IS-A into a row where the order still holds and nothing gets more tangled;
+  the least tangled result wins (a smaller picture only when 10 % smaller, its aspect only
+  above 800 px). Wide empty bands close to 60, parts no line joins are shelf-packed,
+  `tidy_boxes` removes overlaps on the grid (with `push_apart` behind it), and a lone
+  relationship between two entities in one row or column snaps into it. Arrange tries
+  several plans (`plans`), each laid out in full inside `Tx::try_out`: the plain one above;
+  a folded one, where two nodes joined through a third (no IS-A) want to be only 0.75 times
+  as far apart as along the two lines, so that chains turn corners; in IE and IDEF1X one
+  whose order and starts run across the direction. In these two `line_up` also moves boxes
+  in each other's way along a row apart, and `straighten_lines` at the end moves a row or
+  column (a node with all that straight lines join it to along that axis) by up to 30 px
+  where that makes a line straight, the rooms stay clear and no other line leaves the band
+  within 20° of an axis. Last the layers of the first ER layout (relationships and IS-As as
+  layers, room on the sides lines leave free). The cost of a plan is its `quality::score`
+  plus 20 for each thing covering another (`overlaps`); a later plan must beat the best so
+  far by 2 % and half a point, so the plain one, which follows the direction asked for most
+  closely, keeps near ties. Up to 80 core nodes (in IE and IDEF1X 30 tables, as each try
+  routes every line) all are tried; above, the plain one is taken.
+  Before attributes are placed they wait on their owner's middle, so where they were does
+  not change where labels go and arranging again gives the same picture. IE and IDEF1X lines
+  are routed at right angles (`autoroute::route_lines`), with the crow's feet on the sides
+  the tables face; Chen keeps straight lines. Notes and free texts the arranged block would
+  cover move into a row below it (`clear_others`). Attributes then go around their owner, keys
   first: rows of four above and below, columns of three at the sides, 30 px away, the free
   sides first and further out ring by ring; one that would cover a node, a line or a label
   slides along its side, moves out or takes the nearest free place around its owner, and

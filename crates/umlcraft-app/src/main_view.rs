@@ -2896,6 +2896,9 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &RouteLines, _, cx| {
                 this.with_workspace(cx, Workspace::route_lines)
             }))
+            .on_action(
+                cx.listener(|this, _: &Tidy, _, cx| this.with_workspace(cx, Workspace::tidy)),
+            )
             .on_action(cx.listener(|this, _: &ToggleMessageNumbers, _, cx| {
                 this.with_workspace(cx, |ws| ws.toggle_numbering(false))
             }))

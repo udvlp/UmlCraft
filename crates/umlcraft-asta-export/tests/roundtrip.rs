@@ -2085,6 +2085,64 @@ fn class_diagram_notations_through_astah() {
     assert_eq!(dashed, 1, "the dashed line to the association class");
 }
 
+/// Astah has no shared style for realizations (its realization lines are dependency
+/// presentations, which no group joins): a shared realization tree goes out as separate
+/// lines that keep their course over the common line, reported as left out.
+#[test]
+fn shared_realizations_through_astah() {
+    use umlcraft_model::SharedStyle;
+    use umlcraft_notation::edit;
+    use umlcraft_notation::palette::{self, EdgeTool, NodeTool};
+    let mut doc = Document::new(Model::new("Shapes"));
+    let root = doc.model().root();
+    let measure = ApproxMeasure;
+    let d = edit::apply(&mut doc, "diagram", &measure, |tx| {
+        edit::create_diagram(tx, root, DiagramKind::Class, "Main")
+    })
+    .unwrap();
+    edit::apply(&mut doc, "tree", &measure, |tx| {
+        let mut node = |tool, x: f32, y: f32, name: &str| {
+            let (element, node) = palette::create_node(tx, d, tool, Point::new(x, y), name)?;
+            tx.rename(element, name)?;
+            Ok::<_, umlcraft_model::ModelError>(node)
+        };
+        let shape = node(NodeTool::Interface, 300.0, 40.0, "Shape")?;
+        let circle = node(NodeTool::Class, 100.0, 300.0, "Circle")?;
+        let square = node(NodeTool::Class, 500.0, 300.0, "Square")?;
+        let line = palette::connect(tx, d, EdgeTool::Realization, circle, shape)?;
+        palette::connect(tx, d, EdgeTool::Realization, square, shape)?;
+        umlcraft_notation::shared::set_style(tx, d, line, SharedStyle::Vertical)
+    })
+    .unwrap();
+    let Some((back, report)) = through_astah_reporting(doc.model(), "shared-realizations") else {
+        return;
+    };
+    assert_eq!(report.dropped.get("sharedRealization"), Some(&2), "{:?}", report.dropped);
+    assert_eq!(report.dropped.len(), 1, "{:?}", report.dropped);
+    let diagram =
+        back.elements().find(|e| e.kind().as_diagram() == Some(DiagramKind::Class)).unwrap();
+    let view = back.view(diagram.id()).unwrap();
+    // Two realizations, separate now, still running over one common line.
+    let commons: Vec<f32> = back
+        .elements()
+        .filter(|e| matches!(e.kind(), ElementKind::Realization(_)))
+        .map(|e| {
+            let p = view.get(back.shown_on(e.id())[0].1).unwrap();
+            assert!(p.style.shared.is_separate());
+            match &p.shape {
+                Shape::Edge { waypoints, .. } => {
+                    assert_eq!(waypoints.len(), 2, "{waypoints:?}");
+                    assert!((waypoints[0].y - waypoints[1].y).abs() < 0.5, "{waypoints:?}");
+                    waypoints[0].y
+                }
+                other => panic!("{other:?}"),
+            }
+        })
+        .collect();
+    assert_eq!(commons.len(), 2);
+    assert!((commons[0] - commons[1]).abs() < 0.5, "{commons:?}");
+}
+
 #[test]
 fn constraint_labels_through_astah() {
     use umlcraft_notation::edit;

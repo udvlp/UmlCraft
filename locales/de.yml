@@ -79,6 +79,7 @@ ribbon:
   wrap_in_fragment: In Fragment
   auto_arrange: Automatisch anordnen
   route_lines: Linien führen
+  tidy: Aufräumen
   order: Reihenfolge
   picture: Bild
   message_numbers: Nummern
@@ -100,6 +101,7 @@ menu:
   delete: Aus dem Modell löschen
   remove_from_diagram: Aus dem Diagramm entfernen
   select_all: Alles auswählen
+  tidy: Aufräumen
   copy: Kopieren
   cut: Ausschneiden
   paste: Einfügen (als Kopie)
@@ -789,6 +791,7 @@ export_dropped:
   connectorEndMultiplicity: Multiplizitäten von Konnektorenden
   diagramFrame: Rahmen von Kompositionsstrukturdiagrammen
   sharedGeneralization: Gemeinsamer Stil von Generalisierungen (als getrennte Linien exportiert)
+  sharedRealization: Gemeinsamer Stil von Realisierungen (als getrennte Linien exportiert)
   socket: Sockets von Schnittstellen (Astah zeichnet sie nur an Ports)
   flowchart: Flussdiagramme (als Aktivitätsdiagramme mit denselben Symbolen exportiert)
   communication: Kommunikationsdiagramme (Astahs API kann sie nicht zeichnen)
@@ -858,6 +861,7 @@ edit:
   text: Text ändern
   arrange: Automatisch anordnen
   route_lines: Linien führen
+  tidy: Aufräumen
   order: Reihenfolge ändern
   show_contents: Inhalt im Diagramm anzeigen
   picture: Bild einfügen

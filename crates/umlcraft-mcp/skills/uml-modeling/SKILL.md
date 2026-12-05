@@ -72,7 +72,9 @@ you draw.
    (as `text`), documentation.
 6. `arrange_diagram` (every kind but sequence diagrams), then `render_diagram` and look at the
    picture. Fix what reads badly: a crossing that `arrange_diagram` with `direction` `right`
-   avoids, a box that belongs into a package, a missing multiplicity.
+   avoids, a box that belongs into a package, a missing multiplicity. On a diagram the user
+   drew by hand, `tidy_diagram` instead of `arrange_diagram`: it keeps their layout and only
+   lines up, evens out gaps, removes overlaps and puts the nodes on the grid.
 
 Use `batch` for a whole diagram or any change of several steps: it is one undo step for the
 user, and nothing changes if one call fails. A string `$0.element` in a later call takes the

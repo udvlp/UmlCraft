@@ -28,7 +28,7 @@ between releases is in the [changelog](CHANGELOG.md).
 
 | Diagram | What it covers |
 | --- | --- |
-| Class | Classes, interfaces (also as a circle), enumerations, packages and subsystems; attributes, operations and template parameters with bounds and defaults; associations with roles, multiplicities, navigability, aggregation, qualifiers and static ends; generalization, realization, dependency; association classes, joined to their association by a dashed line; constraints (`{age > 0}`) on attributes, operations and lines, a line's labels dragged together as in Astah; constraints between two associations such as `{xor}`, a dashed line between the middles of their lines; generalizations sharing one triangle (shared style, vertical or horizontal); «boundary», «control» and «entity» classes as their robustness icons; containment lines (⊕) to nested classes; bound templates such as `Box<Holder, 20>`, also drawn as bound classes with their «bind» line |
+| Class | Classes, interfaces (also as a circle), enumerations, packages and subsystems; attributes, operations and template parameters with bounds and defaults; associations with roles, multiplicities, navigability, aggregation, qualifiers and static ends; generalization, realization, dependency; association classes, joined to their association by a dashed line; constraints (`{age > 0}`) on attributes, operations and lines, a line's labels dragged together as in Astah; constraints between two associations such as `{xor}`, a dashed line between the middles of their lines; generalizations sharing one triangle (shared style, vertical or horizontal), and realizations of one interface alike; «boundary», «control» and «entity» classes as their robustness icons; containment lines (⊕) to nested classes; bound templates such as `Box<Holder, 20>`, also drawn as bound classes with their «bind» line |
 | Object | Objects `name : Class` with a slot for every attribute of the class, inherited ones included; links with roles, navigability and aggregation, as instances of associations. They are drawn on class diagrams; an object diagram is a class diagram whose ribbon starts with Object and Link |
 | Use case | Actors, use cases with extension points, system boundary, include and extend with condition, notes on lines |
 | Sequence | Lifelines (one whose type is an actor drawn as a stick figure, one whose type is a «boundary», «control» or «entity» class as its icon if wanted), synchronous, asynchronous, reply, create (the new lifeline with a bar for its constructor), destroy, self, found and lost messages (one click on the lifeline; drag the dot to change length and side; lost ones start as replies), activation bars (a caller's lasts as long as its call), message numbers, combined fragments (alt, opt, loop, par, …) with operands and guards, interaction uses, state invariants (a longer condition wraps, the box grows with it), terminations (the × that ends a lifeline), duration constraints (`{d..3*d}`, dragged from one message to another) and time constraints (`{t..t+3}`, one click on a message), whose labels can be dragged away from their line |
@@ -193,9 +193,17 @@ Automatic layout: new lines are routed around the nodes at right angles and foll
 nodes move, until their route is edited by hand (on use case and composite structure diagrams they start straight);
 Route lines (Ctrl+Shift+R) does that for the selected lines or the whole diagram. Arrange automatically (Ctrl+Shift+L) lays out every
 diagram but sequence and composite structure diagrams in layers, top to bottom or left to right: generals above
-their specifics, activities along their flows with partitions kept as columns, state
+their specifics (on class, object, component and deployment diagrams associations pull their
+classes close instead of stacking them, data types and enumerations go next to the classes
+whose attributes they type, and the ends of almost straight lines are put in line, whichever
+of these layouts scores best), activities along their flows with partitions kept as columns, state
 machines along their transitions with each region on its own, actors beside the system
-boundary; with a selection only that, pushing other nodes aside.
+boundary; with a selection only that, pushing other nodes aside. Tidy up (Ctrl+Shift+T, next
+to it on the ribbon and in the context menu) keeps the layout the user made and corrects it:
+nodes on the 10 px grid, what is almost lined up in rows and columns lined up, lines that are
+almost straight made straight, almost equal gaps made equal and overlaps removed with the
+least movement, then the right-angled lines routed again; for the selection or the whole
+diagram, on every kind but sequence and timing diagrams.
 Free texts and lines on every diagram (Text and Line tools): texts edited in place, lines
 dashed or with arrowheads, their ends dragged one by one. SVG pictures dragged onto a diagram
 or inserted with Edit › Picture. Light, dark or system theme, German,
@@ -289,6 +297,8 @@ drawn with the app's settings (column, guillemets, …), as by the MCP server.
 - Containment lines in the `.asta` export, which the API cannot draw (they are imported)
 - Generalizations sharing one triangle in the `.asta` export, because the API cannot set the
   shared style (they are imported); each line keeps its course over the common line
+- Realizations sharing one triangle in the `.asta` export, because Astah has no shared style
+  for realizations; each line keeps its course over the common line
 - Constraints of a class itself are kept but not drawn, as in Astah
 - Places of constraint labels on lines in the `.asta` export where they moved apart or sit on
   another line than an association, because Astah moves a line's constraint labels together and

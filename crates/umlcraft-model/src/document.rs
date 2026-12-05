@@ -223,6 +223,10 @@ fn revert(model: &mut Model, inverse: Vec<Op>) -> Vec<Op> {
         .collect()
 }
 
+/// What a try changed and took back ([`Tx::try_out_kept`]), to be made again ([`Tx::replay`]).
+#[derive(Debug)]
+pub struct Changes(Vec<Op>);
+
 /// An open transaction. All edits go through here so they can be undone as one step.
 pub struct Tx<'a> {
     model: &'a mut Model,
@@ -251,6 +255,33 @@ impl Tx<'_> {
             revert(self.model, tail);
         }
         result
+    }
+
+    /// Runs `f` and takes back whatever it changed, returning what it returned: to try an edit
+    /// out and look at the result before deciding.
+    pub fn try_out<R>(&mut self, f: impl FnOnce(&mut Tx<'_>) -> R) -> R {
+        let mark = self.inverse.len();
+        let result = f(self);
+        let tail = self.inverse.split_off(mark);
+        revert(self.model, tail);
+        result
+    }
+
+    /// Runs `f` and takes back whatever it changed, like [`Tx::try_out`], but keeps the changes:
+    /// [`Tx::replay`] makes them again, in this transaction or in one on a copy of the model
+    /// in the same state (a try on another thread).
+    pub fn try_out_kept<R>(&mut self, f: impl FnOnce(&mut Tx<'_>) -> R) -> (R, Changes) {
+        let mark = self.inverse.len();
+        let result = f(self);
+        let tail = self.inverse.split_off(mark);
+        (result, Changes(revert(self.model, tail)))
+    }
+
+    /// Makes `changes` again, which [`Tx::try_out_kept`] took back from a model in the state
+    /// this one is in.
+    pub fn replay(&mut self, changes: Changes) {
+        let inverse = revert(self.model, changes.0);
+        self.inverse.extend(inverse);
     }
 
     /// Creates an element as the last child of `owner`.

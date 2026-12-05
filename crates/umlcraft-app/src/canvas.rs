@@ -39,11 +39,12 @@ use crate::{
     BringForward, BringToFront, Cancel, ChangeRelationship, ConnectAs, DeleteMember,
     DeleteSelection, EditTick, LINE_SHAPES, MakeAssociationClass, RemoveFromDiagram, ResetLabels,
     ResetLineEnds, SelectAll, SendBackward, SendToBack, SetAssociationEnd, SetLineShape,
-    SetMemberType, SetSharedStyle, SetTimingState, ToggleFold,
+    SetMemberType, SetSharedStyle, SetTimingState, Tidy, ToggleFold,
 };
 
 const MIN_ZOOM: f32 = 0.25;
-/// Astah's shared styles of generalizations in menu order, with their labels.
+/// Astah's shared styles of generalizations (and UmlCraft's of realizations) in menu order,
+/// with their labels.
 const SHARED_STYLES: [(SharedStyle, &str); 3] = [
     (SharedStyle::Separate, "menu.shared_separate"),
     (SharedStyle::Vertical, "menu.shared_vertical"),
@@ -2052,14 +2053,19 @@ impl DiagramCanvas {
         ) = {
             let this = canvas.read(cx);
             let ws = this.workspace.read(cx);
-            // A generalization (with its shared style) or an association without a class.
+            // A generalization or realization (with its shared style) or an association
+            // without a class.
             let class_line = match (&ws.selection[..], ws.active_diagram) {
                 (&[single], Some(diagram)) => {
                     let model = ws.doc.model();
-                    let p = model.view(diagram).and_then(|v| v.get(single));
+                    let view = model.view(diagram);
+                    let p = view.and_then(|v| v.get(single));
+                    // Not for realizations of an interface drawn as a circle.
+                    let shares =
+                        |p| view.is_some_and(|v| umlcraft_notation::shared::can_share(model, v, p));
                     match p.and_then(|p| Some((p, model.get(p.element?)?.kind()))) {
-                        Some((p, ElementKind::Generalization(_))) => {
-                            Some((single, Some(p.style.shared)))
+                        Some((p, ElementKind::Generalization(_) | ElementKind::Realization(_))) => {
+                            shares(p).then_some((single, Some(p.style.shared)))
                         }
                         Some((_, ElementKind::Association(a))) if a.class.is_none() => {
                             Some((single, None))
@@ -2116,6 +2122,12 @@ impl DiagramCanvas {
             })
         };
         let reading = canvas.read(cx).workspace.read(cx).cardinality_reading();
+        let tidy = {
+            let ws = canvas.read(cx).workspace.read(cx);
+            ws.active_diagram
+                .and_then(|d| ws.doc.model().diagram_kind(d))
+                .is_some_and(umlcraft_notation::tidy::can_tidy)
+        };
         let timing = {
             let this = canvas.read(cx);
             this.right_click.and_then(|p| this.timing_menu(p, cx))
@@ -2261,6 +2273,7 @@ impl DiagramCanvas {
                 nothing,
             )
             .separator()
+            .menu_with_disabled(t!("menu.tidy"), Box::new(Tidy), !tidy)
             .menu(t!("menu.select_all"), Box::new(SelectAll))
     }
 

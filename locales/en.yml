@@ -79,6 +79,7 @@ ribbon:
   wrap_in_fragment: In fragment
   auto_arrange: Arrange automatically
   route_lines: Route lines
+  tidy: Tidy up
   order: Order
   picture: Picture
   message_numbers: Numbers
@@ -100,6 +101,7 @@ menu:
   delete: Delete from model
   remove_from_diagram: Remove from diagram
   select_all: Select all
+  tidy: Tidy up
   copy: Copy
   cut: Cut
   paste: Paste (as copy)
@@ -789,6 +791,7 @@ export_dropped:
   connectorEndMultiplicity: Multiplicities of connector ends
   diagramFrame: Frames of composite structure diagrams
   sharedGeneralization: Shared style of generalizations (exported as separate lines)
+  sharedRealization: Shared style of realizations (exported as separate lines)
   socket: Sockets of interfaces (Astah draws them only at ports)
   flowchart: Flowcharts (exported as activity diagrams with the same symbols)
   communication: Communication diagrams (Astah's API cannot draw them)
@@ -858,6 +861,7 @@ edit:
   text: Change text
   arrange: Arrange automatically
   route_lines: Route lines
+  tidy: Tidy up
   order: Change order
   show_contents: Show contents on diagram
   picture: Insert picture

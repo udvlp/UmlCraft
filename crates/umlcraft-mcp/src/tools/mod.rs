@@ -17,7 +17,7 @@ use umlcraft_model::{
 use umlcraft_notation::palette::{self, EdgeTool, NodeTool, Tool};
 use umlcraft_notation::scene::{self, Display, Preview, TextMeasure};
 use umlcraft_notation::{
-    activity, autoroute, composite, edit, er, layout, member, sequence_edit, state_edit, svg,
+    activity, autoroute, composite, edit, er, layout, member, sequence_edit, state_edit, svg, tidy,
 };
 
 use crate::base64;
@@ -188,6 +188,7 @@ pub fn call(host: &mut dyn Host, access: &Access, name: &str, args: &Value) -> R
         "move_node" => move_node(host, args),
         "arrange_diagram" => arrange_diagram(host, args),
         "route_lines" => route_lines(host, args),
+        "tidy_diagram" => tidy_diagram(host, args),
         "delete_element" => delete_element(host, args),
         "remove_from_diagram" => remove_from_diagram(host, args),
         "batch" => batch(host, access, args),

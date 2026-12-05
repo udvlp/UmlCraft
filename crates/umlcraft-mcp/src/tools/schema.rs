@@ -818,6 +818,7 @@ pub fn list() -> Vec<Value> {
              effect` of a transition or internal transition (as `text`); the constraints of an element (members show them after their text, \
              lines below their name); on every diagram showing it, the shared style of a \
              generalization (one triangle for all generalizations to its general element) \
+             or realization (one triangle for all realizations of its interface) \
              and whether a class «boundary», «control» or «entity» is drawn as its icon; \
              whether a sequence diagram shows message numbers, return values and its frame; \
              whether a state machine diagram draws simple states with their name only; \
@@ -892,7 +893,12 @@ pub fn list() -> Vec<Value> {
                                       "description": "Generalizations: share one triangle with \
                                                       the other generalizations to the same \
                                                       general element, joining on a horizontal \
-                                                      (vertical style) or vertical line." },
+                                                      (vertical style) or vertical line. \
+                                                      Realizations alike, with the other \
+                                                      realizations of the same interface (not \
+                                                      one drawn as a circle). An element has \
+                                                      one shared tree: sharing one kind makes \
+                                                      the other separate lines again." },
                     "icon": { "type": "boolean",
                               "description": "Classes whose first stereotype is boundary, control \
                                               or entity: drawn as the robustness icon. \
@@ -966,6 +972,22 @@ pub fn list() -> Vec<Value> {
                 "direction": { "type": "string", "enum": ["down", "right"] },
                 "nodes": { "type": "array", "items": { "type": "string" },
                            "description": "Elements or presentations to arrange; all if omitted." },
+            }),
+            &["diagram"],
+        ),
+        tool(
+            "tidy_diagram",
+            "Tidies a diagram without changing where its nodes are relative to each other: \
+             lines up what is almost lined up, makes almost straight lines straight, evens out \
+             almost equal gaps, moves overlapping nodes apart by as little as it can and puts \
+             the nodes on the 10 px grid; containers grow around what they hold, and \
+             right-angled lines at what moved are routed again. With `nodes` only those move. \
+             Not for sequence and timing diagrams, mind maps, tables, matrices and \
+             traceability maps.",
+            json!({
+                "diagram": id("The diagram."),
+                "nodes": { "type": "array", "items": { "type": "string" },
+                           "description": "Elements or presentations to tidy; all if omitted." },
             }),
             &["diagram"],
         ),

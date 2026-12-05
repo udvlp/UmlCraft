@@ -16,6 +16,7 @@ use rust_i18n::t;
 use umlcraft_model::{DfdNotation, DiagramKind, DiagramProps, ErNotation};
 use umlcraft_notation::layout::{self, Direction};
 use umlcraft_notation::palette::{EdgeTool, NodeTool, Tool};
+use umlcraft_notation::tidy;
 
 use crate::icons::{self, fluent};
 use crate::shell;
@@ -346,6 +347,10 @@ fn home(state: &State) -> Vec<Group> {
                         Arrange { direction: Some(Direction::Right) },
                     )
                     .enabled(state.diagram().is_some_and(layout::can_arrange)),
+                Item::new("tidy", fluent("broom"), t!("ribbon.tidy"))
+                    .action(Tidy)
+                    .size(Size::Small)
+                    .enabled(state.diagram().is_some_and(tidy::can_tidy)),
                 Item::new("route-lines", fluent("arrow_routing"), t!("ribbon.route_lines"))
                     .action(RouteLines)
                     .size(Size::Small)

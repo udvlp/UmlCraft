@@ -6,18 +6,27 @@
 //! by one and packed into rows. Packages, components and nodes with something drawn inside
 //! are laid out inside first and then placed as one box.
 //!
-//! [`layered`] works on sizes and edges alone; [`arrange`] reads a diagram, moves its nodes
-//! and routes its lines ([`crate::autoroute`]).
+//! On class-like diagrams the nodes may instead be placed by stress ([`stressed`]): only
+//! generals rank, the other lines pull their ends to a length, and the ends of lines that run
+//! almost straight are put in line. [`arrange`] tries both and keeps what scores best
+//! ([`crate::quality`]).
+//!
+//! [`layered`] and [`stressed`] work on sizes and edges alone; [`arrange`] reads a diagram,
+//! moves its nodes and routes its lines ([`crate::autoroute`]).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc;
 
 use umlcraft_model::{
-    ActivityNodeKind, ActivityNodeProps, Aggregation, DiagramKind, Element, ElementKind, Id,
-    LineShape, Model, ModelError, Navigability, Point, PseudostateKind, Rect, Regions, Result,
-    Shape, SharedStyle, Size, Tx, View,
+    ActivityNodeKind, ActivityNodeProps, Aggregation, Changes, DiagramKind, Document, EdgeLabels,
+    Element, ElementKind, Id, LineShape, Model, ModelError, Navigability, Point, PseudostateKind,
+    Rect, Regions, Result, Shape, SharedStyle, Size, Tx, View,
 };
 
 use crate::scene::{self, TextMeasure};
+use crate::stress;
+use crate::tidy::{self, TidyBox};
 
 /// Which way the layers run: generals above specifics, or to their left.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -67,6 +76,77 @@ const PLACE_SWEEPS: usize = 12;
 /// Places nodes of the given `sizes`: returns the top left corner of each, the whole starting
 /// at (0, 0).
 pub fn layered(sizes: &[Size], edges: &[Edge], direction: Direction) -> Vec<Point> {
+    in_parts(sizes, edges, &[], &[], direction, &|sizes, edges, _, _| {
+        layered_part(sizes, edges, direction)
+    })
+}
+
+/// Space between the boxes at the ends of a line that does not rank them (an association, a
+/// link, a dependency, a note's anchor), with room for its labels.
+const PEER_GAP: f32 = 80.0;
+/// How much a relation the diagram draws no line for (an attribute typed by a data type or
+/// enumeration shown) counts against a drawn line.
+const WEAK: f32 = 0.3;
+/// Room [`stress::solve`] keeps between boxes; Tidy evens it out afterwards.
+const CLEARANCE: f32 = 40.0;
+/// How far apart the middles of a line's two boxes may lie for the stress layout to put them
+/// in line (or the narrower box's width or height, if larger).
+const ALIGN_REACH: f32 = 120.0;
+
+/// Places nodes of the given `sizes` like [`layered`], but only hierarchy edges rank them:
+/// layers give each part its start (of all edges with `by_all`, else of the hierarchy edges
+/// alone), then every edge pulls its two boxes to its length by constrained stress
+/// ([`crate::stress`]), generals staying above their specifics, the ends of lines that run
+/// almost straight are put in line, and the result is lined up and put on the grid
+/// ([`crate::tidy::tidy_boxes`]). `weak` are pairs related by the model without a line, which
+/// pull less; `rows` are pairs to put side by side in one row where nothing is in the way, such
+/// as two objects of one class.
+pub fn stressed(
+    sizes: &[Size],
+    edges: &[Edge],
+    weak: &[(usize, usize)],
+    rows: &[(usize, usize)],
+    direction: Direction,
+    by_all: bool,
+) -> Vec<Point> {
+    in_parts(sizes, edges, weak, rows, direction, &|sizes, edges, weak, rows| {
+        if sizes.len() == 1 {
+            (vec![Point::new(0.0, 0.0)], sizes[0])
+        } else {
+            stressed_part(sizes, edges, weak, rows, direction, by_all)
+        }
+    })
+}
+
+/// Up to how many nodes [`arrange`] tries each way of placing them also tidied afterwards,
+/// which routes the lines again and takes long on large diagrams.
+const TRIAL_NODES: usize = 80;
+/// Up to how many nodes [`arrange`] tries the layers on a class-like diagram beside the two
+/// starts of the stress layout: beyond, the layers take the longest of the three.
+const LAYERS_TRIAL_NODES: usize = 160;
+
+/// How [`arrange`] places the nodes in each container: in layers, or by stress starting from
+/// the layers of all edges or of the hierarchy edges alone ([`stressed`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Engine {
+    Layers,
+    Stress { by_all: bool },
+}
+
+/// A layout of one connected part: positions and the size of the whole.
+type PartLayout<'a> =
+    dyn Fn(&[Size], &[Edge], &[(usize, usize)], &[(usize, usize)]) -> (Vec<Point>, Size) + 'a;
+
+/// Splits the nodes into parts that nothing connects, lays out each with `part` and packs the
+/// parts: larger ones first, lone nodes last.
+fn in_parts(
+    sizes: &[Size],
+    edges: &[Edge],
+    weak: &[(usize, usize)],
+    rows: &[(usize, usize)],
+    direction: Direction,
+    lay_out_part: &PartLayout<'_>,
+) -> Vec<Point> {
     let n = sizes.len();
     // Parts that nothing connects, each laid out on its own.
     let mut part = (0..n).collect::<Vec<_>>();
@@ -78,8 +158,8 @@ pub fn layered(sizes: &[Size], edges: &[Edge], direction: Direction) -> Vec<Poin
         part[i] = root;
         root
     }
-    for e in edges {
-        let (a, b) = (find(&mut part, e.upper), find(&mut part, e.lower));
+    for (u, l) in edges.iter().map(|e| (e.upper, e.lower)).chain(weak.iter().copied()) {
+        let (a, b) = (find(&mut part, u), find(&mut part, l));
         if a != b {
             part[a.max(b)] = a.min(b);
         }
@@ -104,8 +184,18 @@ pub fn layered(sizes: &[Size], edges: &[Edge], direction: Direction) -> Vec<Poin
                 .filter(|e| e.upper != e.lower && local.contains_key(&e.upper))
                 .map(|e| Edge { upper: local[&e.upper], lower: local[&e.lower], ..*e })
                 .collect();
+            let part_weak: Vec<(usize, usize)> = weak
+                .iter()
+                .filter(|(a, b)| a != b && local.contains_key(a))
+                .map(|(a, b)| (local[a], local[b]))
+                .collect();
+            let part_rows: Vec<(usize, usize)> = rows
+                .iter()
+                .filter_map(|(a, b)| Some((*local.get(a)?, *local.get(b)?)))
+                .filter(|(a, b)| a != b)
+                .collect();
             let part_sizes: Vec<Size> = nodes.iter().map(|&g| sizes[g]).collect();
-            let (points, size) = layered_part(&part_sizes, &part_edges, direction);
+            let (points, size) = lay_out_part(&part_sizes, &part_edges, &part_weak, &part_rows);
             (nodes, points, size)
         })
         .collect();
@@ -142,6 +232,37 @@ pub fn layered(sizes: &[Size], edges: &[Edge], direction: Direction) -> Vec<Poin
         row_height = row_height.max(size.height);
     }
     result
+}
+
+/// Hands the labels of `lines` back to the layout: names, roles, multiplicities, keywords and
+/// constraints placed by hand, and the names of message arrows along them (communication
+/// diagrams). Their offsets fit the route they were placed beside, not a new one.
+pub fn release_labels(tx: &mut Tx<'_>, diagram: Id, lines: &[Id]) -> Result<()> {
+    let lines: HashSet<Id> = lines.iter().copied().collect();
+    let placed: Vec<Id> = tx
+        .model()
+        .view_of(diagram)?
+        .presentations()
+        .iter()
+        .filter(|p| match &p.shape {
+            Shape::Edge { labels, .. } => {
+                lines.contains(&p.id)
+                    && (!labels.is_empty() || !p.style.constraint_offsets.is_empty())
+            }
+            Shape::Arrow { link, labels, .. } => lines.contains(link) && !labels.is_empty(),
+            _ => false,
+        })
+        .map(|p| p.id)
+        .collect();
+    for id in placed {
+        tx.update_presentation(diagram, id, |p| {
+            if let Shape::Edge { labels, .. } | Shape::Arrow { labels, .. } = &mut p.shape {
+                *labels = EdgeLabels::default();
+            }
+            p.style.constraint_offsets.clear();
+        })?;
+    }
+    Ok(())
 }
 
 /// Whether `from` reaches `to` along `next`.
@@ -244,17 +365,28 @@ fn layered_part(sizes: &[Size], edges: &[Edge], direction: Direction) -> (Vec<Po
     let total = width.len();
     let real = |v: usize| v < n;
 
-    // 4. Order within the layers: first as met going down from the top, then by barycenters.
-    let mut layers: Vec<Vec<usize>> = vec![Vec::new(); layers_count];
-    let mut seen = vec![false; total];
-    let mut queue: VecDeque<usize> = (0..total).filter(|&v| up[v].is_empty()).collect();
-    while let Some(v) = queue.pop_front() {
-        if std::mem::replace(&mut seen[v], true) {
-            continue;
+    // 4. Order within the layers: first as met going down from the top (from the left, and
+    // again from the right), then by barycenters; the order with the fewest crossings is kept.
+    let met = |mirrored: bool| {
+        let mut layers: Vec<Vec<usize>> = vec![Vec::new(); layers_count];
+        let mut seen = vec![false; total];
+        let mut queue: VecDeque<usize> = (0..total).filter(|&v| up[v].is_empty()).collect();
+        if mirrored {
+            queue.make_contiguous().reverse();
         }
-        layers[node_layer[v]].push(v);
-        queue.extend(down[v].iter().copied());
-    }
+        while let Some(v) = queue.pop_front() {
+            if std::mem::replace(&mut seen[v], true) {
+                continue;
+            }
+            layers[node_layer[v]].push(v);
+            if mirrored {
+                queue.extend(down[v].iter().rev().copied());
+            } else {
+                queue.extend(down[v].iter().copied());
+            }
+        }
+        layers
+    };
     let crossings = |layers: &[Vec<usize>]| -> usize {
         let mut position = vec![0usize; total];
         for l in layers {
@@ -279,40 +411,50 @@ fn layered_part(sizes: &[Size], edges: &[Edge], direction: Direction) -> (Vec<Po
         }
         count
     };
-    let mut best = layers.clone();
-    let mut fewest = crossings(&layers);
-    for sweep in 0..ORDER_SWEEPS {
-        let downward = sweep % 2 == 0;
-        let order: Vec<usize> = if downward {
-            (1..layers_count).collect()
-        } else {
-            (0..layers_count.saturating_sub(1)).rev().collect()
-        };
-        for l in order {
-            let reference = if downward { l - 1 } else { l + 1 };
-            let position: HashMap<usize, f32> =
-                layers[reference].iter().enumerate().map(|(i, &v)| (v, i as f32)).collect();
-            let mut keyed: Vec<(f32, usize)> = layers[l]
-                .iter()
-                .enumerate()
-                .map(|(i, &v)| {
-                    let neighbors = if downward { &up[v] } else { &down[v] };
-                    let at: Vec<f32> =
-                        neighbors.iter().filter_map(|w| position.get(w).copied()).collect();
-                    let key = if at.is_empty() {
-                        i as f32
-                    } else {
-                        at.iter().sum::<f32>() / at.len() as f32
-                    };
-                    (key, v)
-                })
-                .collect();
-            keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-            layers[l] = keyed.into_iter().map(|(_, v)| v).collect();
+    let mut best = met(false);
+    let mut fewest = crossings(&best);
+    for mirrored in [false, true] {
+        if mirrored && fewest == 0 {
+            break;
         }
+        let mut layers = met(mirrored);
         let count = crossings(&layers);
         if count < fewest {
             (fewest, best) = (count, layers.clone());
+        }
+        for sweep in 0..ORDER_SWEEPS {
+            let downward = sweep % 2 == 0;
+            let order: Vec<usize> = if downward {
+                (1..layers_count).collect()
+            } else {
+                (0..layers_count.saturating_sub(1)).rev().collect()
+            };
+            for l in order {
+                let reference = if downward { l - 1 } else { l + 1 };
+                let position: HashMap<usize, f32> =
+                    layers[reference].iter().enumerate().map(|(i, &v)| (v, i as f32)).collect();
+                let mut keyed: Vec<(f32, usize)> = layers[l]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &v)| {
+                        let neighbors = if downward { &up[v] } else { &down[v] };
+                        let at: Vec<f32> =
+                            neighbors.iter().filter_map(|w| position.get(w).copied()).collect();
+                        let key = if at.is_empty() {
+                            i as f32
+                        } else {
+                            at.iter().sum::<f32>() / at.len() as f32
+                        };
+                        (key, v)
+                    })
+                    .collect();
+                keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+                layers[l] = keyed.into_iter().map(|(_, v)| v).collect();
+            }
+            let count = crossings(&layers);
+            if count < fewest {
+                (fewest, best) = (count, layers.clone());
+            }
         }
     }
     let layers = best;
@@ -413,6 +555,249 @@ fn layered_part(sizes: &[Size], edges: &[Edge], direction: Direction) -> (Vec<Po
         Direction::Right => Size::new(bottom, right),
     };
     (points, size)
+}
+
+/// Lays out one connected part by stress: see [`stressed`].
+fn stressed_part(
+    sizes: &[Size],
+    edges: &[Edge],
+    weak: &[(usize, usize)],
+    rows: &[(usize, usize)],
+    direction: Direction,
+    by_all: bool,
+) -> (Vec<Point>, Size) {
+    let n = sizes.len();
+    // Without generals the hierarchy gives no layers, and all start in one row across the
+    // direction. That often scores best top down, but left to right is always asked for, and
+    // a column would ignore it.
+    let unranked = !edges.iter().any(|e| e.hierarchy);
+    let start_edges: Vec<Edge> = if by_all || (unranked && direction == Direction::Right) {
+        edges.to_vec()
+    } else {
+        edges.iter().filter(|e| e.hierarchy).copied().collect()
+    };
+    let (corners, _) = layered_part(sizes, &start_edges, direction);
+    let start: Vec<Point> =
+        (0..n).map(|i| corners[i].offset(sizes[i].width / 2.0, sizes[i].height / 2.0)).collect();
+    let (axis, major) = match direction {
+        Direction::Down => (stress::Axis::Y, (|p: Point| p.y) as fn(Point) -> f32),
+        Direction::Right => (stress::Axis::X, (|p: Point| p.x) as fn(Point) -> f32),
+    };
+    let mut links = Vec::new();
+    let mut separations = Vec::new();
+    for e in edges.iter().filter(|e| e.upper != e.lower) {
+        let gap = if e.hierarchy { LAYER_GAP } else { PEER_GAP };
+        links.push(stress::Link { a: e.upper, b: e.lower, gap, weight: 1.0 });
+        // A cycle of hierarchy edges cannot hold; the start's order decides.
+        if e.hierarchy && major(start[e.upper]) < major(start[e.lower]) {
+            separations.push(stress::Separation { upper: e.upper, lower: e.lower, axis, gap });
+        }
+    }
+    for &(a, b) in weak {
+        links.push(stress::Link { a, b, gap: PEER_GAP, weight: WEAK });
+    }
+    let mut problem = stress::Problem {
+        sizes: sizes.to_vec(),
+        start,
+        links,
+        separations,
+        alignments: Vec::new(),
+        pin: 0.0,
+        clearance: CLEARANCE,
+    };
+    let centers = stress::solve(&problem);
+    // Then the ends of lines that run almost straight are put in line, nearest first (after
+    // HOLA), and the boxes placed again with that. A general with several specifics is drawn
+    // with a tree, which bends anyway.
+    let specifics = |g: usize| edges.iter().filter(|e| e.hierarchy && e.upper == g).count();
+    let generals = |s: usize| edges.iter().filter(|e| e.hierarchy && e.lower == s).count();
+    let mut candidates: Vec<(f32, usize, usize, stress::Axis)> = edges
+        .iter()
+        .filter(|e| {
+            e.upper != e.lower
+                && (!e.hierarchy || (specifics(e.upper) == 1 && generals(e.lower) == 1))
+                // Two boxes a general's tree joins: the tree takes the straight way.
+                && (e.hierarchy
+                    || !edges.iter().any(|h| {
+                        h.hierarchy
+                            && ((h.upper, h.lower) == (e.upper, e.lower)
+                                || (h.upper, h.lower) == (e.lower, e.upper))
+                    }))
+        })
+        .map(|e| {
+            let (a, b) = (centers[e.upper], centers[e.lower]);
+            let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
+            if dx <= dy {
+                (dx, e.upper, e.lower, stress::Axis::X)
+            } else {
+                (dy, e.upper, e.lower, stress::Axis::Y)
+            }
+        })
+        .filter(|&(off, a, b, axis)| {
+            let half = match axis {
+                stress::Axis::X => sizes[a].width.min(sizes[b].width),
+                stress::Axis::Y => sizes[a].height.min(sizes[b].height),
+            };
+            off <= ALIGN_REACH.max(half)
+        })
+        .collect();
+    candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    // First what belongs in one row: objects of one class, and the specifics of one general
+    // side by side across the layers (as its tree draws them). Nearest first, where that puts
+    // no two boxes on each other.
+    let layer_axis = match direction {
+        Direction::Down => stress::Axis::Y,
+        Direction::Right => stress::Axis::X,
+    };
+    let mut siblings: Vec<(usize, usize, stress::Axis)> = Vec::new();
+    for g in 0..n {
+        let mut specifics: Vec<usize> = edges
+            .iter()
+            .filter(|e| e.hierarchy && e.upper == g && e.lower != g)
+            .map(|e| e.lower)
+            .collect();
+        specifics.sort_unstable();
+        specifics.dedup();
+        siblings.extend(specifics.windows(2).map(|w| (w[0], w[1], layer_axis)));
+    }
+    let offset = |a: usize, b: usize, axis: stress::Axis| match axis {
+        stress::Axis::Y => (centers[a].y - centers[b].y).abs(),
+        stress::Axis::X => (centers[a].x - centers[b].x).abs(),
+    };
+    let mut row_pairs: Vec<(f32, usize, usize, stress::Axis)> = rows
+        .iter()
+        .map(|&(a, b)| (a, b, stress::Axis::Y))
+        .chain(siblings)
+        .filter(|(a, b, _)| a != b)
+        .map(|(a, b, axis)| (offset(a, b, axis), a.min(b), a.max(b), axis))
+        .collect();
+    row_pairs.sort_by(|p, q| p.0.total_cmp(&q.0).then((p.1, p.2).cmp(&(q.1, q.2))));
+    for (_, a, b, axis) in row_pairs {
+        let other = match axis {
+            stress::Axis::X => stress::Axis::Y,
+            stress::Axis::Y => stress::Axis::X,
+        };
+        let mut trial = problem.alignments.clone();
+        trial.push(stress::Alignment { a, b, axis });
+        let (on, across) = (lines_of(n, axis, &trial), lines_of(n, other, &trial));
+        if !(0..n).any(|i| (i + 1..n).any(|j| on[i] == on[j] && across[i] == across[j])) {
+            problem.alignments = trial;
+        }
+    }
+    for (_, a, b, axis) in candidates {
+        let other = match axis {
+            stress::Axis::X => stress::Axis::Y,
+            stress::Axis::Y => stress::Axis::X,
+        };
+        // Two boxes in one row and one column would lie on each other.
+        let mut trial = problem.alignments.clone();
+        trial.push(stress::Alignment { a, b, axis });
+        let (on, across) = (lines_of(n, axis, &trial), lines_of(n, other, &trial));
+        // Nor may a box of the new row or column stand between the two, in the line's way.
+        let along = |i: usize| match axis {
+            stress::Axis::X => centers[i].y,
+            stress::Axis::Y => centers[i].x,
+        };
+        let (low, high) = (along(a).min(along(b)), along(a).max(along(b)));
+        let between =
+            (0..n).any(|c| c != a && c != b && on[c] == on[a] && along(c) > low && along(c) < high);
+        let clash =
+            between || (0..n).any(|i| (i + 1..n).any(|j| on[i] == on[j] && across[i] == across[j]));
+        if !clash {
+            problem.alignments = trial;
+        }
+    }
+    let centers = if problem.alignments.is_empty() {
+        centers
+    } else {
+        problem.start = centers;
+        stress::solve(&problem)
+    };
+    let boxes: Vec<TidyBox> = (0..n)
+        .map(|i| TidyBox {
+            rect: Rect::new(
+                centers[i].x - sizes[i].width / 2.0,
+                centers[i].y - sizes[i].height / 2.0,
+                sizes[i].width,
+                sizes[i].height,
+            ),
+            fixed: false,
+            whole_steps: false,
+        })
+        .collect();
+    let pairs: Vec<(usize, usize)> = edges.iter().map(|e| (e.upper, e.lower)).collect();
+    let mut corners = tidy::tidy_boxes(&boxes, &pairs);
+    compact(&mut corners, sizes, true);
+    compact(&mut corners, sizes, false);
+    let left = corners.iter().map(|p| p.x).fold(f32::INFINITY, f32::min);
+    let top = corners.iter().map(|p| p.y).fold(f32::INFINITY, f32::min);
+    let points: Vec<Point> = corners.iter().map(|p| p.offset(-left, -top)).collect();
+    let right = (0..n).map(|i| points[i].x + sizes[i].width).fold(0.0, f32::max);
+    let bottom = (0..n).map(|i| points[i].y + sizes[i].height).fold(0.0, f32::max);
+    (points, Size::new(right, bottom))
+}
+
+/// For each of `n` boxes the line `alignments` put it in along `axis`: boxes in one line get the
+/// same number.
+fn lines_of(n: usize, axis: stress::Axis, alignments: &[stress::Alignment]) -> Vec<usize> {
+    let mut group: Vec<usize> = (0..n).collect();
+    fn find(g: &[usize], mut i: usize) -> usize {
+        while g[i] != i {
+            i = g[i];
+        }
+        i
+    }
+    for l in alignments.iter().filter(|l| l.axis == axis) {
+        let (ra, rb) = (find(&group, l.a), find(&group, l.b));
+        group[ra.max(rb)] = ra.min(rb);
+    }
+    (0..n).map(|i| find(&group, i)).collect()
+}
+
+/// Gaps wider than this across a whole layout, where no box stands, are closed down to it.
+const WIDEST_EMPTY: f32 = PEER_GAP;
+
+/// Closes empty columns (`across`) or rows: where no box covers a strip wider than
+/// [`WIDEST_EMPTY`] from one side of the layout to the other, all beyond it move closer by
+/// whole steps of the grid. Order and room between boxes stay.
+fn compact(corners: &mut [Point], sizes: &[Size], across: bool) {
+    let span = |i: usize| {
+        if across {
+            (corners[i].x, corners[i].x + sizes[i].width)
+        } else {
+            (corners[i].y, corners[i].y + sizes[i].height)
+        }
+    };
+    let mut order: Vec<usize> = (0..corners.len()).collect();
+    order.sort_by(|&a, &b| span(a).0.total_cmp(&span(b).0).then(a.cmp(&b)));
+    // Each gap: where it ends, and by how much what starts there moves back.
+    let mut cuts: Vec<(f32, f32)> = Vec::new();
+    let mut reach = f32::NEG_INFINITY;
+    for &i in &order {
+        let (start, end) = span(i);
+        if reach > f32::NEG_INFINITY && start - reach > WIDEST_EMPTY {
+            let by = ((start - reach - WIDEST_EMPTY) / tidy::GRID).floor() * tidy::GRID;
+            if by > 0.0 {
+                cuts.push((start, by));
+            }
+        }
+        reach = reach.max(end);
+    }
+    for p in corners.iter_mut() {
+        let at = if across { p.x } else { p.y };
+        let by: f32 = cuts.iter().filter(|c| at >= c.0 - 0.01).map(|c| c.1).sum();
+        if across {
+            p.x -= by;
+        } else {
+            p.y -= by;
+        }
+    }
+}
+
+/// The diagram kinds [`arrange`] lays out by stress ([`stressed`]) rather than in layers:
+/// class (and object), component and deployment diagrams.
+pub fn by_stress(kind: DiagramKind) -> bool {
+    matches!(kind, DiagramKind::Class | DiagramKind::Component | DiagramKind::Deployment)
 }
 
 /// The diagram kinds [`arrange`] lays out. Sequence diagrams have a layout of their own;
@@ -543,15 +928,212 @@ pub fn arrange(
     direction: Direction,
     measure: &dyn TextMeasure,
 ) -> Result<Vec<Id>> {
-    let mut changed = arrange_grown(tx, diagram, scope, direction, measure, &HashMap::new())?;
     let kind = tx.model().element(diagram)?.kind().as_diagram();
+    // Several ways are tried, each scored by the quality score, and the best kept; on a tie the
+    // first. Class-like diagrams: the layers and both starts of the stress layout. Each of them
+    // also tidied afterwards ([`crate::tidy::tidy`]), which lines up and evens out more. The
+    // ways run side by side on copies of the model ([`try_ways`]) and the best is taken over
+    // as it is, so they cost little more than the slowest of them alone. Tidy routes the lines
+    // once more (ten times as long on some diagrams of 100 nodes), so beyond [`TRIAL_NODES`]
+    // the ways are tried without it, and beyond [`LAYERS_TRIAL_NODES`] only the stress starts.
+    let nodes = tx
+        .model()
+        .view_of(diagram)?
+        .presentations()
+        .iter()
+        .filter(|p| p.bounds().is_some())
+        .count();
+    let stress = kind.is_some_and(by_stress);
+    // ER diagrams try their own plans ([`crate::er_layout`]).
+    let trials = kind != Some(DiagramKind::EntityRelationship);
+    let way = (if stress { Engine::Stress { by_all: true } } else { Engine::Layers }, false);
+    if trials {
+        // Objects of one class stand in a row, which only the stress layout knows. On large
+        // diagrams the layers take longest to route and rarely win.
+        let objects = object_rows(tx.model(), diagram);
+        let engines: &[Engine] = if stress && (objects || nodes > LAYERS_TRIAL_NODES) {
+            &[Engine::Stress { by_all: true }, Engine::Stress { by_all: false }]
+        } else if stress {
+            &[Engine::Layers, Engine::Stress { by_all: true }, Engine::Stress { by_all: false }]
+        } else {
+            &[Engine::Layers]
+        };
+        // A selection keeps its place, which Tidy would line up with the rest. States grow for
+        // the labels of their lines as routed, which Tidy would route anew.
+        let tidies: &[bool] = if nodes <= TRIAL_NODES
+            && scope.is_none()
+            && kind.is_some_and(tidy::can_tidy)
+            && kind != Some(DiagramKind::StateMachine)
+        {
+            &[false, true]
+        } else {
+            &[false]
+        };
+        let ways: Vec<(Engine, bool)> =
+            engines.iter().flat_map(|&e| tidies.iter().map(move |&t| (e, t))).collect();
+        if ways.len() > 1 {
+            let tried = try_ways(tx.model(), &ways, measure, |tx, measure, (engine, tidied)| {
+                let moved = arrange_with(tx, diagram, scope, direction, measure, engine, tidied)?;
+                Ok((crate::quality::score(tx.model(), diagram, measure).total(), moved))
+            });
+            let mut best: Option<(f32, Vec<Id>, Changes)> = None;
+            for ((score, moved), changes) in tried.into_iter().flatten() {
+                if best.as_ref().is_none_or(|b| score < b.0 - 0.01) {
+                    best = Some((score, moved, changes));
+                }
+            }
+            // The best try is taken over as it is, not laid out once more.
+            if let Some((_, moved, changes)) = best {
+                tx.replay(changes);
+                return Ok(moved);
+            }
+        }
+    }
+    arrange_with(tx, diagram, scope, direction, measure, way.0, way.1)
+}
+
+/// Runs `f` with each of `ways` on a copy of `model`, each on a thread of its own, and returns
+/// what each returned with what it changed, in order (`None` where it failed); the changes
+/// are for [`Tx::replay`] on `model`. The threads measure text through a [`Relay`] to this
+/// thread: `measure` may be the window's, which stays where it is.
+fn try_ways<W, R, F>(
+    model: &Model,
+    ways: &[W],
+    measure: &dyn TextMeasure,
+    f: F,
+) -> Vec<Option<(R, Changes)>>
+where
+    W: Copy + Send + Sync,
+    R: Send,
+    F: Fn(&mut Tx<'_>, &dyn TextMeasure, W) -> Result<R> + Sync,
+{
+    let display = measure.display();
+    let (asks, questions) = mpsc::channel::<Question>();
+    std::thread::scope(|s| {
+        let threads: Vec<_> = ways
+            .iter()
+            .map(|&way| {
+                let relay = Relay {
+                    asks: asks.clone(),
+                    answers: mpsc::channel(),
+                    display,
+                    known: RefCell::new(HashMap::new()),
+                };
+                let model = model.clone();
+                let f = &f;
+                s.spawn(move || {
+                    let tried = Document::new(model).edit("try", |tx| {
+                        let (result, changes) = tx.try_out_kept(|tx| f(tx, &relay, way));
+                        result.map(|r| (r, changes))
+                    });
+                    tried.ok()
+                })
+            })
+            .collect();
+        // The questions end when the last relay is gone, with its thread.
+        drop(asks);
+        for q in questions {
+            let width = if q.rounded {
+                measure.rounded_width(&q.text, q.size, q.bold)
+            } else {
+                measure.width(&q.text, q.size, q.bold)
+            };
+            // A thread that panicked no longer listens.
+            let _ = q.answer.send(width);
+        }
+        threads.into_iter().map(|t| t.join().ok().flatten()).collect()
+    })
+}
+
+/// A width a [`Relay`] asks for.
+struct Question {
+    text: String,
+    size: f32,
+    bold: bool,
+    rounded: bool,
+    answer: mpsc::Sender<f32>,
+}
+
+/// Measures text on another thread by asking the thread that holds the real measure, and
+/// remembers each answer.
+struct Relay {
+    asks: mpsc::Sender<Question>,
+    answers: (mpsc::Sender<f32>, mpsc::Receiver<f32>),
+    display: scene::Display,
+    known: RefCell<HashMap<(String, u32, bool, bool), f32>>,
+}
+
+impl Relay {
+    fn ask(&self, text: &str, size: f32, bold: bool, rounded: bool) -> f32 {
+        let key = (text.to_owned(), size.to_bits(), bold, rounded);
+        if let Some(&width) = self.known.borrow().get(&key) {
+            return width;
+        }
+        let answer = self.answers.0.clone();
+        let question = Question { text: text.to_owned(), size, bold, rounded, answer };
+        let width = match self.asks.send(question) {
+            Ok(()) => self.answers.1.recv().unwrap_or(0.0),
+            Err(_) => 0.0,
+        };
+        self.known.borrow_mut().insert(key, width);
+        width
+    }
+}
+
+impl TextMeasure for Relay {
+    fn width(&self, text: &str, font_size: f32, bold: bool) -> f32 {
+        self.ask(text, font_size, bold, false)
+    }
+
+    fn rounded_width(&self, text: &str, font_size: f32, bold: bool) -> f32 {
+        self.ask(text, font_size, bold, true)
+    }
+
+    fn display(&self) -> scene::Display {
+        self.display
+    }
+}
+
+/// Whether `diagram` shows two objects of one class (which [`stressed`] puts in a row).
+fn object_rows(model: &Model, diagram: Id) -> bool {
+    let Some(view) = model.view(diagram) else { return false };
+    let mut seen = HashSet::new();
+    view.presentations().iter().filter(|p| p.bounds().is_some()).any(|p| {
+        let classifier = p.element.and_then(|e| model.get(e)).and_then(|e| match e.kind() {
+            ElementKind::Instance(i) => i.classifier,
+            _ => None,
+        });
+        classifier.is_some_and(|c| !seen.insert(c))
+    })
+}
+
+/// [`arrange`] with one `engine`, then tidied if `tidied`.
+fn arrange_with(
+    tx: &mut Tx<'_>,
+    diagram: Id,
+    scope: Option<&[Id]>,
+    direction: Direction,
+    measure: &dyn TextMeasure,
+    engine: Engine,
+    tidied: bool,
+) -> Result<Vec<Id>> {
+    let kind = tx.model().element(diagram)?.kind().as_diagram();
+    let mut changed =
+        arrange_grown(tx, diagram, scope, direction, measure, &HashMap::new(), engine)?;
     if kind == Some(DiagramKind::StateMachine) {
         let grow = crowded_sides(tx.model(), diagram, measure);
         if !grow.is_empty() {
-            for id in arrange_grown(tx, diagram, scope, direction, measure, &grow)? {
+            for id in arrange_grown(tx, diagram, scope, direction, measure, &grow, engine)? {
                 if !changed.contains(&id) {
                     changed.push(id);
                 }
+            }
+        }
+    }
+    if tidied {
+        for id in tidy::tidy(tx, diagram, scope, measure)? {
+            if !changed.contains(&id) {
+                changed.push(id);
             }
         }
     }
@@ -668,6 +1250,7 @@ fn arrange_grown(
     direction: Direction,
     measure: &dyn TextMeasure,
     grow: &HashMap<Id, f32>,
+    engine: Engine,
 ) -> Result<Vec<Id>> {
     let kind =
         tx.model().element(diagram)?.kind().as_diagram().ok_or(ModelError::NotADiagram(diagram))?;
@@ -835,12 +1418,77 @@ fn arrange_grown(
             continue;
         }
         let element = p.element.and_then(|e| model.get(e));
-        let (source_above, hierarchy) =
+        let (source_above, mut hierarchy) =
             match element.and_then(|e| actor_first(model, e, source_element)) {
                 Some(first) => (first, false),
                 None => order_of(model, element, source_element),
             };
+        // Laid out by stress, wholes and their parts are peers: only generals rank.
+        let by_stress = matches!(engine, Engine::Stress { .. });
+        if by_stress
+            && element.is_some_and(|e| {
+                matches!(e.kind(), ElementKind::Association(_) | ElementKind::Link(_))
+            })
+        {
+            hierarchy = false;
+        }
+        // An interface drawn as a ball stands beside what provides it, not above.
+        let ball = |i: usize| {
+            view.get(nodes[i].id).is_some_and(|p| {
+                p.style.iconic
+                    && p.element
+                        .and_then(|e| model.get(e))
+                        .is_some_and(|e| matches!(e.kind(), ElementKind::Interface(_)))
+            })
+        };
+        if element.is_some_and(|e| matches!(e.kind(), ElementKind::Realization(_)))
+            && (ball(s) || ball(t))
+        {
+            hierarchy = false;
+        }
         edges.push((s, t, source_above, hierarchy));
+    }
+    // Laid out by stress, a class pulls the data types and enumerations shown that type its
+    // attributes, as if a line joined them.
+    let mut weak: Vec<(usize, usize)> = Vec::new();
+    if matches!(engine, Engine::Stress { .. }) {
+        let shown: HashMap<Id, usize> = (0..nodes.len())
+            .filter(|i| in_scope.contains(i))
+            .filter_map(|i| Some((nodes[i].element?, i)))
+            .collect();
+        for (&element, &owner) in &shown {
+            for &child in model.children(element) {
+                let Some(ElementKind::Attribute(a)) = model.get(child).map(|e| e.kind()) else {
+                    continue;
+                };
+                for id in a.type_ref.iter().flat_map(|t| t.ids()) {
+                    let Some(&typed) = shown.get(&id) else { continue };
+                    let joined = edges.iter().any(|&(s, t, _, _)| {
+                        (s == owner && t == typed) || (s == typed && t == owner)
+                    });
+                    if typed != owner && !joined && !weak.contains(&(owner, typed)) {
+                        weak.push((owner, typed));
+                    }
+                }
+            }
+        }
+        weak.sort();
+    }
+    // Objects of one class go in one row where they can: each with the next of its class.
+    let mut rows: Vec<(usize, usize)> = Vec::new();
+    if matches!(engine, Engine::Stress { .. }) {
+        let mut last: HashMap<Id, usize> = HashMap::new();
+        for i in (0..nodes.len()).filter(|i| in_scope.contains(i) && !nodes[*i].container) {
+            let classifier =
+                nodes[i].element.and_then(|e| model.get(e)).and_then(|e| match e.kind() {
+                    ElementKind::Instance(p) => p.classifier,
+                    _ => None,
+                });
+            let Some(classifier) = classifier else { continue };
+            if let Some(previous) = last.insert(classifier, i) {
+                rows.push((previous, i));
+            }
+        }
     }
     // On use case diagrams: which node specializes which (specific, general).
     let generals: Vec<(usize, usize)> = if kind == DiagramKind::UseCase {
@@ -909,7 +1557,23 @@ fn arrange_grown(
                 })
                 .collect();
             let sizes: Vec<Size> = children.iter().map(|&c| size[c]).collect();
-            layered(&sizes, &level_edges, direction)
+            if let Engine::Stress { by_all } = engine {
+                let level_weak: Vec<(usize, usize)> = weak
+                    .iter()
+                    .filter_map(|&(a, b)| {
+                        let (a, b) = (representative(a)?, representative(b)?);
+                        (a != b).then(|| (local[&a], local[&b]))
+                    })
+                    .collect();
+                // Objects of one class side by side: only where both stand on this level.
+                let level_rows: Vec<(usize, usize)> = rows
+                    .iter()
+                    .filter_map(|(a, b)| Some((*local.get(a)?, *local.get(b)?)))
+                    .collect();
+                stressed(&sizes, &level_edges, &level_weak, &level_rows, direction, by_all)
+            } else {
+                layered(&sizes, &level_edges, direction)
+            }
         };
         for &c in &containers {
             let mut children: Vec<usize> =
@@ -982,6 +1646,9 @@ fn arrange_grown(
                 bounds.insert(i, nodes[i].inner(cell));
                 pending.push(i);
             }
+        }
+        if by_stress(kind) {
+            face_outside(&parent, &edges, direction, &mut bounds);
         }
         // Actors stand left and right of a system boundary, level with the use cases they take
         // part in; without one they go level with them in the columns they were laid out in.
@@ -1108,6 +1775,94 @@ fn arrange_grown(
     }
     reroute(tx, diagram, scope, &changed, straight, &bars, direction)?;
     Ok(changed)
+}
+
+/// Turns what each container in `bounds` holds toward what it is connected to outside: its
+/// children's places are mirrored left to right or top to bottom (not across the layers where
+/// a general stands above a specific among them), whichever brings the inner ends of the lines
+/// that leave the container nearest to their outer ends. Each child keeps its own layout; outer
+/// containers go first.
+fn face_outside(
+    parent: &[Option<usize>],
+    edges: &[(usize, usize, bool, bool)],
+    direction: Direction,
+    bounds: &mut HashMap<usize, Rect>,
+) {
+    let n = parent.len();
+    let children_of = |c: usize, bounds: &HashMap<usize, Rect>| -> Vec<usize> {
+        (0..n).filter(|&i| parent[i] == Some(c) && bounds.contains_key(&i)).collect()
+    };
+    let mut containers: Vec<usize> =
+        (0..n).filter(|&c| bounds.contains_key(&c) && children_of(c, bounds).len() >= 2).collect();
+    containers.sort_by_key(|&c| (ancestors(parent, c).len(), c));
+    for c in containers {
+        let children = children_of(c, bounds);
+        let child_of = |i: usize| ancestors(parent, i).into_iter().find(|a| children.contains(a));
+        let inside = |i: usize| ancestors(parent, i).contains(&c);
+        // Lines that leave the container: (end inside, its child, end outside).
+        let mut outward: Vec<(usize, usize, usize)> = Vec::new();
+        let mut ranked = false;
+        for &(s, t, _, hierarchy) in edges {
+            if !bounds.contains_key(&s) || !bounds.contains_key(&t) {
+                continue;
+            }
+            match (child_of(s), child_of(t)) {
+                (Some(a), None) if !inside(t) => outward.push((s, a, t)),
+                (None, Some(b)) if !inside(s) => outward.push((t, b, s)),
+                (Some(a), Some(b)) if a != b && hierarchy => ranked = true,
+                _ => {}
+            }
+        }
+        if outward.is_empty() {
+            continue;
+        }
+        let Some(content) = children.iter().map(|i| bounds[i]).reduce(|a, b| a.union(&b)) else {
+            continue;
+        };
+        let (flip_x, flip_y) = match direction {
+            Direction::Down => (true, !ranked),
+            Direction::Right => (!ranked, true),
+        };
+        // How far a child moves when mirrored.
+        let shift = |r: Rect, fx: bool, fy: bool| {
+            let dx = if fx { content.x + content.right() - r.right() - r.x } else { 0.0 };
+            let dy = if fy { content.y + content.bottom() - r.bottom() - r.y } else { 0.0 };
+            (dx, dy)
+        };
+        let cost = |fx: bool, fy: bool| -> f32 {
+            outward
+                .iter()
+                .map(|&(i, k, o)| {
+                    let (dx, dy) = shift(bounds[&k], fx, fy);
+                    let (p, q) = (bounds[&i].center(), bounds[&o].center());
+                    ((p.x + dx - q.x).powi(2) + (p.y + dy - q.y).powi(2)).sqrt()
+                })
+                .sum()
+        };
+        let mut best = (false, false);
+        let mut least = cost(false, false);
+        for (fx, fy) in [(true, false), (false, true), (true, true)] {
+            if (fx && !flip_x) || (fy && !flip_y) {
+                continue;
+            }
+            let mirrored = cost(fx, fy);
+            // Only for a clear gain: a mirrored picture is no better than the one laid out.
+            if mirrored < least - 20.0 {
+                (least, best) = (mirrored, (fx, fy));
+            }
+        }
+        if best == (false, false) {
+            continue;
+        }
+        for &k in &children {
+            let (dx, dy) = shift(bounds[&k], best.0, best.1);
+            for (&j, r) in bounds.iter_mut() {
+                if ancestors(parent, j).contains(&k) {
+                    *r = r.translate(dx, dy);
+                }
+            }
+        }
+    }
 }
 
 /// Lays out an activity diagram in lanes: the flows (`edges`, as [`arrange_grown`] gathers them)
@@ -1428,6 +2183,8 @@ fn reroute(
             lines.push(p.id);
         }
     }
+    let rerouted: Vec<Id> = loops.iter().map(|l| l.0).chain(lines.iter().copied()).collect();
+    release_labels(tx, diagram, &rerouted)?;
     for (edge, waypoints, (from, to)) in loops {
         tx.set_route(diagram, edge, waypoints, (Some(from), Some(to)))?;
     }
@@ -1462,7 +2219,30 @@ fn reroute(
     }
     crate::autoroute::route_lines(tx, diagram, &lines)?;
     straighten_at_bars(tx, diagram, bars, &lines)?;
-    share_generalization_trees(tx, diagram, &lines, direction)?;
+    share_and_reroute(tx, diagram, &lines, direction)
+}
+
+/// Routes `lines` of `diagram` again, generalizations to one general sharing a tree where
+/// [`arrange`] would give them one, as after arranging.
+pub(crate) fn reroute_lines(
+    tx: &mut Tx<'_>,
+    diagram: Id,
+    lines: &[Id],
+    direction: Direction,
+) -> Result<()> {
+    crate::autoroute::route_lines(tx, diagram, lines)?;
+    share_and_reroute(tx, diagram, lines, direction)
+}
+
+/// Gives generalizations and realizations among `lines` shared trees, then routes the other
+/// lines at the nodes of those trees again.
+fn share_and_reroute(
+    tx: &mut Tx<'_>,
+    diagram: Id,
+    lines: &[Id],
+    direction: Direction,
+) -> Result<()> {
+    share_generalization_trees(tx, diagram, lines, direction)?;
     // The other lines at the nodes of a shared tree are routed again, now that the tree runs
     // over its common line: the way a generalization took on its own is free again.
     let view = tx.model().view_of(diagram)?;
@@ -1492,6 +2272,35 @@ fn reroute(
         .collect();
     if !in_trees.is_empty() && !again.is_empty() {
         crate::autoroute::route_lines(tx, diagram, &again)?;
+    }
+    Ok(())
+}
+
+/// Grows the frame of `diagram`, if it has one, around everything else it shows.
+pub(crate) fn fit_frame_around(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
+    let view = tx.model().view_of(diagram)?;
+    let Some((frame, old)) = view
+        .presentations()
+        .iter()
+        .find(|p| p.element == Some(diagram))
+        .and_then(|f| Some((f.id, f.bounds()?)))
+    else {
+        return Ok(());
+    };
+    let content = view
+        .presentations()
+        .iter()
+        .filter(|p| p.id != frame)
+        .filter_map(|p| match p.shape {
+            Shape::Node { bounds, .. } => Some(bounds),
+            _ => None,
+        })
+        .reduce(|a, b| a.union(&b));
+    if let Some(content) = content {
+        let wanted = old.union(&crate::activity::frame_around(content));
+        if wanted != old {
+            tx.set_bounds(diagram, frame, wanted)?;
+        }
     }
     Ok(())
 }
@@ -2109,41 +2918,56 @@ fn message_margins(
 /// Generalization trees share their triangle, as Astah's shared style draws them: where two or
 /// more of the lines just routed end at one general element, all its specific elements lie
 /// beyond it in the direction of the layout and the shared lines run clear of the other nodes,
-/// the generalizations to it get the shared style.
+/// the generalizations to it get the shared style. Realizations of one supplier (an interface,
+/// not drawn as a circle) get it alike, unless its generalizations are or become shared: the
+/// two trees would leave the node on one stem.
 fn share_generalization_trees(
     tx: &mut Tx<'_>,
     diagram: Id,
     lines: &[Id],
     direction: Direction,
 ) -> Result<()> {
+    use crate::shared::Tree;
     let model = tx.model();
     let view = model.view_of(diagram)?;
     let bounds = |id: Id| view.get(id).and_then(|p| p.bounds());
-    let mut groups: HashMap<Id, Vec<Id>> = HashMap::new();
-    // Lines chosen separate stay so, and so do the others to the same element.
+    let mut groups: HashMap<(Id, Tree), Vec<Id>> = HashMap::new();
+    // Lines chosen separate stay so, and so do the others of their tree.
     let mut kept = HashSet::new();
+    // The nodes with a shared tree already, by kind.
+    let mut trees = HashSet::new();
     for p in view.presentations() {
         if let Some((general, specific)) = crate::shared::ends(model, view, p)
+            && let Some(tree) = crate::shared::tree(model, p)
             && general != specific
         {
-            groups.entry(general).or_default().push(specific);
+            groups.entry((general, tree)).or_default().push(specific);
             if p.style.shared_chosen && p.style.shared.is_separate() {
-                kept.insert(general);
+                kept.insert((general, tree));
+            }
+            if !p.style.shared.is_separate() {
+                trees.insert((general, tree));
             }
         }
     }
-    groups.retain(|general, _| !kept.contains(general));
-    // The general elements of `lines`.
+    groups.retain(|key, _| !kept.contains(key));
+    // A circle has no triangle to share.
+    groups.retain(|&(general, tree), _| {
+        tree == Tree::Generalization || !view.get(general).is_some_and(|p| p.style.iconic)
+    });
+    // The trees of `lines`.
     let lines: HashSet<Id> = lines.iter().copied().collect();
-    let touched_generals: HashSet<Id> = view
+    let touched_trees: HashSet<(Id, Tree)> = view
         .presentations()
         .iter()
         .filter(|p| lines.contains(&p.id))
-        .filter_map(|p| crate::shared::ends(model, view, p).map(|(g, _)| g))
+        .filter_map(|p| {
+            Some((crate::shared::ends(model, view, p)?.0, crate::shared::tree(model, p)?))
+        })
         .collect();
     let mut shared = Vec::new();
-    for (general, specifics) in groups {
-        let touched = touched_generals.contains(&general);
+    for (&(general, tree), specifics) in &groups {
+        let touched = touched_trees.contains(&(general, tree));
         let Some(g) = bounds(general) else { continue };
         let beyond = specifics.iter().filter_map(|&s| bounds(s)).all(|s| match direction {
             Direction::Down => s.y >= g.bottom(),
@@ -2152,21 +2976,35 @@ fn share_generalization_trees(
         if touched
             && specifics.len() >= 2
             && beyond
-            && shared_lines_clear(view, general, &specifics, direction)
+            && shared_lines_clear(view, general, specifics, direction)
         {
-            shared.push(general);
+            shared.push((general, tree));
         }
     }
+    // One tree per node: generalizations go first, a tree already shared stays alone.
+    shared.sort_by_key(|&(_, tree)| tree);
+    let mut taken: HashSet<Id> = HashSet::new();
+    shared.retain(|&(general, tree)| {
+        let other = match tree {
+            Tree::Generalization => Tree::Realization,
+            Tree::Realization => Tree::Generalization,
+        };
+        !trees.contains(&(general, other)) && taken.insert(general)
+    });
     let style = match direction {
         Direction::Down => SharedStyle::Vertical,
         Direction::Right => SharedStyle::Horizontal,
     };
-    for general in shared {
-        let view = tx.model().view_of(diagram)?;
+    for (general, tree) in shared {
+        let model = tx.model();
+        let view = model.view_of(diagram)?;
         let edge = view
             .presentations()
             .iter()
-            .find(|p| crate::shared::ends(tx.model(), view, p).is_some_and(|(g, _)| g == general))
+            .find(|p| {
+                crate::shared::tree(model, p) == Some(tree)
+                    && crate::shared::ends(model, view, p).is_some_and(|(g, _)| g == general)
+            })
             .map(|p| p.id);
         if let Some(edge) = edge {
             crate::shared::arrange_style(tx, diagram, edge, style)?;
@@ -2375,6 +3213,195 @@ mod tests {
             }
             model.check().unwrap();
         }
+    }
+
+    /// A class diagram of `n` classes: an inheritance tree over the first third, associations
+    /// among the rest and into the tree. Returns the document, the diagram and the
+    /// (general, specific) presentations.
+    fn big_class_diagram(n: usize) -> (umlcraft_model::Document, Id, Vec<(Id, Id)>) {
+        use crate::palette::{EdgeTool, NodeTool, connect, create_node};
+        let mut doc = umlcraft_model::Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let (d, generals) = doc
+            .edit("build", |tx| {
+                let d = crate::edit::create_diagram(tx, root, DiagramKind::Class, "Big")?;
+                let mut nodes = Vec::new();
+                for i in 0..n {
+                    let at = Point::new((i % 12) as f32 * 30.0, (i / 12) as f32 * 30.0);
+                    nodes.push(create_node(tx, d, NodeTool::Class, at, "C")?.1);
+                }
+                let mut generals = Vec::new();
+                for i in 1..n / 3 {
+                    let g = nodes[(i - 1) / 3];
+                    connect(tx, d, EdgeTool::Generalization, nodes[i], g)?;
+                    generals.push((g, nodes[i]));
+                }
+                for i in n / 3..n {
+                    connect(tx, d, EdgeTool::Association, nodes[i], nodes[(i * 7 + 3) % i])?;
+                }
+                Ok((d, generals))
+            })
+            .unwrap();
+        (doc, d, generals)
+    }
+
+    /// Objects of one class linked to one hub stand in a row, not around it.
+    #[test]
+    fn objects_of_one_class_stand_in_a_row() {
+        let sizes = vec![Size::new(120.0, 60.0); 4];
+        let edges: Vec<Edge> =
+            (1..4).map(|i| Edge { upper: 0, lower: i, hierarchy: false }).collect();
+        let at = stressed(&sizes, &edges, &[], &[(1, 2), (2, 3)], Direction::Down, true);
+        assert!(at[1].y == at[2].y && at[2].y == at[3].y, "{at:?}");
+        let rects: Vec<Rect> =
+            at.iter().zip(&sizes).map(|(p, s)| Rect::from_origin_size(*p, *s)).collect();
+        for (i, a) in rects.iter().enumerate() {
+            assert!(rects[i + 1..].iter().all(|b| !a.intersects(b)), "{rects:?}");
+        }
+    }
+
+    /// Arranged, the objects of one class on an object diagram stand in one row, even where
+    /// their links make a chain that layers would stack.
+    #[test]
+    fn arranged_objects_of_one_class_stand_in_a_row() {
+        use umlcraft_model::{ElementData, InstanceKind, InstanceProps};
+        let mut doc = umlcraft_model::Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let (d, orders) = doc
+            .edit("build", |tx| {
+                let class = |tx: &mut Tx<'_>, name: &str| {
+                    tx.create(root, ElementData::new(name, ElementKind::Class(Default::default())))
+                };
+                let (customer, order) = (class(tx, "Customer")?, class(tx, "Order")?);
+                let object = |tx: &mut Tx<'_>, name: &str, classifier: Id| {
+                    let kind = ElementKind::Instance(InstanceProps {
+                        instance: InstanceKind::Object,
+                        classifier: Some(classifier),
+                    });
+                    tx.create(root, ElementData::new(name, kind))
+                };
+                let ada = object(tx, "ada", customer)?;
+                let os =
+                    [object(tx, "o1", order)?, object(tx, "o2", order)?, object(tx, "o3", order)?];
+                let d = tx.create(
+                    root,
+                    ElementData::new("Objects", ElementKind::diagram(DiagramKind::Class)),
+                )?;
+                let n_ada = tx.add_node(d, Some(ada), Rect::new(0.0, 0.0, 120.0, 50.0))?;
+                let mut shown = Vec::new();
+                for (i, &o) in os.iter().enumerate() {
+                    let at = Rect::new(i as f32 * 40.0, 100.0 + i as f32 * 90.0, 120.0, 50.0);
+                    shown.push(tx.add_node(d, Some(o), at)?);
+                }
+                // ada – o1 – o2 – o3: a chain the layers would put one below the other.
+                let ends = [(ada, os[0], n_ada, shown[0]), (os[0], os[1], shown[0], shown[1])];
+                let ends = ends.into_iter().chain([(os[1], os[2], shown[1], shown[2])]);
+                for (a, b, na, nb) in ends {
+                    let link = tx.create(root, ElementData::new("", ElementKind::link(a, b)))?;
+                    tx.add_edge(d, Some(link), na, nb, vec![])?;
+                }
+                Ok((d, shown))
+            })
+            .unwrap();
+        doc.edit("arrange", |tx| arrange(tx, d, None, Direction::Down, &scene::ApproxMeasure))
+            .unwrap();
+        let view = doc.model().view(d).unwrap();
+        let ys: Vec<f32> =
+            orders.iter().map(|&n| view.get(n).unwrap().bounds().unwrap().y).collect();
+        assert!(ys.iter().all(|&y| y == ys[0]), "{ys:?}");
+        assert!(!overlap(&leaves(doc.model(), d)));
+    }
+
+    /// Labels placed by hand beside a line's old route go back to the layout when Arrange
+    /// routes the line anew.
+    #[test]
+    fn arrange_hands_placed_labels_back_to_the_layout() {
+        use umlcraft_model::sample::order_system;
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let edge = doc
+            .model()
+            .view(d)
+            .unwrap()
+            .presentations()
+            .iter()
+            .find(|p| matches!(p.shape, Shape::Edge { .. }))
+            .unwrap()
+            .id;
+        doc.edit("place", |tx| {
+            tx.update_presentation(d, edge, |p| {
+                if let Shape::Edge { labels, .. } = &mut p.shape {
+                    labels.name = Some(Point::new(40.0, -30.0));
+                    labels.target_role = Some(Point::new(-60.0, 12.0));
+                }
+                p.style.constraint_offsets = vec![Some(Point::new(5.0, 5.0))];
+            })
+        })
+        .unwrap();
+        doc.edit("arrange", |tx| arrange(tx, d, None, Direction::Down, &scene::ApproxMeasure))
+            .unwrap();
+        let p = doc.model().view(d).unwrap().get(edge).unwrap();
+        let Shape::Edge { labels, .. } = &p.shape else { panic!() };
+        assert!(labels.is_empty() && p.style.constraint_offsets.is_empty(), "{p:?}");
+    }
+
+    /// Arranged by stress or in layers, whichever scores better: nothing overlaps and every
+    /// general stays above its specifics.
+    #[test]
+    fn a_large_class_diagram_keeps_generals_above() {
+        let (mut doc, d, generals) = big_class_diagram(45);
+        doc.edit("arrange", |tx| arrange(tx, d, None, Direction::Down, &scene::ApproxMeasure))
+            .unwrap();
+        let model = doc.model();
+        assert!(!overlap(&leaves(model, d)));
+        let view = model.view(d).unwrap();
+        let r = |p: Id| view.get(p).unwrap().bounds().unwrap();
+        for (g, s) in generals {
+            assert!(r(g).bottom() <= r(s).y, "{:?} {:?}", r(g), r(s));
+        }
+        model.check().unwrap();
+    }
+
+    /// The ways run on threads of their own and the best is taken over: the same diagram
+    /// arranged twice comes out the same, also beyond the sizes the layers are tried for, and
+    /// one undo takes it all back.
+    #[test]
+    fn arranging_takes_over_the_best_try_the_same_each_time() {
+        for n in [30, LAYERS_TRIAL_NODES + 2] {
+            let (mut doc, d, _) = big_class_diagram(n);
+            let before = doc.model().clone();
+            let mut twin = umlcraft_model::Document::new(before.clone());
+            let arrange_in = |doc: &mut umlcraft_model::Document| {
+                doc.edit("arrange", |tx| {
+                    arrange(tx, d, None, Direction::Down, &scene::ApproxMeasure)
+                })
+                .unwrap()
+            };
+            let moved = arrange_in(&mut doc);
+            assert_eq!(moved, arrange_in(&mut twin));
+            assert!(!moved.is_empty());
+            assert!(doc.model() == twin.model() && doc.model() != &before);
+            doc.model().check().unwrap();
+            assert!(doc.undo());
+            assert!(doc.model() == &before);
+        }
+    }
+
+    /// How long Arrange takes on 200 classes (or `ARRANGE_NODES`): `cargo test --release -p
+    /// umlcraft-notation arrange_time -- --ignored --nocapture`. About 0.2 s for 40, 0.9 s
+    /// for 80 (the most it tries six ways for, side by side), 0.9 s for 120 and 1.8 s for 160
+    /// (three ways), 0.8 s for 200 and 4 s for 300 (the two stress starts). How the lines run
+    /// counts as much as how many there are; with Tidy, 100 took 9.9 s.
+    #[test]
+    #[ignore]
+    fn arrange_time() {
+        let n: usize =
+            std::env::var("ARRANGE_NODES").ok().and_then(|v| v.parse().ok()).unwrap_or(200);
+        let (mut doc, d, _) = big_class_diagram(n);
+        let start = std::time::Instant::now();
+        doc.edit("arrange", |tx| arrange(tx, d, None, Direction::Down, &scene::ApproxMeasure))
+            .unwrap();
+        println!("arrange of {n} classes: {:?}", start.elapsed());
     }
 
     #[test]

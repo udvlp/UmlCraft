@@ -2945,10 +2945,12 @@ public final class AstaExport {
             if (Boolean.TRUE.equals(style.get("hideConstraints"))) {
                 option(link, "constraint_visibility", "false");
             }
-            // Astah keeps its shared style to itself (`is_shared` is read-only): the line keeps
-            // its course over the common line, with a triangle of its own.
+            // Astah keeps its shared style to itself (`is_shared` is read-only) and has none for
+            // realizations: the line keeps its course over the common line, with a triangle of
+            // its own.
             if (style.get("shared") instanceof String shared && !"separate".equals(shared)) {
-                drop("sharedGeneralization");
+                boolean realization = "realization".equals(type(elements.get(p.get("element"))));
+                drop(realization ? "sharedRealization" : "sharedGeneralization");
             }
         }
     }

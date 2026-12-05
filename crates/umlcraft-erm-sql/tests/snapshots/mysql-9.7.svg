@@ -1,318 +1,318 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="2416" height="2216" viewBox="19 19 1812 1662" font-family="Arial, Helvetica, sans-serif" xml:space="preserve">
-<rect x="19" y="19" width="1812" height="1662" fill="#ffffff"/>
-<rect x="950" y="470" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="960.4" y="494.51" font-size="12">Fracht Stück</text>
-<rect x="1050" y="1600" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1083.5" y="1624.51" font-size="12">Extra</text>
-<rect x="680" y="860" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="716.8" y="884.51" font-size="12">Flug</text>
-<rect x="200" y="80" width="115.6" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="205" y="104.51" font-size="12">Fluggesellschaft</text>
-<rect x="650" y="80" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="670.3" y="104.51" font-size="12">Flughafen</text>
-<rect x="380" y="460" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="403.6" y="484.51" font-size="12">Flugzeug</text>
-<rect x="660" y="440" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<rect x="664" y="444" width="92" height="32" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="696.8" y="464.51" font-size="12">Gate</text>
-<rect x="1390" y="80" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1422" y="104.51" font-size="12">Kunde</text>
-<rect x="1260" y="460" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1273.5" y="484.51" font-size="12">Kunde_konto</text>
-<rect x="630" y="1220" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="643.7" y="1244.51" font-size="12">Mitarbeiter</text>
-<rect x="20" y="1240" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="53.5" y="1264.51" font-size="12">Pilot</text>
-<rect x="310" y="1220" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="343.5" y="1244.51" font-size="12">Rolle</text>
-<rect x="60" y="820" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<rect x="64" y="824" width="92" height="32" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="80.3" y="844.51" font-size="12">Sitzplatz</text>
-<rect x="1060" y="1240" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1090.2" y="1264.51" font-size="12">Ticket</text>
-<rect x="1620" y="440" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1633.7" y="464.51" font-size="12">Vielflieger</text>
-<ellipse cx="1120.16" cy="454.17" rx="40.16" ry="24.17" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1091.66" y="451.14" font-size="12">Sendungs</text>
-<text x="1113.56" y="466.23" font-size="12">Nr</text>
-<ellipse cx="1120" cy="514.17" rx="40" ry="24.17" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1096.9" y="511.14" font-size="12">Gewicht</text>
-<text x="1113.4" y="526.23" font-size="12">kg</text>
-<ellipse cx="1134.16" cy="575" rx="54.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1097.16" y="579.51" font-size="12">flug_nummer</text>
-<polygon points="1096.6,250 1173.2,275 1096.6,300 1020,275" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1060.3" y="279.51" font-size="12">kunde_email</text>
-<polygon points="1119.8,1420 1209.6,1445 1119.8,1470 1030,1445" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1076.9" y="1449.51" font-size="12">buchung_extra</text>
-<ellipse cx="1280" cy="1425" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1260.2" y="1429.51" font-size="12">anzahl</text>
-<ellipse cx="1280" cy="1465" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1263.5" y="1469.51" font-size="12">preis</text>
-<polygon points="220.2,1040 270.4,1065 220.2,1090 170,1065" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="197.1" y="1069.51" font-size="12">einsatz</text>
-<ellipse cx="220" cy="995" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="196.9" y="999.51" font-size="12">stunden</text>
-<ellipse cx="1220" cy="1585" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="1213.4,1591.79 1226.6,1591.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1213.4" y="1589.51" font-size="12">id</text>
-<ellipse cx="1234.16" cy="1625" rx="54.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1197.86" y="1629.51" font-size="12">bezeichnung</text>
-<ellipse cx="1220" cy="1665" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1203.5" y="1669.51" font-size="12">preis</text>
-<ellipse cx="850" cy="845" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="843.4,851.79 856.6,851.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="843.4" y="849.51" font-size="12">id</text>
-<ellipse cx="930" cy="885" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="906.5" y="889.51" font-size="12">nummer</text>
-<ellipse cx="590" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="573.5" y="899.51" font-size="12">preis</text>
-<ellipse cx="659.5" cy="975" rx="49.5" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="626.5" y="979.51" font-size="12">start_zeit</text>
-<ellipse cx="600.16" cy="825" rx="40.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="573.76" y="829.51" font-size="12">end_zeit</text>
-<ellipse cx="834.83" cy="965" rx="44.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="0"/>
-<polyline points="879.66,965 879.49,966.31 878.98,967.6 878.13,968.88 876.96,970.13 875.46,971.34 873.66,972.5 871.55,973.6 869.17,974.64 866.53,975.61 863.65,976.49 860.54,977.29 857.25,977.99 853.78,978.59 850.16,979.1 846.43,979.49 842.62,979.77 838.74,979.94 834.83,980 830.92,979.94 827.05,979.77 823.23,979.49 819.5,979.1 815.88,978.59 812.42,977.99 809.12,977.29 806.01,976.49 803.13,975.61 800.49,974.64 798.11,973.6 796.01,972.5 794.2,971.34 792.7,970.13 791.53,968.88 790.68,967.6 790.17,966.31 790,965 790.17,963.69 790.68,962.4 791.53,961.12 792.7,959.87 794.2,958.66 796.01,957.5 798.11,956.4 800.49,955.36 803.13,954.39 806.01,953.51 809.12,952.71 812.42,952.01 815.88,951.41 819.5,950.9 823.23,950.51 827.05,950.23 830.92,950.06 834.83,950 838.74,950.06 842.62,950.23 846.43,950.51 850.16,950.9 853.78,951.41 857.25,952.01 860.54,952.71 863.65,953.51 866.53,954.39 869.17,955.36 871.55,956.4 873.66,957.5 875.46,958.66 876.96,959.87 878.13,961.12 878.98,962.4 879.49,963.69 879.66,965" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="5 5"/>
-<text x="804.83" y="969.51" font-size="12">dauer_min</text>
-<polygon points="660,640 700,665 660,690 620,665" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="650.1" y="669.51" font-size="12">hat</text>
-<polygon points="790,640 830,665 790,690 750,665" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="780.1" y="669.51" font-size="12">hat</text>
-<polygon points="463,250 566,275 463,300 360,275" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="413.5" y="279.51" font-size="12">start_flughafen</text>
-<polygon points="726.4,250 822.8,275 726.4,300 630,275" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="680.2" y="279.51" font-size="12">ziel_flughafen</text>
-<polygon points="733.4,1030 796.8,1055 733.4,1080 670,1055" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="703.7" y="1059.51" font-size="12">flug_crew</text>
-<ellipse cx="120" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="113.4,41.79 126.6,41.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="113.4" y="39.51" font-size="12">id</text>
-<ellipse cx="210" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="194" y="39.51" font-size="12">name</text>
-<ellipse cx="300" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="276.9" y="39.51" font-size="12">adresse</text>
-<ellipse cx="390" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="366.9" y="39.51" font-size="12">telefon</text>
-<ellipse cx="390" cy="105" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="373.5" y="109.51" font-size="12">email</text>
-<ellipse cx="570" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="563.4,41.79 576.6,41.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="563.4" y="39.51" font-size="12">id</text>
-<ellipse cx="660" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="644" y="39.51" font-size="12">name</text>
-<ellipse cx="750" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="733.5" y="39.51" font-size="12">stadt</text>
-<ellipse cx="840" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="826.8" y="39.51" font-size="12">land</text>
-<ellipse cx="440" cy="545" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="433.4,551.79 446.6,551.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="433.4" y="549.51" font-size="12">id</text>
-<ellipse cx="330" cy="445" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="310.2" y="449.51" font-size="12">modell</text>
-<ellipse cx="320" cy="505" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="303.5" y="509.51" font-size="12">sitze</text>
-<ellipse cx="192.83" cy="485" rx="72.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="143.33" y="489.51" font-size="12">geschwindigkeit</text>
-<polygon points="260,250 300,275 260,300 220,275" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="250.1" y="279.51" font-size="12">hat</text>
-<ellipse cx="830" cy="445" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="810.2,451.79 849.8,451.79" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="806.5" y="449.51" font-size="12">nummer</text>
-<ellipse cx="830.16" cy="485" rx="40.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="803.76" y="489.51" font-size="12">terminal</text>
-<polygon points="920,250 960,277.09 920,304.19 880,277.09" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polygon points="920,255.42 952,277.09 920,298.77 888,277.09" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="910.1" y="281.61" font-size="12">hat</text>
-<ellipse cx="1300" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="1293.4,41.79 1306.6,41.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1293.4" y="39.51" font-size="12">id</text>
-<ellipse cx="1390" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1366" y="39.51" font-size="12">vorname</text>
-<ellipse cx="1480.16" cy="35" rx="40.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1450.66" y="39.51" font-size="12">nachname</text>
-<ellipse cx="1580" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1556.9" y="39.51" font-size="12">adresse</text>
-<ellipse cx="1560" cy="85" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1543.5" y="89.51" font-size="12">email</text>
-<ellipse cx="1600" cy="125" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1576.9" y="129.51" font-size="12">telefon</text>
-<ellipse cx="1430" cy="425" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="1423.4,431.79 1436.6,431.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1423.4" y="429.51" font-size="12">id</text>
-<ellipse cx="1370" cy="535" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1353.5" y="539.51" font-size="12">login</text>
-<ellipse cx="1233.5" cy="535" rx="63.5" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1190.5" y="539.51" font-size="12">passwort_hash</text>
-<polygon points="1390,250 1430,275 1390,300 1350,275" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1380.1" y="279.51" font-size="12">hat</text>
-<ellipse cx="800" cy="1225" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="793.4,1231.79 806.6,1231.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="793.4" y="1229.51" font-size="12">id</text>
-<ellipse cx="840" cy="1265" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="824" y="1269.51" font-size="12">name</text>
-<polygon points="733.2,1400 816.4,1425 733.2,1450 650,1425" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="693.6" y="1429.51" font-size="12">vorgesetzter</text>
-<ellipse cx="190" cy="1225" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="183.4,1231.79 196.6,1231.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="183.4" y="1229.51" font-size="12">id</text>
-<ellipse cx="190" cy="1265" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="174" y="1269.51" font-size="12">name</text>
-<ellipse cx="190" cy="1305" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="170.2" y="1309.51" font-size="12">lizenz</text>
-<ellipse cx="480" cy="1225" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="473.4,1231.79 486.6,1231.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="473.4" y="1229.51" font-size="12">id</text>
-<ellipse cx="494.16" cy="1265" rx="54.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="457.86" y="1269.51" font-size="12">bezeichnung</text>
-<ellipse cx="230" cy="805" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="213.5,811.79 246.5,811.79" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="213.5" y="809.51" font-size="12">reihe</text>
-<ellipse cx="234.83" cy="845" rx="44.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="205.13,851.79 264.53,851.79" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="3 3"/>
-<text x="205.13" y="849.51" font-size="12">buchstabe</text>
-<ellipse cx="230" cy="885" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="210.2" y="889.51" font-size="12">klasse</text>
-<polygon points="170,640 210,667.09 170,694.19 130,667.09" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polygon points="170,645.42 202,667.09 170,688.77 138,667.09" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="160.1" y="671.61" font-size="12">hat</text>
-<ellipse cx="1230" cy="1225" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<polyline points="1223.4,1231.79 1236.6,1231.79" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1223.4" y="1229.51" font-size="12">id</text>
-<ellipse cx="1230" cy="1265" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1210.2" y="1269.51" font-size="12">status</text>
-<ellipse cx="1234.83" cy="1305" rx="44.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1205.13" y="1309.51" font-size="12">sitzplatz</text>
-<polygon points="1150,1030 1190,1055 1150,1080 1110,1055" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1140.1" y="1059.51" font-size="12">hat</text>
-<polygon points="1550,250 1590,275 1550,300 1510,275" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1540.1" y="279.51" font-size="12">hat</text>
-<ellipse cx="1790" cy="445" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1770.2" y="449.51" font-size="12">meilen</text>
-<ellipse cx="1790" cy="485" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1773.5" y="489.51" font-size="12">stufe</text>
-<polygon points="1720,250 1760,275 1720,300 1680,275" fill="#ffffff" stroke="#000000" stroke-width="1"/>
-<text x="1710.1" y="279.51" font-size="12">hat</text>
-<polyline points="1050,475.09 1084.17,464.9" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1050,500.07 1082.05,506.53" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1031.57,510 1112.47,561.26" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1126.51,259.76 1400.75,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1370.93" y="152.45" font-size="12">[0,1]</text>
-<polyline points="1086.8,296.8 1008.99,470" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="979.66" y="449.96" font-size="12">[0,n]</text>
-<polyline points="1118.5,1420.36 1111.06,1280" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1113.49" y="1302.48" font-size="12">[0,n]</text>
-<polyline points="1117.06,1469.24 1102.26,1600" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1066.68" y="1585.18" font-size="12">[0,m]</text>
-<polyline points="1181.8,1437.26 1242.05,1429.74" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1181.8,1452.74 1242.05,1460.26" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="249.24,1054.46 680,898.14" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="647" y="928.73" font-size="12">[0,n]</text>
-<polyline points="206.28,1083.07 85.41,1240" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="63.97" y="1216.34" font-size="12">[0,m]</text>
-<polyline points="234.49,1082.88 344.02,1220" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="290.67" y="1213.93" font-size="12">[0,n]</text>
-<polyline points="220.13,1040.04 220.04,1010" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1150,1605.42 1188.43,1594.21" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1150,1621.86 1180.48,1623" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1150,1638.75 1191.72,1654.39" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="780,865.42 818.43,854.21" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="780,881.25 890.09,884" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="680,885.36 628.46,890.88" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="715.16,900 670.36,960.37" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="682.79,860 626.72,836.25" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="754.67,900 817.73,951.13" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="642.51,650.93 454.86,500" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="486.88" y="518.53" font-size="12">[1,1]</text>
-<polyline points="666.76,685.77 723.49,860" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="695.12" y="757.84" font-size="12">[0,n]</text>
-<polyline points="782.16,644.9 717.8,480" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="733.54" y="507.22" font-size="12">[0,1]</text>
-<polyline points="784.06,686.29 735.58,860" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="745.03" y="854.01" font-size="12">[0,n]</text>
-<polyline points="488.48,256.18 672.91,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="648" y="154.04" font-size="12">[1,1]</text>
-<polyline points="470.46,298.19 590,670 716.67,860" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="656.42" y="839.34" font-size="12">[0,n]</text>
-<polyline points="722.77,250.94 703.02,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="712.49" y="153.9" font-size="12">[1,1]</text>
-<polyline points="714.92,297.02 630,460 730,670 730,860" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="750" y="833.45" font-size="12">[0,n]</text>
-<polyline points="732.92,1030.19 730.39,900" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="732.23" y="923.1" font-size="12">[0,n]</text>
-<polyline points="726.92,1077.45 685.77,1220" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="653.18" y="1202.07" font-size="12">[0,m]</text>
-<polyline points="215.4,80 144.89,46.74" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="243.09,80 220.63,49.46" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="270.78,80 290.54,49.57" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="298.48,80 365.74,46.93" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="315.6,102.19 350.2,103.49" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="660,80 594,47" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="687.69,80 668.99,49.62" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="715.38,80 738.91,49.41" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="743.08,80 814.87,46.67" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="433.08,500 437.7,530.02" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="380,462.5 359.24,455.23" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="380,491.36 354.21,497.23" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="380,481.05 265.29,483.47" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="259.69,250.19 258.05,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="259.78" y="143.23" font-size="12">[1,1]</text>
-<polyline points="273.65,291.47 413.41,460" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="328.01" y="416.07" font-size="12">[0,n]</text>
-<polyline points="760,453.75 792.05,449.74" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="760,470.4 795.08,477.7" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="901.72,262.38 724.85,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="756.86" y="138.54" font-size="12">[1,1]</text>
-<polyline points="903.81,293.84 734.28,441.51" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="901.19,290.83 731.65,438.49" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="722.29" y="416.51" font-size="12">[0,n]</text>
-<polyline points="1396.92,80 1325.13,46.67" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1424.62,80 1401.09,49.41" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1452.36,80 1471.13,49.62" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1483.08,80 1554.87,46.67" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1490,93.75 1522.05,89.74" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1490,107.81 1563.08,119.23" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1353.64,460 1404.67,436.61" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1331.82,500 1354.85,521.12" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1282.18,500 1253.32,520.75" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1396.06,253.79 1434.29,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1430.09" y="162.25" font-size="12">[1,1]</text>
-<polyline points="1382.16,295.1 1317.81,460" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1287.25" y="440.65" font-size="12">[0,1]</text>
-<polyline points="730,1233.75 762.05,1229.74" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="730,1247.81 803.08,1259.23" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="726.58,1401.99 685.75,1260" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="696.04" y="1279.2" font-size="12">vorgesetzter</text>
-<text x="703.05" y="1303.6" font-size="12">[0,1]</text>
-<polyline points="719.46,1404.13 677.77,1340.79 679.56,1260" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="642" y="1282.99" font-size="12">[0,n]</text>
-<polyline points="120,1245.42 158.43,1234.21" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="120,1262.08 150.24,1263.34" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="120,1278.75 161.72,1294.39" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="410,1233.75 442.05,1229.74" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="410,1249.32 449.23,1256.63" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="160,825.42 198.43,814.21" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="160,842 190.32,843.22" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="160,858.75 201.72,874.39" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="189.4,653.14 402.21,500" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="359.91" y="548.36" font-size="12">[1,1]</text>
-<polyline points="164.28,689.69 118.83,820.66" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="160.5,688.38 115.05,819.34" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="85.5" y="801.22" font-size="12">[0,n]</text>
-<polyline points="1160,1245.42 1198.43,1234.21" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1160,1262.08 1190.24,1263.34" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1160,1278.02 1204.33,1294.01" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1126,1045 778,900" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="790.7" y="898.12" font-size="12">[1,1]</text>
-<polyline points="1145.65,1077.28 1113.9,1240" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1079.61" y="1223.64" font-size="12">[0,n]</text>
-<polyline points="1538.72,257.05 1452.57,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1487.68" y="166.24" font-size="12">[1,1]</text>
-<polyline points="1541.27,294.54 1118.93,1240" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1135.7" y="1225.27" font-size="12">[0,n]</text>
-<polyline points="1720,453.75 1752.05,449.74" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1720,470.42 1755.03,477.72" fill="none" stroke="#000000" stroke-width="1"/>
-<polyline points="1700,262.5 1472,120" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1504.65" y="133.6" font-size="12">[1,1]</text>
-<polyline points="1714.22,296.39 1675.41,440" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1642.46" y="422.36" font-size="12">[0,1]</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="3081" height="2136" viewBox="19 19 2310.33 1602" font-family="Arial, Helvetica, sans-serif" xml:space="preserve">
+<rect x="19" y="19" width="2310.33" height="1602" fill="#ffffff"/>
+<rect x="2090" y="1310" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="2100.4" y="1334.51" font-size="12">Fracht Stück</text>
+<rect x="1100" y="1540" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1133.5" y="1564.51" font-size="12">Extra</text>
+<rect x="630" y="940" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="666.8" y="964.51" font-size="12">Flug</text>
+<rect x="950" y="80" width="115.6" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="955" y="104.51" font-size="12">Fluggesellschaft</text>
+<rect x="220" y="470" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="240.3" y="494.51" font-size="12">Flughafen</text>
+<rect x="960" y="470" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="983.6" y="494.51" font-size="12">Flugzeug</text>
+<rect x="630" y="470" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<rect x="634" y="474" width="92" height="32" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="666.8" y="494.51" font-size="12">Gate</text>
+<rect x="1560" y="940" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1592" y="964.51" font-size="12">Kunde</text>
+<rect x="2040" y="940" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="2053.5" y="964.51" font-size="12">Kunde_konto</text>
+<rect x="540" y="1270" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="553.7" y="1294.51" font-size="12">Mitarbeiter</text>
+<rect x="290" y="1150" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="323.5" y="1174.51" font-size="12">Pilot</text>
+<rect x="70" y="760" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="103.5" y="784.51" font-size="12">Rolle</text>
+<rect x="1310" y="130" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<rect x="1314" y="134" width="92" height="32" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1330.3" y="154.51" font-size="12">Sitzplatz</text>
+<rect x="1100" y="940" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1130.2" y="964.51" font-size="12">Ticket</text>
+<rect x="1560" y="1540" width="100" height="40" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1573.7" y="1564.51" font-size="12">Vielflieger</text>
+<ellipse cx="2260.16" cy="1294.17" rx="40.16" ry="24.17" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="2231.66" y="1291.14" font-size="12">Sendungs</text>
+<text x="2253.56" y="1306.23" font-size="12">Nr</text>
+<ellipse cx="2260" cy="1354.17" rx="40" ry="24.17" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="2236.9" y="1351.14" font-size="12">Gewicht</text>
+<text x="2253.4" y="1366.23" font-size="12">kg</text>
+<ellipse cx="2274.16" cy="1415" rx="54.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="2237.16" y="1419.51" font-size="12">flug_nummer</text>
+<polygon points="1856.6,1120 1933.2,1145 1856.6,1170 1780,1145" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1820.3" y="1149.51" font-size="12">kunde_email</text>
+<polygon points="1149.8,1240 1239.6,1265 1149.8,1290 1060,1265" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1106.9" y="1269.51" font-size="12">buchung_extra</text>
+<ellipse cx="1310" cy="1245" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1290.2" y="1249.51" font-size="12">anzahl</text>
+<ellipse cx="1310" cy="1285" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1293.5" y="1289.51" font-size="12">preis</text>
+<polygon points="340.2,940 390.4,965 340.2,990 290,965" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="317.1" y="969.51" font-size="12">einsatz</text>
+<ellipse cx="220" cy="965" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="196.9" y="969.51" font-size="12">stunden</text>
+<ellipse cx="1270" cy="1525" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="1263.4,1531.79 1276.6,1531.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1263.4" y="1529.51" font-size="12">id</text>
+<ellipse cx="1284.16" cy="1565" rx="54.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1247.86" y="1569.51" font-size="12">bezeichnung</text>
+<ellipse cx="1270" cy="1605" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1253.5" y="1609.51" font-size="12">preis</text>
+<ellipse cx="750" cy="1015" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="743.4,1021.79 756.6,1021.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="743.4" y="1019.51" font-size="12">id</text>
+<ellipse cx="570" cy="1015" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="546.5" y="1019.51" font-size="12">nummer</text>
+<ellipse cx="840" cy="985" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="823.5" y="989.51" font-size="12">preis</text>
+<ellipse cx="819.5" cy="895" rx="49.5" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="786.5" y="899.51" font-size="12">start_zeit</text>
+<ellipse cx="530.16" cy="925" rx="40.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="503.76" y="929.51" font-size="12">end_zeit</text>
+<ellipse cx="904.83" cy="1035" rx="44.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="0"/>
+<polyline points="949.66,1035 949.49,1036.31 948.98,1037.6 948.13,1038.88 946.96,1040.13 945.46,1041.34 943.66,1042.5 941.55,1043.6 939.17,1044.64 936.53,1045.61 933.65,1046.49 930.54,1047.29 927.25,1047.99 923.78,1048.59 920.16,1049.1 916.43,1049.49 912.62,1049.77 908.74,1049.94 904.83,1050 900.92,1049.94 897.05,1049.77 893.23,1049.49 889.5,1049.1 885.88,1048.59 882.42,1047.99 879.12,1047.29 876.01,1046.49 873.13,1045.61 870.49,1044.64 868.11,1043.6 866.01,1042.5 864.2,1041.34 862.7,1040.13 861.53,1038.88 860.68,1037.6 860.17,1036.31 860,1035 860.17,1033.69 860.68,1032.4 861.53,1031.12 862.7,1029.87 864.2,1028.66 866.01,1027.5 868.11,1026.4 870.49,1025.36 873.13,1024.39 876.01,1023.51 879.12,1022.71 882.42,1022.01 885.88,1021.41 889.5,1020.9 893.23,1020.51 897.05,1020.23 900.92,1020.06 904.83,1020 908.74,1020.06 912.62,1020.23 916.43,1020.51 920.16,1020.9 923.78,1021.41 927.25,1022.01 930.54,1022.71 933.65,1023.51 936.53,1024.39 939.17,1025.36 941.55,1026.4 943.66,1027.5 945.46,1028.66 946.96,1029.87 948.13,1031.12 948.98,1032.4 949.49,1033.69 949.66,1035" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="5 5"/>
+<text x="874.83" y="1039.51" font-size="12">dauer_min</text>
+<polygon points="790,710 830,735 790,760 750,735" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="780.1" y="739.51" font-size="12">hat</text>
+<polygon points="680,710 720,735 680,760 640,735" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="670.1" y="739.51" font-size="12">hat</text>
+<polygon points="453,780 556,805 453,830 350,805" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="403.5" y="809.51" font-size="12">start_flughafen</text>
+<polygon points="616.4,620 712.8,645 616.4,670 520,645" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="570.2" y="649.51" font-size="12">ziel_flughafen</text>
+<polygon points="593.4,1100 656.8,1125 593.4,1150 530,1125" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="563.7" y="1129.51" font-size="12">flug_crew</text>
+<ellipse cx="870" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="863.4,41.79 876.6,41.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="863.4" y="39.51" font-size="12">id</text>
+<ellipse cx="960" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="944" y="39.51" font-size="12">name</text>
+<ellipse cx="1050" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1026.9" y="39.51" font-size="12">adresse</text>
+<ellipse cx="1140" cy="35" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1116.9" y="39.51" font-size="12">telefon</text>
+<ellipse cx="1140" cy="95" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1123.5" y="99.51" font-size="12">email</text>
+<ellipse cx="140" cy="425" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="133.4,431.79 146.6,431.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="133.4" y="429.51" font-size="12">id</text>
+<ellipse cx="230" cy="425" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="214" y="429.51" font-size="12">name</text>
+<ellipse cx="320" cy="425" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="303.5" y="429.51" font-size="12">stadt</text>
+<ellipse cx="410" cy="425" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="396.8" y="429.51" font-size="12">land</text>
+<ellipse cx="1130" cy="445" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="1123.4,451.79 1136.6,451.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1123.4" y="449.51" font-size="12">id</text>
+<ellipse cx="1130" cy="495" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1110.2" y="499.51" font-size="12">modell</text>
+<ellipse cx="1130" cy="535" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1113.5" y="539.51" font-size="12">sitze</text>
+<ellipse cx="852.83" cy="495" rx="72.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="803.33" y="499.51" font-size="12">geschwindigkeit</text>
+<polygon points="1010,270 1050,295 1010,320 970,295" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1000.1" y="299.51" font-size="12">hat</text>
+<ellipse cx="630" cy="425" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="610.2,431.79 649.8,431.79" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="606.5" y="429.51" font-size="12">nummer</text>
+<ellipse cx="720.16" cy="425" rx="40.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="693.76" y="429.51" font-size="12">terminal</text>
+<polygon points="520,460 560,487.09 520,514.19 480,487.09" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polygon points="520,465.42 552,487.09 520,508.77 488,487.09" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="510.1" y="491.61" font-size="12">hat</text>
+<ellipse cx="1470" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="1463.4,901.79 1476.6,901.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1463.4" y="899.51" font-size="12">id</text>
+<ellipse cx="1560" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1536" y="899.51" font-size="12">vorname</text>
+<ellipse cx="1650.16" cy="895" rx="40.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1620.66" y="899.51" font-size="12">nachname</text>
+<ellipse cx="1750" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1726.9" y="899.51" font-size="12">adresse</text>
+<ellipse cx="1770" cy="985" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1753.5" y="989.51" font-size="12">email</text>
+<ellipse cx="1560" cy="1015" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1536.9" y="1019.51" font-size="12">telefon</text>
+<ellipse cx="1980" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="1973.4,901.79 1986.6,901.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1973.4" y="899.51" font-size="12">id</text>
+<ellipse cx="2070" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="2053.5" y="899.51" font-size="12">login</text>
+<ellipse cx="2183.5" cy="895" rx="63.5" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="2140.5" y="899.51" font-size="12">passwort_hash</text>
+<polygon points="1860,940 1900,965 1860,990 1820,965" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1850.1" y="969.51" font-size="12">hat</text>
+<ellipse cx="710" cy="1275" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="703.4,1281.79 716.6,1281.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="703.4" y="1279.51" font-size="12">id</text>
+<ellipse cx="750" cy="1315" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="734" y="1319.51" font-size="12">name</text>
+<polygon points="593.2,1440 676.4,1465 593.2,1490 510,1465" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="553.6" y="1469.51" font-size="12">vorgesetzter</text>
+<ellipse cx="460" cy="1135" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="453.4,1141.79 466.6,1141.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="453.4" y="1139.51" font-size="12">id</text>
+<ellipse cx="460" cy="1175" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="444" y="1179.51" font-size="12">name</text>
+<ellipse cx="460" cy="1215" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="440.2" y="1219.51" font-size="12">lizenz</text>
+<ellipse cx="60" cy="715" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="53.4,721.79 66.6,721.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="53.4" y="719.51" font-size="12">id</text>
+<ellipse cx="164.16" cy="715" rx="54.16" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="127.86" y="719.51" font-size="12">bezeichnung</text>
+<ellipse cx="1270" cy="85" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="1253.5,91.79 1286.5,91.79" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="1253.5" y="89.51" font-size="12">reihe</text>
+<ellipse cx="1364.83" cy="85" rx="44.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="1335.13,91.79 1394.53,91.79" fill="none" stroke="#000000" stroke-width="1" stroke-dasharray="3 3"/>
+<text x="1335.13" y="89.51" font-size="12">buchstabe</text>
+<ellipse cx="1460" cy="85" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1440.2" y="89.51" font-size="12">klasse</text>
+<polygon points="1120,270 1160,297.09 1120,324.19 1080,297.09" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polygon points="1120,275.42 1152,297.09 1120,318.77 1088,297.09" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1110.1" y="301.61" font-size="12">hat</text>
+<ellipse cx="1060" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<polyline points="1053.4,901.79 1066.6,901.79" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1053.4" y="899.51" font-size="12">id</text>
+<ellipse cx="1150" cy="895" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1130.2" y="899.51" font-size="12">status</text>
+<ellipse cx="1244.83" cy="895" rx="44.83" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1215.13" y="899.51" font-size="12">sitzplatz</text>
+<polygon points="940,940 980,965 940,990 900,965" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="930.1" y="969.51" font-size="12">hat</text>
+<polygon points="1360,940 1400,965 1360,990 1320,965" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1350.1" y="969.51" font-size="12">hat</text>
+<ellipse cx="1730" cy="1545" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1710.2" y="1549.51" font-size="12">meilen</text>
+<ellipse cx="1730" cy="1585" rx="40" ry="15" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1713.5" y="1589.51" font-size="12">stufe</text>
+<polygon points="1610,1240 1650,1265 1610,1290 1570,1265" fill="#ffffff" stroke="#000000" stroke-width="1"/>
+<text x="1600.1" y="1269.51" font-size="12">hat</text>
+<polyline points="2190,1315.09 2224.17,1304.9" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="2190,1340.07 2222.05,1346.53" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="2171.57,1350 2252.47,1401.26" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1833.38,1127.58 1636.66,980" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1668.92" y="997.11" font-size="12">[0,1]</text>
+<polyline points="1882.13,1161.67 2109.36,1310" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="2043.77" y="1306.5" font-size="12">[0,n]</text>
+<polyline points="1149.82,1240 1149.99,980" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1151.48" y="1003.46" font-size="12">[0,n]</text>
+<polyline points="1149.82,1290 1149.99,1540" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1115.47" y="1527.47" font-size="12">[0,m]</text>
+<polyline points="1211.8,1257.26 1272.05,1249.74" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1211.8,1272.74 1272.05,1280.26" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="388.96,964.28 630,960.74" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="567.77" y="984.86" font-size="12">[0,n]</text>
+<polyline points="340.18,989.99 340.02,1150" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="305.54" y="1137.44" font-size="12">[0,m]</text>
+<polyline points="321.52,949.3 143.81,800" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="175.64" y="819.43" font-size="12">[0,n]</text>
+<polyline points="290,965 260,965" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1200,1545.42 1238.43,1534.21" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1200,1561.86 1230.48,1563" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1200,1578.75 1241.72,1594.39" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="705.45,980 732.77,1001.46" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="640,980 594,1003" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="730,967.81 803.08,979.23" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="722.92,940 792.51,907.57" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="630,948.32 564.22,932.95" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="730,976.68 873.08,1024.41" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="804.38,718.99 992.04,510" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="977.61" y="545.05" font-size="12">[1,1]</text>
+<polyline points="780.64,754.15 689.78,940" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="713.37" y="913.85" font-size="12">[0,n]</text>
+<polyline points="698.18,721.36 740,690 740,590 692,510" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="710.86" y="531.56" font-size="12">[0,1]</text>
+<polyline points="680,760 680,940" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="684" y="863.45" font-size="12">[0,n]</text>
+<polyline points="440.27,783.09 281.62,510" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="255.5" y="542.8" font-size="12">[1,1]</text>
+<polyline points="480.01,823.44 650.71,940" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="535.65" y="901.81" font-size="12">[0,n]</text>
+<polyline points="581.03,629.17 314.7,510" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="327.59" y="508.88" font-size="12">[1,1]</text>
+<polyline points="621.2,668.76 675.96,940" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="629.12" y="904.65" font-size="12">[0,n]</text>
+<polyline points="604.27,1104.29 669.5,980" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="664.06" y="1011.98" font-size="12">[0,n]</text>
+<polyline points="592.89,1149.8 590.41,1270" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="556.29" y="1257.09" font-size="12">[0,m]</text>
+<polyline points="965.4,80 894.89,46.74" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="993.09,80 970.63,49.46" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1020.78,80 1040.54,49.57" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1048.48,80 1115.74,46.93" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1065.6,97.81 1100.2,96.51" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="230,470 164,437" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="257.69,470 238.99,439.62" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="285.38,470 308.91,439.41" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="313.08,470 384.87,436.67" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1060,471.25 1101.72,455.61" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1060,492.08 1090.24,493.34" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1060,508.75 1101.72,524.39" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="960,491.59 924.81,492.71" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1009.72,270.18 1008.03,120" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1009.73" y="143.25" font-size="12">[1,1]</text>
+<polyline points="1010,320 1010,470" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="975.5" y="457.45" font-size="12">[0,n]</text>
+<polyline points="664.62,470 641.09,439.41" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="692.36,470 711.13,439.62" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="480.67,487.55 320,489.42" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="349.29" y="476.34" font-size="12">[1,1]</text>
+<polyline points="558.99,485.8 630.04,487.09" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="558.92,489.8 629.96,491.09" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="590.54" y="512.13" font-size="12">[0,n]</text>
+<polyline points="1566.92,940 1495.13,906.67" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1594.62,940 1571.09,909.41" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1622.36,940 1641.13,909.62" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1653.08,940 1724.87,906.67" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1660,967.81 1733.08,979.23" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1591.82,980 1572.91,1000.8" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="2056.15,940 2001.43,907.66" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="2083.85,940 2074.59,909.9" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="2118.77,940 2163.07,909.2" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1821.24,964.22 1660,961" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1689.85" y="949.38" font-size="12">[1,1]</text>
+<polyline points="1898.66,964.16 2040,961.09" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="2001.24" y="985.03" font-size="12">[0,1]</text>
+<polyline points="640,1283.75 672.05,1279.74" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="640,1297.81 713.08,1309.23" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="592.75,1440.14 590.37,1310" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="594.98" y="1341.65" font-size="12">vorgesetzter</text>
+<text x="595.34" y="1361.07" font-size="12">[0,1]</text>
+<polyline points="585.01,1442.46 561.61,1378.05 583.55,1310" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="536.27" y="1339.15" font-size="12">[0,n]</text>
+<polyline points="390,1155.42 428.43,1144.21" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="390,1172.08 420.24,1173.34" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="390,1188.75 431.72,1204.39" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="101.54,760 73.08,729.17" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="133.59,760 154.15,729.74" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1332.31,130 1288.43,98.31" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1361.49,130 1363.72,100" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1390.77,130 1440.01,97.99" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1108.86,316.64 1021.4,470" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1046.86" y="446.43" font-size="12">[1,1]</text>
+<polyline points="1139.95,282.52 1326.32,168.29" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1142.04,285.93 1328.41,171.71" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1299.8" y="203.35" font-size="12">[0,n]</text>
+<polyline points="1122.31,940 1078.43,908.31" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1150,940 1150,910" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1179.18,940 1225.16,908.48" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="901.19,964.25 730,960.96" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="759.84" y="949.3" font-size="12">[1,1]</text>
+<polyline points="978.53,964.08 1100,961.19" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1061.26" y="985.18" font-size="12">[0,n]</text>
+<polyline points="1398.76,964.22 1560,961" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1521.22" y="984.9" font-size="12">[1,1]</text>
+<polyline points="1321.47,964.08 1200,961.19" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1206.6" y="949.19" font-size="12">[0,n]</text>
+<polyline points="1660,1553.75 1692.05,1549.74" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1660,1570.42 1695.03,1577.72" fill="none" stroke="#000000" stroke-width="1"/>
+<polyline points="1610,1240 1610,980" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1614" y="1017.45" font-size="12">[1,1]</text>
+<polyline points="1610,1290 1610,1540" fill="none" stroke="#000000" stroke-width="1"/>
+<text x="1575.5" y="1527.45" font-size="12">[0,1]</text>
 </svg>

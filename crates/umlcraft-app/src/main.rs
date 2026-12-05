@@ -98,6 +98,8 @@ actions!(
         ResetLabels,
         // Routes the selected lines, or all of the diagram, around the nodes.
         RouteLines,
+        // Tidies the selection, or all of the diagram: grid, rows and columns, gaps, overlaps.
+        Tidy,
         // Sequence diagrams: shows or hides the message numbers, numbers them 1, 2, 3 or 2.1.
         ToggleMessageNumbers,
         ToggleFlatNumbers,
@@ -206,8 +208,8 @@ pub struct ChangeRelationship {
     pub tool: EdgeTool,
 }
 
-/// Gives the generalizations to the general element of a generalization Astah's shared style,
-/// from the canvas's context menu.
+/// Gives the generalizations to the general element of a generalization Astah's shared style
+/// (or the realizations of a realization's supplier), from the canvas's context menu.
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = umlcraft, no_json)]
 pub struct SetSharedStyle {
@@ -367,6 +369,7 @@ fn main() {
             key(cx, "secondary-e", SetLineShape { shape: LineShape::RightAngle }, Some("Canvas")),
             key(cx, "secondary-shift-l", Arrange { direction: None }, Some("Canvas")),
             key(cx, "secondary-shift-r", RouteLines, Some("Canvas")),
+            key(cx, "secondary-shift-t", Tidy, Some("Canvas")),
             key(cx, "secondary-0", ResetZoom, None),
             key(cx, "secondary-=", ZoomIn, None),
             key(cx, "secondary--", ZoomOut, None),

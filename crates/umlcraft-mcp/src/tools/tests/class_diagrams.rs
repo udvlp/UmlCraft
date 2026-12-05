@@ -622,6 +622,81 @@ fn arranging_keeps_generalizations_chosen_separate() {
     assert_eq!(styles(&host), [SharedStyle::Separate; 2]);
 }
 
+/// Realizations of one interface share a tree as generalizations do; chosen separate, they
+/// stay so. An interface both extended and realized gets one tree at most, since both would
+/// leave it on one stem.
+#[test]
+fn arranging_shares_the_realizations_of_an_interface() {
+    use umlcraft_notation::scene::{self, ApproxMeasure, Preview};
+    let mut host = Headless::new();
+    let d = id(&run(&mut host, "get_document", json!({}))["diagrams"][0]["id"]);
+    let create = |host: &mut Headless, tool: &str, name: &str| {
+        run(host, "create_element", json!({ "diagram": d, "tool": tool, "name": name }))
+    };
+    let connect = |host: &mut Headless, tool: &str, from: &Value, to: &Value| {
+        let args = json!({ "diagram": d, "tool": tool,
+                           "source": from["element"], "target": to["element"] });
+        run(host, "connect", args)
+    };
+    let styles = |host: &Headless, lines: &[Value]| -> Vec<SharedStyle> {
+        let view = host.document().model().view(d.parse().unwrap()).unwrap();
+        let style =
+            |l: &Value| view.get(id(&l["presentation"]).parse().unwrap()).unwrap().style.shared;
+        lines.iter().map(style).collect()
+    };
+    let shape = create(&mut host, "interface", "Shape");
+    let classes: Vec<Value> =
+        ["Circle", "Square", "Triangle"].iter().map(|n| create(&mut host, "class", n)).collect();
+    let lines: Vec<Value> =
+        classes.iter().map(|c| connect(&mut host, "realization", c, &shape)).collect();
+    run(&mut host, "arrange_diagram", json!({ "diagram": d }));
+    assert_eq!(styles(&host, &lines), [SharedStyle::Vertical; 3]);
+    // One triangle under the interface's middle.
+    let scene = scene::build(
+        host.document().model(),
+        d.parse().unwrap(),
+        &Preview::default(),
+        &ApproxMeasure,
+    );
+    let interface = id(&shape["presentation"]);
+    let top = scene.nodes.iter().find(|n| n.id.to_string() == interface).unwrap().rect;
+    for line in &lines {
+        let edge = scene.edges.iter().find(|e| e.id.to_string() == id(&line["presentation"]));
+        let tip = *edge.unwrap().points.last().unwrap();
+        assert!((tip.x - top.center().x).abs() < 0.5, "{tip:?} {top:?}");
+    }
+    // The realizing classes stand in one row, so the tree needs no steps.
+    let rows: Vec<f32> = classes
+        .iter()
+        .map(|c| {
+            let p = id(&c["presentation"]);
+            scene.nodes.iter().find(|n| n.id.to_string() == p).unwrap().rect.center().y
+        })
+        .collect();
+    assert!(rows.iter().all(|y| (y - rows[0]).abs() < 0.5), "{rows:?}");
+    // Chosen separate, they stay so.
+    let args = json!({ "id": lines[0]["element"], "shared_style": "separate" });
+    run(&mut host, "update_element", args);
+    run(&mut host, "arrange_diagram", json!({ "diagram": d }));
+    assert_eq!(styles(&host, &lines), [SharedStyle::Separate; 3]);
+
+    // An interface both extended and realized.
+    let base = create(&mut host, "interface", "Base");
+    let subs: Vec<Value> =
+        ["Left", "Right"].iter().map(|n| create(&mut host, "interface", n)).collect();
+    let impls: Vec<Value> =
+        ["ImplA", "ImplB"].iter().map(|n| create(&mut host, "class", n)).collect();
+    let generalizations: Vec<Value> =
+        subs.iter().map(|s| connect(&mut host, "generalization", s, &base)).collect();
+    let realizations: Vec<Value> =
+        impls.iter().map(|c| connect(&mut host, "realization", c, &base)).collect();
+    run(&mut host, "arrange_diagram", json!({ "diagram": d }));
+    let (g, r) = (styles(&host, &generalizations), styles(&host, &realizations));
+    // The generalizations go first.
+    assert_eq!((g, r), (vec![SharedStyle::Vertical; 2], vec![SharedStyle::Separate; 2]));
+    host.document().model().check().unwrap();
+}
+
 #[test]
 fn association_classes_constraints_shared_generalizations_and_robustness_icons() {
     use umlcraft_model::SharedStyle;

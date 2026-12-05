@@ -181,6 +181,24 @@ pub(super) fn arrange_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
     Ok(Reply::json(json!({ "moved": moved.len() })))
 }
 
+pub(super) fn tidy_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
+    let (diagram, kind) = diagram_arg(host, args, "diagram")?;
+    if !tidy::can_tidy(kind) {
+        return Err(format!(
+            "a {} diagram lays itself out and cannot be tidied",
+            diagram_key(kind)
+        ));
+    }
+    let model = host.document().model();
+    let scope: Option<Vec<Id>> = ids_arg(args, "nodes")?
+        .map(|ids| ids.into_iter().map(|id| on_diagram(model, diagram, id)).collect())
+        .transpose()?;
+    let moved = change_measured(host, "tidy_diagram", |tx, measure| {
+        tidy::tidy(tx, diagram, scope.as_deref(), measure)
+    })?;
+    Ok(Reply::json(json!({ "moved": moved.len() })))
+}
+
 pub(super) fn route_lines(host: &mut dyn Host, args: &Value) -> Outcome {
     let (diagram, _) = diagram_arg(host, args, "diagram")?;
     let model = host.document().model();

@@ -41,7 +41,7 @@ pub struct FreeLabel {
 }
 
 /// Room between a label and the line it moves away from.
-const GAP: f32 = 4.0;
+pub(crate) const GAP: f32 = 4.0;
 /// Room a label keeps from nodes where it can.
 const NODE_ROOM: f32 = 3.0;
 /// Half the size of the square around each tip of a rhombus that labels keep out of.
@@ -60,6 +60,16 @@ const WIDER: [f32; 3] = [0.0, 16.0, 32.0];
 const LINE_COST: f32 = 1.0;
 const NODE_COST: f32 = 1.5;
 const LABEL_COST: f32 = 2.0;
+/// How far around a role or multiplicity other lines and fixed labels crowd it, and what that
+/// costs as a share of covering them: of the spots that cover nothing, it takes the free one,
+/// on the side of its line away from the lines of its neighbours, so that the labels of lines
+/// that meet a node side by side do not run into one another. A spot that covers something
+/// pays [`CROWD_MAX`], the most: a label never covers something to be clear of it.
+const CLEAR: f32 = 6.0;
+const CROWD_SHARE: f32 = 0.5;
+const CROWD_MAX: f32 = 10.0;
+/// The edge of the borders of nodes with others inside, among [`Obstacles`]' segments.
+const NO_EDGE: usize = usize::MAX;
 /// What moving costs: per spot further down the list, and per pixel away from Astah's spot.
 const RANK_COST: f32 = 0.6;
 const DISTANCE_COST: f32 = 0.03;
@@ -114,11 +124,20 @@ pub fn place(nodes: &[NodeShape], edges: &mut [EdgeShape], measure: &dyn TextMea
                 .filter(|r| r.intersects(&hull))
                 .collect();
             let block = &blocks[k];
+            let end = matches!(block.kind, LabelKind::Role { .. } | LabelKind::Multiplicity { .. });
             let score = |i: usize| {
                 let r = block.rect(i);
                 let moved = block.spots[i].distance(block.spots[0]);
-                nearby[k].cost(r)
-                    + overlaps(spaced(r), &others) * LABEL_COST
+                let covers = nearby[k].cost(r) + overlaps(spaced(r), &others) * LABEL_COST;
+                // Being clear only counts among spots that cover nothing: one that covers
+                // something pays as much as the most crowded.
+                let crowd = match () {
+                    _ if !end => 0.0,
+                    _ if covers > 0.0 => CROWD_MAX,
+                    _ => (nearby[k].crowd(r, block.edge) * CROWD_SHARE).min(CROWD_MAX),
+                };
+                covers
+                    + crowd
                     + i as f32 * RANK_COST
                     + moved * DISTANCE_COST
                     + block.penalty.get(i).copied().unwrap_or(0.0)
@@ -149,8 +168,9 @@ pub fn place(nodes: &[NodeShape], edges: &mut [EdgeShape], measure: &dyn TextMea
 /// A free label with the lines that move along, and the spots it may go to.
 struct Block {
     edge: usize,
-    /// Which of the edge's free labels.
+    /// Which of the edge's free labels, and which label of the line it is.
     free: usize,
+    kind: LabelKind,
     width: f32,
     height: f32,
     /// Where the lines' bounding box starts relative to the first line's top left corner:
@@ -214,6 +234,7 @@ impl Block {
         Self {
             edge: index,
             free: free_index,
+            kind: free.kind,
             width,
             height,
             offset,
@@ -403,9 +424,9 @@ impl Block {
         Rect::new(p.x + self.offset.x, p.y + self.offset.y, self.width, self.height)
     }
 
-    /// What the label covers wherever it goes.
+    /// What the label covers or crowds wherever it goes.
     fn hull(&self) -> Rect {
-        (1..self.spots.len()).fold(self.rect(0), |r, i| r.union(&self.rect(i))).inflate(1.0)
+        (1..self.spots.len()).fold(self.rect(0), |r, i| r.union(&self.rect(i))).inflate(CLEAR)
     }
 }
 
@@ -574,8 +595,9 @@ fn beside(p: Point, (nx, ny): (f32, f32), gap: f32, (w, h): (f32, f32)) -> Point
 struct Obstacles {
     /// Nodes (whose area counts).
     boxes: Vec<Rect>,
-    /// Lines and the borders of nodes with others inside (whose length inside counts).
-    segments: Vec<(Point, Point)>,
+    /// Lines and the borders of nodes with others inside (whose length inside counts), each
+    /// with the edge it belongs to ([`NO_EDGE`] for a border).
+    segments: Vec<(Point, Point, usize)>,
     /// Labels placed by hand and labels of sequence diagrams.
     labels: Vec<Rect>,
 }
@@ -595,7 +617,9 @@ impl Obstacles {
                     Point::new(r.right(), r.bottom()),
                     Point::new(r.x, r.bottom()),
                 ];
-                obstacles.segments.extend((0..4).map(|i| (corners[i], corners[(i + 1) % 4])));
+                obstacles
+                    .segments
+                    .extend((0..4).map(|i| (corners[i], corners[(i + 1) % 4], NO_EDGE)));
                 obstacles.boxes.extend(node.rows.iter().map(|row| row.rect));
             } else {
                 match node.figure.outline() {
@@ -620,9 +644,9 @@ impl Obstacles {
                 }
             }
         }
-        for edge in edges {
+        for (e, edge) in edges.iter().enumerate() {
             let path = edge.path();
-            obstacles.segments.extend(path.windows(2).map(|w| (w[0], w[1])));
+            obstacles.segments.extend(path.windows(2).map(|w| (w[0], w[1], e)));
             obstacles.boxes.extend(edge.qualifiers.iter().map(|(rect, _)| *rect));
             // Arrowheads, diamonds and crosses, with room so that a label does not touch them.
             obstacles.boxes.extend(end_marker_bounds(edge).into_iter().map(|r| r.inflate(2.0)));
@@ -643,7 +667,7 @@ impl Obstacles {
     /// Buckets of the boxes, segments and labels, for [`Obstacles::near`].
     fn index(&self) -> [Buckets; 3] {
         let segments: Vec<Rect> =
-            self.segments.iter().map(|&(a, b)| Rect::from_corners(a, b)).collect();
+            self.segments.iter().map(|&(a, b, _)| Rect::from_corners(a, b)).collect();
         [Buckets::new(&self.boxes), Buckets::new(&segments), Buckets::new(&self.labels)]
     }
 
@@ -660,7 +684,7 @@ impl Obstacles {
             segments: segments
                 .query(area)
                 .map(|i| self.segments[i])
-                .filter(|(a, b)| Rect::from_corners(*a, *b).intersects(&area))
+                .filter(|(a, b, _)| Rect::from_corners(*a, *b).intersects(&area))
                 .collect(),
             labels: labels
                 .query(area)
@@ -676,8 +700,23 @@ impl Obstacles {
         // A label keeps a little room from the nodes, so that it does not touch their outline.
         let boxes = overlaps(r.inflate(NODE_ROOM), &self.boxes);
         let r = r.inflate(1.0);
-        let lines: f32 = self.segments.iter().map(|&(a, b)| inside_length(r, a, b)).sum();
+        let lines: f32 = self.segments.iter().map(|&(a, b, _)| inside_length(r, a, b)).sum();
         boxes * NODE_COST + labels * LABEL_COST + lines * LINE_COST
+    }
+
+    /// How much the lines of edges other than `own` and the fixed labels crowd a label at `r`
+    /// without covering it: what of them lies within [`CLEAR`] around it, weighed as
+    /// [`Obstacles::cost`] weighs covering.
+    fn crowd(&self, r: Rect, own: usize) -> f32 {
+        let (near, on) = (r.inflate(CLEAR), r.inflate(1.0));
+        let lines: f32 = self
+            .segments
+            .iter()
+            .filter(|s| s.2 != own)
+            .map(|&(a, b, _)| inside_length(near, a, b) - inside_length(on, a, b))
+            .sum();
+        let labels = overlaps(near, &self.labels) - overlaps(spaced(r), &self.labels);
+        lines.max(0.0) * LINE_COST + labels.max(0.0) * LABEL_COST
     }
 }
 
@@ -862,7 +901,7 @@ pub(crate) fn overlap_area(a: Rect, b: Rect) -> f32 {
 }
 
 /// How long the part of the segment `a`–`b` inside `r` is.
-fn inside_length(r: Rect, a: Point, b: Point) -> f32 {
+pub(crate) fn inside_length(r: Rect, a: Point, b: Point) -> f32 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let (mut t0, mut t1) = (0.0f32, 1.0f32);
     for (p, q) in
@@ -947,6 +986,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_role_goes_to_the_side_of_its_line_away_from_a_line_close_by() {
+        let measure = crate::scene::ApproxMeasure;
+        let (top, bottom) =
+            (Rect::new(-60.0, -60.0, 200.0, 60.0), Rect::new(-60.0, 100.0, 200.0, 60.0));
+        // A line down from `top` to `bottom`, its role where Astah puts it: 27 above the end
+        // and 18 to the right.
+        let text = "- abc";
+        let width = label_width(text, &measure);
+        let mut edge = EdgeShape::new(
+            umlcraft_model::Id::generate(),
+            vec![Point::new(0.0, 0.0), Point::new(0.0, 100.0)],
+            [top, bottom],
+        );
+        let astah = Point::new(18.0 - width / 2.0, 73.0 - LABEL_HEIGHT / 2.0);
+        edge.labels.push(EdgeLabel::new(text.into(), astah, crate::scene::LabelAlign::Left));
+        let kind = LabelKind::Role { source: false };
+        edge.free_labels.push(FreeLabel { kind, index: 0, lines: 1, moved: false });
+        let mut alone = vec![edge.clone()];
+        place(&[], &mut alone, &measure);
+        assert_eq!(alone[0].labels[0].anchor, astah);
+        // Another line, from elsewhere, runs past the role close by on the right without
+        // touching it: the role goes to the free side, on the left.
+        let x = astah.x + width + GAP + 1.0;
+        let other = EdgeShape::new(
+            umlcraft_model::Id::generate(),
+            vec![Point::new(x, 0.0), Point::new(x, 200.0)],
+            [top, Rect::new(x - 20.0, 200.0, 40.0, 30.0)],
+        );
+        let mut both = vec![edge, other];
+        place(&[], &mut both, &measure);
+        let anchor = both[0].labels[0].anchor;
+        assert!(anchor.x + width < 0.0, "{anchor:?}");
     }
 
     #[test]

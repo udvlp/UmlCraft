@@ -26,7 +26,7 @@ pub use diagram::{
     Color, DiagramKind, EdgeLabels, LineShape, ParameterDirections, ParseColorError, Presentation,
     Regions, Shape, SharedStyle, Style, View,
 };
-pub use document::{Document, Mark, Tx};
+pub use document::{Changes, Document, Mark, Tx};
 pub use element::{
     ActivityEdgeProps, ActivityNodeKind, ActivityNodeProps, Aggregation, AssociationEnd,
     AssociationProps, AttributeProps, ClassifierProps, CombinedFragmentProps, CommentProps,

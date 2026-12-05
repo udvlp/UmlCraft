@@ -79,6 +79,7 @@ ribbon:
   wrap_in_fragment: Dans un fragment
   auto_arrange: Disposer automatiquement
   route_lines: Tracer les lignes
+  tidy: Ranger
   order: Ordre
   picture: Image
   message_numbers: Numéros
@@ -100,6 +101,7 @@ menu:
   delete: Supprimer du modèle
   remove_from_diagram: Retirer du diagramme
   select_all: Tout sélectionner
+  tidy: Ranger
   copy: Copier
   cut: Couper
   paste: Coller (comme copie)
@@ -789,6 +791,7 @@ export_dropped:
   connectorEndMultiplicity: Multiplicités des extrémités de connecteurs
   diagramFrame: Cadres des diagrammes de structure composite
   sharedGeneralization: Style partagé des généralisations (exportées comme lignes séparées)
+  sharedRealization: Style partagé des réalisations (exportées comme lignes séparées)
   socket: Demi-cercles des interfaces requises (Astah ne les dessine qu'aux ports)
   flowchart: Organigrammes (exportés comme diagrammes d'activité avec les mêmes symboles)
   communication: Diagrammes de communication (l’API d’Astah ne sait pas les dessiner)
@@ -858,6 +861,7 @@ edit:
   text: Modifier le texte
   arrange: Disposer automatiquement
   route_lines: Tracer les lignes
+  tidy: Ranger
   order: Changer l'ordre
   show_contents: Afficher le contenu dans le diagramme
   picture: Insérer une image

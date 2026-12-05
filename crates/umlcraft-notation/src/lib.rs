@@ -5,7 +5,8 @@
 //! - [`route`] runs edges as straight lines, at right angles or as curves (Astah's line styles);
 //!   [`autoroute`] routes them around the nodes and again after edits that put nodes in their way.
 //! - [`shared`] draws generalizations to one general element as a tree on a common line.
-//! - [`layout`] arranges diagrams in layers; [`er_layout`] arranges entity-relationship diagrams.
+//! - [`layout`] arranges diagrams in layers and, for class-like diagrams, by [`stress`];
+//!   [`er_layout`] arranges entity-relationship diagrams.
 //! - [`draw`] turns a scene's figures into drawing primitives; [`svg`] writes them as an image.
 //! - [`metrics`] and [`arial`] hold the measured widths of Astah's fonts.
 //! - [`sequence`] draws sequence diagrams from the geometry Astah stores;
@@ -43,14 +44,17 @@ pub mod metrics;
 pub mod mindmap;
 pub mod object;
 pub mod palette;
+pub mod quality;
 pub mod route;
 pub mod scene;
 pub mod sequence;
 pub mod sequence_edit;
 pub mod shared;
 pub mod state_edit;
+pub mod stress;
 pub mod svg;
 pub mod table;
+pub mod tidy;
 pub mod timing;
 pub mod trace;
 pub mod zorder;

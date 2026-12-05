@@ -1707,8 +1707,8 @@ struct Lines<'a> {
     measure: &'a dyn TextMeasure,
     listing: Option<ErListing>,
     reading: crate::er::CardinalityReading,
-    /// Where shared generalizations run together, per general element and style.
-    common_lines: HashMap<(Id, umlcraft_model::SharedStyle), f32>,
+    /// Where shared generalizations and realizations run together, per group.
+    common_lines: HashMap<crate::shared::Group, f32>,
     /// The rectangles lines are clipped at, by node.
     clips: HashMap<Id, Rect>,
     /// Interfaces drawn as circles, and those of them drawn as sockets.
@@ -1763,13 +1763,14 @@ impl Lines<'_> {
         {
             anchors = [Some(loop_anchor(source_rect, first)), Some(loop_anchor(source_rect, last))];
         }
-        // Shared generalizations run over their group's common line.
+        // Shared generalizations and realizations run over their group's common line.
         let dragged = matches!(&preview.route, Some((id, _)) if *id == p.id);
         if !p.style.shared.is_separate()
             && !dragged
-            && let Some((general, _)) = crate::shared::ends(model, view, p)
-            && let Some(&at) = common_lines.get(&(general, p.style.shared))
+            && let Some(group) = crate::shared::group(model, view, p)
+            && let Some(&at) = common_lines.get(&group)
         {
+            let general = group.0;
             let from = route::anchor_point(source_rect, anchors[0]);
             let to = route::anchor_point(target_rect, anchors[1]);
             points = if general == *target {
@@ -7602,6 +7603,115 @@ mod tests {
         // One triangle: both lines end at the same point under the general element's middle.
         assert!(tips[0].distance(tips[1]) < 0.01, "{tips:?}");
         assert!((tips[0].x - general_rect.center().x).abs() < 0.01);
+    }
+
+    /// Realizations of one interface share a tree like generalizations, dashed with one
+    /// triangle; a generalization to the same interface is a tree of its own.
+    #[test]
+    fn shared_realizations_meet_on_one_common_line() {
+        use crate::palette::{EdgeTool, NodeTool};
+        use umlcraft_model::SharedStyle;
+        let (mut doc, d, made) = class_diagram_with(&[
+            (NodeTool::Interface, "Shape", Point::new(200.0, 40.0)),
+            (NodeTool::Class, "Circle", Point::new(40.0, 300.0)),
+            (NodeTool::Class, "Square", Point::new(360.0, 300.0)),
+            (NodeTool::Interface, "Solid", Point::new(560.0, 200.0)),
+        ]);
+        let [(_, shape), (_, circle), (_, square), (_, solid)] = made[..] else { panic!() };
+        let (lines, extends) = doc
+            .edit("share", |tx| {
+                let a = crate::palette::connect(tx, d, EdgeTool::Realization, circle, shape)?;
+                let b = crate::palette::connect(tx, d, EdgeTool::Realization, square, shape)?;
+                let g = crate::palette::connect(tx, d, EdgeTool::Generalization, solid, shape)?;
+                crate::shared::set_style(tx, d, a, SharedStyle::Vertical)?;
+                Ok(([a, b], g))
+            })
+            .unwrap();
+        let view = doc.model().view(d).unwrap();
+        // The whole group took the style, the generalization did not.
+        for line in lines {
+            assert_eq!(view.get(line).unwrap().style.shared, SharedStyle::Vertical);
+        }
+        assert!(view.get(extends).unwrap().style.shared.is_separate());
+        let scene = build(doc.model(), d, &Preview::default(), &ApproxMeasure);
+        let shape_rect = scene.nodes.iter().find(|n| n.id == shape).unwrap().rect;
+        let mut tips = Vec::new();
+        for line in lines {
+            let edge = scene.edges.iter().find(|e| e.id == line).unwrap();
+            assert_eq!(edge.points.len(), 4, "{:?}", edge.points);
+            assert!((edge.points[1].y - edge.points[2].y).abs() < 0.01);
+            assert_eq!(edge.line, LineStyle::ShortDashed);
+            assert_eq!(edge.target_marker, EndMarker::HollowTriangle);
+            tips.push(*edge.points.last().unwrap());
+        }
+        assert!(tips[0].distance(tips[1]) < 0.01, "{tips:?}");
+        assert!((tips[0].x - shape_rect.center().x).abs() < 0.01);
+        // The generalization keeps its own straight line and triangle.
+        let edge = scene.edges.iter().find(|e| e.id == extends).unwrap();
+        assert_eq!(edge.points.len(), 2, "{:?}", edge.points);
+        assert!(tips.iter().all(|t| t.distance(edge.points[1]) > 1.0));
+        // A realization's style can be chosen from any of its lines; separate lines are
+        // straight again.
+        doc.edit("separate", |tx| crate::shared::set_style(tx, d, lines[1], SharedStyle::Separate))
+            .unwrap();
+        let scene = build(doc.model(), d, &Preview::default(), &ApproxMeasure);
+        for line in lines {
+            assert_eq!(scene.edges.iter().find(|e| e.id == line).unwrap().points.len(), 2);
+        }
+    }
+
+    /// A node carries one shared tree, and a circle none: sharing the realizations of an
+    /// interface makes its shared generalizations separate again (and back), and the
+    /// realizations of an interface drawn as a circle refuse the style.
+    #[test]
+    fn a_node_has_one_shared_tree_and_a_circle_none() {
+        use crate::palette::{EdgeTool, NodeTool, connect};
+        use crate::shared::set_style;
+        use umlcraft_model::SharedStyle;
+        let (mut doc, d, made) = class_diagram_with(&[
+            (NodeTool::Interface, "Shape", Point::new(300.0, 40.0)),
+            (NodeTool::Class, "Circle", Point::new(40.0, 300.0)),
+            (NodeTool::Class, "Square", Point::new(240.0, 300.0)),
+            (NodeTool::Interface, "Solid", Point::new(440.0, 300.0)),
+            (NodeTool::Interface, "Flat", Point::new(640.0, 300.0)),
+        ]);
+        let [(_, shape), (_, circle), (_, square), (_, solid), (_, flat)] = made[..] else {
+            panic!()
+        };
+        let (realizations, generalizations) = doc
+            .edit("connect", |tx| {
+                let a = connect(tx, d, EdgeTool::Realization, circle, shape)?;
+                let b = connect(tx, d, EdgeTool::Realization, square, shape)?;
+                let g = connect(tx, d, EdgeTool::Generalization, solid, shape)?;
+                let h = connect(tx, d, EdgeTool::Generalization, flat, shape)?;
+                set_style(tx, d, g, SharedStyle::Vertical)?;
+                Ok(([a, b], [g, h]))
+            })
+            .unwrap();
+        let styles = |doc: &umlcraft_model::Document, lines: [Id; 2]| {
+            let view = doc.model().view(d).unwrap();
+            lines.map(|l| view.get(l).unwrap().style.shared)
+        };
+        assert_eq!(styles(&doc, generalizations), [SharedStyle::Vertical; 2]);
+        doc.edit("share", |tx| set_style(tx, d, realizations[0], SharedStyle::Vertical)).unwrap();
+        assert_eq!(styles(&doc, realizations), [SharedStyle::Vertical; 2]);
+        assert_eq!(styles(&doc, generalizations), [SharedStyle::Separate; 2]);
+        doc.edit("share", |tx| set_style(tx, d, generalizations[1], SharedStyle::Horizontal))
+            .unwrap();
+        assert_eq!(styles(&doc, generalizations), [SharedStyle::Horizontal; 2]);
+        assert_eq!(styles(&doc, realizations), [SharedStyle::Separate; 2]);
+        // As a circle, the interface has no triangle for its realizations to share.
+        doc.edit("icon", |tx| tx.update_presentation(d, shape, |p| p.style.iconic = true)).unwrap();
+        let view = doc.model().view(d).unwrap();
+        assert!(!crate::shared::can_share(doc.model(), view, view.get(realizations[0]).unwrap()));
+        assert!(crate::shared::can_share(doc.model(), view, view.get(generalizations[0]).unwrap()));
+        let refused =
+            doc.edit("share", |tx| set_style(tx, d, realizations[0], SharedStyle::Vertical));
+        assert!(refused.is_err());
+        assert_eq!(styles(&doc, realizations), [SharedStyle::Separate; 2]);
+        // Separate is always allowed.
+        doc.edit("separate", |tx| set_style(tx, d, realizations[0], SharedStyle::Separate))
+            .unwrap();
     }
 
     /// GitHub issue #99: a name with a line break is drawn on two lines, one below the other,

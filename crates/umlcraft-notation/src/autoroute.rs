@@ -32,7 +32,7 @@ const SPACING: f32 = 8.0;
 /// The same for stretches that start or end at a port, where the lines' labels go.
 const PORT_SPACING: f32 = 20.0;
 /// What a bend costs, as a length.
-const BEND: f32 = 40.0;
+const BEND: f32 = 50.0;
 /// Extra cost per unit of length of a stretch that an earlier route already uses.
 const SHARED: f32 = 0.6;
 /// Extra cost per unit of length for running along a node's margin.
@@ -422,20 +422,96 @@ impl Grid {
         Point::new(self.xs[v % self.nx()], self.ys[v / self.nx()])
     }
 
-    /// The vertex one step from `v` in direction `d`, the boxes that step runs through and
-    /// what it costs extra per unit of length (through a text or along a line).
-    fn step(&self, v: usize, d: Dir) -> Option<(usize, &[u32], f32)> {
+    /// The step from vertex `v`, in column `i` and row `j`, in direction `d`; `None` at the
+    /// border of the grid.
+    fn step(&self, v: usize, (i, j): (usize, usize), d: Dir) -> Option<Step<'_>> {
         let (nx, ny) = (self.nx(), self.ys.len());
-        let (i, j) = (v % nx, v / nx);
-        let (w, set, text) = match d {
-            Dir::East if i + 1 < nx => (v + 1, self.east[v], self.text_east[v]),
-            Dir::West if i > 0 => (v - 1, self.east[v - 1], self.text_east[v - 1]),
-            Dir::South if j + 1 < ny => (v + nx, self.south[v], self.text_south[v]),
-            Dir::North if j > 0 => (v - nx, self.south[v - nx], self.text_south[v - nx]),
+        // The vertex reached, its column and row, and the stretch between (at its west or
+        // north end).
+        let (w, to, low) = match d {
+            Dir::East if i + 1 < nx => (v + 1, (i + 1, j), v),
+            Dir::West if i > 0 => (v - 1, (i - 1, j), v - 1),
+            Dir::South if j + 1 < ny => (v + nx, (i, j + 1), v),
+            Dir::North if j > 0 => (v - nx, (i, j - 1), v - nx),
             _ => return None,
         };
-        Some((w, self.sets.get(set), text))
+        let (set, text, stretch, length, hugs) = if d.horizontal() {
+            let length = (self.xs[to.0] - self.xs[i]).abs();
+            (self.east[low], self.text_east[low], 2 * low, length, self.hug_y[j])
+        } else {
+            let length = (self.ys[to.1] - self.ys[j]).abs();
+            (self.south[low], self.text_south[low], 2 * low + 1, length, self.hug_x[i])
+        };
+        Some(Step { to: w, at: to, through: self.sets.get(set), text, stretch, length, hugs })
     }
+
+    /// Passes to `add` each stretch ([`Grid::stretch`]) that the segment from `a` to `b`, which
+    /// may be slanted, crosses.
+    fn cross(&self, a: Point, b: Point, mut add: impl FnMut(usize)) {
+        let (nx, ny) = (self.nx(), self.ys.len());
+        // The grid lines strictly between two values, by index.
+        let between = |lines: &[f32], p: f32, q: f32| {
+            let (lo, hi) = (p.min(q), p.max(q));
+            lines.partition_point(|&v| v <= lo)..lines.partition_point(|&v| v < hi)
+        };
+        // Down each grid line the segment crosses, the stretch between the rows around it.
+        for i in between(&self.xs, a.x, b.x) {
+            let y = a.y + (self.xs[i] - a.x) * (b.y - a.y) / (b.x - a.x);
+            let j = self.ys.partition_point(|&v| v <= y);
+            if j > 0 && j < ny {
+                add(2 * ((j - 1) * nx + i) + 1);
+            }
+        }
+        // Across each grid line it crosses, the stretch between the columns around it.
+        for j in between(&self.ys, a.y, b.y) {
+            let x = a.x + (self.ys[j] - a.y) * (b.x - a.x) / (b.y - a.y);
+            let i = self.xs.partition_point(|&v| v <= x);
+            if i > 0 && i < nx {
+                add(2 * (j * nx + i - 1));
+            }
+        }
+    }
+
+    /// Passes to `add`, by [`Grid::stretch`], what running along each stretch through `r`
+    /// costs at `cost` per unit of length inside it.
+    fn mark(&self, r: Rect, cost: f32, mut add: impl FnMut(usize, f32)) {
+        let (nx, ny) = (self.nx(), self.ys.len());
+        // The grid lines from the last before `r` to the first after it.
+        let span = |lines: &[f32], from: f32, to: f32| {
+            let first = lines.partition_point(|&v| v < from).saturating_sub(1);
+            let last = lines.partition_point(|&v| v <= to).min(lines.len() - 1);
+            first..=last
+        };
+        for j in span(&self.ys, r.y, r.bottom()) {
+            for i in span(&self.xs, r.x, r.right()) {
+                let v = j * nx + i;
+                let a = self.point(v);
+                for w in [(i + 1 < nx).then(|| v + 1), (j + 1 < ny).then(|| v + nx)] {
+                    let Some(w) = w else { continue };
+                    let inside = crate::labels::inside_length(r, a, self.point(w));
+                    if inside > 0.0 {
+                        add(self.stretch(v, w), inside * cost);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One step of a route on the grid ([`Grid::step`]).
+struct Step<'a> {
+    /// The vertex it reaches, and that vertex's column and row.
+    to: usize,
+    at: (usize, usize),
+    /// The boxes it runs through.
+    through: &'a [u32],
+    /// What it costs extra per unit of length: through a text or along a line that stays.
+    text: f32,
+    /// The stretch it runs along ([`Grid::stretch`]), and its length.
+    stretch: usize,
+    length: f32,
+    /// Whether it runs along a node's margin.
+    hugs: bool,
 }
 
 /// Distinct lists of box indices, each built by adding boxes one by one to an earlier one:
@@ -469,20 +545,26 @@ impl BoxSets {
     }
 }
 
-/// An entry of the A* queue, cheapest first; ties go to the lower state, so that the result
-/// does not depend on the order things were pushed in.
+/// An entry of the A* queue, cheapest first. Of those with the same estimate the one that got
+/// furthest goes first (the most cost, the least left), which spares searching the many
+/// routes that cost the same; then the lower state, so that the result does not depend on the
+/// order things were pushed in.
 #[derive(Clone, Copy, PartialEq)]
 struct Entry {
     estimate: f32,
     cost: f32,
-    state: usize,
+    state: u32,
 }
 
 impl Eq for Entry {}
 
 impl Ord for Entry {
     fn cmp(&self, other: &Self) -> Ordering {
-        other.estimate.total_cmp(&self.estimate).then_with(|| other.state.cmp(&self.state))
+        other
+            .estimate
+            .total_cmp(&self.estimate)
+            .then_with(|| self.cost.total_cmp(&other.cost))
+            .then_with(|| other.state.cmp(&self.state))
     }
 }
 
@@ -499,6 +581,8 @@ pub(crate) struct Around<'a> {
     pub texts: &'a [Rect],
     /// Stretches of lines that stay as they are.
     pub lines: &'a [Rect],
+    /// Labels of lines that stay as they are.
+    pub labels: &'a [Rect],
     /// Lines from a box to itself, by box and waypoints.
     pub loops: &'a [(usize, Vec<Point>)],
     /// Where lines that stay as they are meet a box, by box and point on its border.
@@ -506,7 +590,13 @@ pub(crate) struct Around<'a> {
     /// Heights of compartment separators, by box: a line leaving a side there would read as the
     /// separator running on.
     pub dividers: &'a [(usize, f32)],
+    /// Segments of lines that stay as they are, slanted ones too: a route pays [`CROSSING`] for
+    /// crossing one.
+    pub crossed: &'a [(Point, Point)],
 }
+
+/// What a route pays for crossing a line that stays ([`Around::crossed`]).
+const CROSSING: f32 = 100.0;
 
 /// Routes `requests` around `boxes`. A route runs from the border of its source through its
 /// corners to the border of its target; consecutive points differ in x or in y only. `None`
@@ -515,15 +605,17 @@ pub(crate) struct Around<'a> {
 /// Routes keep off the texts and the loops of `around` where a way around them is not much longer, and off its lines where a way around
 /// them is not far longer. The ends of the loops count as ports already taken, as do its
 /// taken points; no line leaves or enters a box at the height of one of its dividers. `rooms`
-/// gives for each request the room its name label takes across its middle stretch (none where
-/// missing): lines spread apart at a port leave that much between them.
+/// gives for each request the labels beside its middle and end stretches (none where missing):
+/// lines spread apart at a port leave room for them between each other, and lines routed
+/// later keep off where the roles and multiplicities of those routed before may go
+/// ([`Rooms::zones`]), as off the labels of `around`.
 fn route_around(
     boxes: &[Rect],
     around: &Around<'_>,
     requests: &[Request],
-    rooms: &[f32],
+    rooms: &[Rooms],
 ) -> Vec<Option<Vec<Point>>> {
-    let Around { texts, lines, loops, taken, dividers } = *around;
+    let Around { texts, lines, labels, loops, taken, dividers, crossed } = *around;
     let mut ports: Ports = HashMap::new();
     // Grid lines beside the taken ports, where a line routed now can have its own: only on the
     // boxes lines are routed to now. Elsewhere they would only make the grid larger, by four
@@ -553,8 +645,13 @@ fn route_around(
         }
     }
     let grid = Grid::new(boxes, &texts, &beside, dividers, requests);
-    // How many earlier routes run along each stretch of the grid, by `Grid::stretch`.
-    let mut used: IndexMap<u32> = IndexMap::default();
+    let mut used = Used::new(&grid);
+    for &label in labels {
+        used.mark(&grid, label.inflate(TEXT_MARGIN), None);
+    }
+    for &(a, b) in crossed {
+        grid.cross(a, b, |stretch| used.labels[stretch] += CROSSING);
+    }
     let mut search = Search::default();
     let mut order: Vec<usize> = (0..requests.len()).collect();
     let span = |r: &Request| {
@@ -570,9 +667,13 @@ fn route_around(
             shortest(&grid, boxes, request, &used, &ports, dividers, &mut search)
         {
             for pair in vertices.windows(2) {
-                *used.entry(grid.stretch(pair[0], pair[1])).or_default() += 1;
+                used.lines[grid.stretch(pair[0], pair[1])] += 1;
             }
             let points = lengthen_ends(unjog(points, boxes, request), boxes, request, dividers);
+            for (end, zone) in rooms.get(i).map(|r| r.zones(&points)).unwrap_or_default() {
+                let b = if end == 0 { request.source } else { request.target };
+                used.mark(&grid, zone, Some(b));
+            }
             for (b, side, p) in [
                 (request.source, ends.0, points[0]),
                 (request.target, ends.1, points[points.len() - 1]),
@@ -586,7 +687,223 @@ fn route_around(
     uncross(&mut routes, &sides, boxes, requests, dividers, requests.len());
     nudge(&mut routes, &sides, boxes, requests, rooms, true);
     nudge(&mut routes, &sides, boxes, requests, rooms, false);
+    let soft: Vec<Rect> = texts.iter().map(|t| t.0).chain(labels.iter().copied()).collect();
+    let mut kept_ends: Vec<(usize, Point)> = taken.to_vec();
+    for (b, waypoints) in loops {
+        let ends = [waypoints.first(), waypoints.last()].into_iter().flatten();
+        kept_ends.extend(ends.map(|&p| (*b, leaving(boxes[*b], p).1)));
+    }
+    let keep = Keep { boxes, dividers, soft: &soft, ends: &kept_ends };
+    smooth(&mut routes, requests, &keep);
     routes
+}
+
+/// Longest jog [`smooth`] takes out of a route.
+const SMOOTH_JOG: f32 = 80.0;
+
+/// What [`smooth`] keeps routes clear of besides each other.
+struct Keep<'a> {
+    boxes: &'a [Rect],
+    /// Heights of compartment separators, by box.
+    dividers: &'a [(usize, f32)],
+    /// Texts, loops, lines and labels that stay: a route may not run through more of them.
+    soft: &'a [Rect],
+    /// Where lines that are not routed now meet a box, by box.
+    ends: &'a [(usize, Point)],
+}
+
+/// Takes jogs out of routes: where a short stretch between two bends joins two stretches that
+/// run on the same way, one of those moves across to the level of the other, which saves two
+/// bends. It keeps clear of the nodes (half the margin), crosses no more lines and runs beside
+/// no more of them (closer than their spacing) than before, nor through more texts or labels;
+/// a stretch into a node keeps its port on its side, clear of the corners, the compartment
+/// separators and the other lines' ports, and no shorter than [`END_STRETCH`] where it was
+/// longer. Spreading lines apart ([`nudge`]) and stepping aside for a label in the search
+/// leave such jogs.
+fn smooth(routes: &mut [Option<Vec<Point>>], requests: &[Request], keep: &Keep<'_>) {
+    for _ in 0..4 {
+        let mut changed = false;
+        for line in 0..routes.len() {
+            while let Some(points) =
+                routes[line].as_deref().and_then(|p| unjogged(p, line, routes, requests, keep))
+            {
+                routes[line] = Some(points);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
+/// `points`, the route of `line`, with its first jog that [`smooth`] can take out taken out.
+fn unjogged(
+    points: &[Point],
+    line: usize,
+    routes: &[Option<Vec<Point>>],
+    requests: &[Request],
+    keep: &Keep<'_>,
+) -> Option<Vec<Point>> {
+    let n = points.len();
+    if n < 4 {
+        return None;
+    }
+    for k in 1..n - 2 {
+        let (a, b) = (points[k], points[k + 1]);
+        // The jog runs across the stretches on either side of it, which lie at a level.
+        let vertical = (a.x - b.x).abs() < SAME;
+        let level = |p: Point| if vertical { p.y } else { p.x };
+        let along = |p: Point| if vertical { p.x } else { p.y };
+        if (level(a) - level(b)).abs() > SMOOTH_JOG {
+            continue;
+        }
+        let before = along(points[k]) - along(points[k - 1]);
+        let after = along(points[k + 2]) - along(points[k + 1]);
+        if before * after <= 0.0 {
+            continue;
+        }
+        // The shorter stretch moves first.
+        let mut tries = [(k - 1, level(b), before.abs()), (k + 1, level(a), after.abs())];
+        tries.sort_by(|x, y| x.2.total_cmp(&y.2));
+        for (first, to) in tries.map(|t| (t.0, t.1)) {
+            let mut moved = points.to_vec();
+            for p in [first, first + 1] {
+                if vertical {
+                    moved[p].y = to;
+                } else {
+                    moved[p].x = to;
+                }
+            }
+            if fits(points, &moved, first, k, line, routes, requests, keep) {
+                return Some(straighten(moved));
+            }
+        }
+    }
+    None
+}
+
+/// Whether `moved`, `points` with the stretch from point `first` to the next moved across onto
+/// the level of the stretch beyond the jog (stretch `jog`), is fit to replace them as the
+/// route of `line` ([`smooth`]).
+#[allow(clippy::too_many_arguments)]
+fn fits(
+    points: &[Point],
+    moved: &[Point],
+    first: usize,
+    jog: usize,
+    line: usize,
+    routes: &[Option<Vec<Point>>],
+    requests: &[Request],
+    keep: &Keep<'_>,
+) -> bool {
+    let n = points.len();
+    let request = requests[line];
+    let (source, target) = (keep.boxes[request.source], keep.boxes[request.target]);
+    // The stretches that change: the one moved and those on either side of it.
+    let window = first.saturating_sub(1)..(first + 2).min(n - 1);
+    let segments =
+        |p: &[Point]| -> Vec<(Point, Point)> { window.clone().map(|s| (p[s], p[s + 1])).collect() };
+    let (old, new) = (segments(points), segments(moved));
+    // The stretches beside the moved one keep their way, and those into a node their length
+    // up to the end stretch; the jog goes.
+    for s in window.clone().filter(|&s| s != first && s != jog) {
+        let way = |p: &[Point]| p[s + 1].x - p[s].x + p[s + 1].y - p[s].y;
+        let (was, now) = (way(points), way(moved));
+        let end = s == 0 || s + 2 == n;
+        if now * was < 0.0 || (end && (now.abs() < SAME || now.abs() < was.abs().min(END_STRETCH)))
+        {
+            return false;
+        }
+    }
+    // A port moved along its side stays on it, clear of the corners, the separators and the
+    // other ends there.
+    for (at, b, rect) in [(0, request.source, source), (n - 1, request.target, target)] {
+        let (p, q) = (points[at], moved[at]);
+        if p.distance(q) < SAME {
+            continue;
+        }
+        let side = on_side(rect, p).0;
+        let (lo, hi) = match side {
+            Side::Top | Side::Bottom => (rect.x, rect.right()),
+            Side::Left | Side::Right => (rect.y, rect.bottom()),
+        };
+        let place = side.along(q);
+        let divides = matches!(side, Side::Left | Side::Right)
+            && keep
+                .dividers
+                .iter()
+                .any(|&(d, y)| d == b && (place - y).abs() < DIVIDER_ROOM - SAME);
+        if place < lo + PORT_INSET || place > hi - PORT_INSET || divides {
+            return false;
+        }
+        let others = routes
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != line)
+            .filter_map(|(k, r)| Some((requests[k], r.as_deref()?)))
+            .flat_map(|(r, route)| [(r.source, route[0]), (r.target, route[route.len() - 1])])
+            .chain(keep.ends.iter().copied());
+        let crowded = others
+            .filter(|&(other, _)| other == b)
+            .any(|(_, e)| e.distance(q) < PORT_SPACING - SAME && e.distance(q) < e.distance(p));
+        if crowded {
+            return false;
+        }
+    }
+    // Clear of the nodes but those around an end; the own nodes are only touched at the ports.
+    let clear = keep.boxes.iter().enumerate().all(|(i, r)| {
+        let own = i == request.source || i == request.target;
+        if !own && (r.contains_rect(&source) || r.contains_rect(&target)) {
+            return true;
+        }
+        let r = if own { *r } else { r.inflate(MARGIN / 2.0 - 1.0) };
+        new.iter().all(|&(a, b)| !segment_hits(a, b, r))
+    });
+    if !clear {
+        return false;
+    }
+    // No more crossings, lines close alongside, texts or labels run through.
+    let count = |segments: &[(Point, Point)]| {
+        let mut crossings = 0;
+        let mut beside = 0;
+        for (k, route) in routes.iter().enumerate() {
+            let Some(route) = route.as_deref().filter(|_| k != line) else { continue };
+            for w in route.windows(2) {
+                for &(a, b) in segments {
+                    if segments_cross(a, b, w[0], w[1]) {
+                        crossings += 1;
+                    }
+                    if alongside(a, b, w[0], w[1]) {
+                        beside += 1;
+                    }
+                }
+            }
+        }
+        let through = keep
+            .soft
+            .iter()
+            .map(|r| segments.iter().filter(|&&(a, b)| segment_hits(a, b, *r)).count())
+            .sum::<usize>();
+        (crossings, beside, through)
+    };
+    let (was, now) = (count(&old), count(&new));
+    now.0 <= was.0 && now.1 <= was.1 && now.2 <= was.2
+}
+
+/// Whether the segments from `a` to `b` and from `c` to `d` run the same way closer than
+/// [`SPACING`] beside each other, along a common stretch.
+fn alongside(a: Point, b: Point, c: Point, d: Point) -> bool {
+    let horizontal = |p: Point, q: Point| (p.y - q.y).abs() < SAME && (p.x - q.x).abs() >= SAME;
+    let vertical = |p: Point, q: Point| (p.x - q.x).abs() < SAME && (p.y - q.y).abs() >= SAME;
+    let (level, from, to, other) = if horizontal(a, b) && horizontal(c, d) {
+        ((a.y - c.y).abs(), a.x.min(b.x), a.x.max(b.x), (c.x.min(d.x), c.x.max(d.x)))
+    } else if vertical(a, b) && vertical(c, d) {
+        ((a.x - c.x).abs(), a.y.min(b.y), a.y.max(b.y), (c.y.min(d.y), c.y.max(d.y)))
+    } else {
+        return false;
+    };
+    level < SPACING - SAME && from < other.1 - 1.0 && to > other.0 + 1.0
 }
 
 /// Two lines that leave one side of a node and cross where they part swap their ports when that
@@ -623,11 +940,24 @@ fn uncross(
             .sum()
     };
     let length = |p: &[Point]| p.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
+    let bounds = |p: &[Point]| {
+        p.iter().fold(Rect::from_corners(p[0], p[0]), |r, &q| r.union(&Rect::from_corners(q, q)))
+    };
+    let mut extents: Vec<Rect> = routes
+        .iter()
+        .map(|r| r.as_deref().filter(|p| !p.is_empty()).map_or(Rect::default(), bounds))
+        .collect();
+    // The later ends at the same side of the same node, for each end.
+    let mut at_side: HashMap<(usize, Side), Vec<usize>> = HashMap::new();
+    for (x, &(_, _, node, side)) in ends.iter().enumerate() {
+        at_side.entry((node, side)).or_default().push(x);
+    }
     for _ in 0..ends.len() {
         let mut swapped = false;
         for (x, &(i, i_far, node, side)) in ends.iter().enumerate() {
-            for &(j, j_far, other, other_side) in &ends[x + 1..] {
-                if i == j || node != other || side != other_side || i.min(j) >= movable {
+            for &y in at_side[&(node, side)].iter().filter(|&&y| y > x) {
+                let (j, j_far, ..) = ends[y];
+                if i == j || i.min(j) >= movable {
                     continue;
                 }
                 let (Some(ri), Some(rj)) = (&routes[i], &routes[j]) else { continue };
@@ -690,19 +1020,33 @@ fn uncross(
                 ) else {
                     continue;
                 };
+                // The crossings of the two lines with each other and with the other lines. Only
+                // the stretches up to the second bend move, so the others' crossings with the
+                // rest are the same either way and not counted; nor are lines whose bounds lie
+                // clear of the moving stretches.
+                let head = |p: &[Point]| p.len().min(3);
+                let (hi, hj, gi, gj) = (head(&pi), head(&pj), head(&qi), head(&qj));
+                let reach = bounds(&pi[..hi])
+                    .union(&bounds(&pj[..hj]))
+                    .union(&bounds(&qi[..gi]))
+                    .union(&bounds(&qj[..gj]))
+                    .inflate(1.0);
                 let others = |p: &[Point], q: &[Point]| -> usize {
                     crossings(p, q)
                         + routes
                             .iter()
+                            .zip(&extents)
                             .enumerate()
-                            .filter(|&(k, _)| k != i && k != j)
-                            .filter_map(|(_, r)| r.as_deref())
-                            .map(|r| crossings(p, r) + crossings(q, r))
+                            .filter(|&(k, (_, e))| k != i && k != j && e.intersects(&reach))
+                            .filter_map(|(_, (r, _))| r.as_deref())
+                            .map(|r| crossings(&p[..head(p)], r) + crossings(&q[..head(q)], r))
                             .sum::<usize>()
                 };
                 if others(&qi, &qj) < others(&pi, &pj)
                     && length(&qi) + length(&qj) <= length(&pi) + length(&pj) + SAME
                 {
+                    extents[i] = bounds(&qi);
+                    extents[j] = bounds(&qj);
                     routes[i] = Some(oriented(&qi, i_far));
                     routes[j] = Some(oriented(&qj, j_far));
                     swapped = true;
@@ -742,50 +1086,120 @@ fn on_side(r: Rect, p: Point) -> (Side, Point) {
     .expect("four sides")
 }
 
-/// Points grouped by the grid line they share (the exits through one side of a box lie on one),
-/// to find the distance to the nearest of them along x and y without looking at each.
-struct ExitRows {
-    /// Lines across holding two or more of the points: (y, the points' x, ascending).
-    rows: Vec<(f32, Vec<f32>)>,
-    /// Lines down holding the other points: (x, the points' y, ascending).
-    columns: Vec<(f32, Vec<f32>)>,
+/// The exits of a target by the side they lie on, to bound from below what is left of a
+/// route: the way to an exit, what entering there costs and the bends it takes at least to
+/// arrive heading into that side.
+struct Reach {
+    sides: Vec<ReachSide>,
 }
 
-impl ExitRows {
-    fn new(points: impl Iterator<Item = Point>) -> Self {
-        let points: Vec<Point> = points.collect();
-        let mut by_y: HashMap<u32, Vec<f32>> = HashMap::new();
-        for p in &points {
-            by_y.entry(p.y.to_bits()).or_default().push(p.x);
+/// The exits of one side for [`Reach`]: all lie on one line `MARGIN` outside the side.
+struct ReachSide {
+    side: Side,
+    /// The exits' coordinate across the side.
+    at: f32,
+    /// Their coordinates along it, ascending, each with the least of `cost - along` of it and
+    /// those before, and the least of `along + cost` of it and those after: the cheapest exit
+    /// on either side of a point is found by one binary search.
+    along: Vec<f32>,
+    before: Vec<f32>,
+    after: Vec<f32>,
+}
+
+impl ReachSide {
+    /// The least of the way along the side from `x` to an exit plus that exit's cost.
+    fn cheapest(&self, x: f32) -> f32 {
+        let i = self.along.partition_point(|&a| a <= x);
+        let left = if i > 0 { x + self.before[i - 1] } else { f32::INFINITY };
+        let right = if i < self.along.len() { self.after[i] - x } else { f32::INFINITY };
+        left.min(right)
+    }
+}
+
+impl Reach {
+    /// `exits`: the side, the point and what entering there costs.
+    fn new(exits: impl Iterator<Item = (Side, Point, f32)>) -> Self {
+        // By side: where it runs, then each exit's place along it and cost.
+        type Exits = (Side, f32, Vec<(f32, f32)>);
+        let mut by_side: Vec<Exits> = Vec::new();
+        for (side, p, cost) in exits {
+            let (at, along) = match side {
+                Side::Top | Side::Bottom => (p.y, p.x),
+                Side::Left | Side::Right => (p.x, p.y),
+            };
+            match by_side.iter_mut().find(|s| s.0 == side) {
+                Some(s) => s.2.push((along, cost)),
+                None => by_side.push((side, at, vec![(along, cost)])),
+            }
         }
-        let mut by_x: HashMap<u32, Vec<f32>> = HashMap::new();
-        for p in points.iter().filter(|p| by_y[&p.y.to_bits()].len() < 2) {
-            by_x.entry(p.x.to_bits()).or_default().push(p.y);
-        }
-        let sorted = |(at, mut values): (u32, Vec<f32>)| {
-            values.sort_by(f32::total_cmp);
-            (f32::from_bits(at), values)
-        };
-        Self {
-            rows: by_y.into_iter().filter(|(_, xs)| xs.len() >= 2).map(sorted).collect(),
-            columns: by_x.into_iter().map(sorted).collect(),
-        }
+        let sides = by_side
+            .into_iter()
+            .map(|(side, at, mut exits)| {
+                exits.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let along: Vec<f32> = exits.iter().map(|e| e.0).collect();
+                let before = exits
+                    .iter()
+                    .scan(f32::INFINITY, |least, &(a, c)| {
+                        *least = least.min(c - a);
+                        Some(*least)
+                    })
+                    .collect();
+                let mut after: Vec<f32> = exits
+                    .iter()
+                    .rev()
+                    .scan(f32::INFINITY, |least, &(a, c)| {
+                        *least = least.min(a + c);
+                        Some(*least)
+                    })
+                    .collect();
+                after.reverse();
+                ReachSide { side, at, along, before, after }
+            })
+            .collect();
+        Self { sides }
     }
 
-    /// The least distance along x plus along y from `p` to one of the points.
-    fn nearest(&self, p: Point) -> f32 {
-        let closest = |values: &[f32], v: f32| {
-            let i = values.partition_point(|&a| a < v);
-            [i.checked_sub(1), Some(i)]
-                .into_iter()
-                .flatten()
-                .filter_map(|k| values.get(k))
-                .map(|&a| (v - a).abs())
-                .fold(f32::INFINITY, f32::min)
-        };
-        let rows = self.rows.iter().map(|(y, xs)| closest(xs, p.x) + (p.y - y).abs());
-        let columns = self.columns.iter().map(|(x, ys)| (p.x - x).abs() + closest(ys, p.y));
-        rows.chain(columns).fold(f32::INFINITY, f32::min)
+    /// The least a route from `p`, arriving there heading `d`, still costs to an exit: its
+    /// length, the exit's cost and its bends, the one into the exit included. A route arrives
+    /// at an exit heading into its side, or bends there; one heading the other way bends
+    /// twice, as does one that has yet to come round to the outside of the side or across to
+    /// its exits.
+    fn least(&self, p: Point, d: Dir) -> f32 {
+        self.sides
+            .iter()
+            .map(|s| {
+                let (side, at) = (s.side, s.at);
+                let (lo, hi) = (s.along[0], s.along[s.along.len() - 1]);
+                let inward = side.outward().opposite();
+                let (across, along) = match side {
+                    Side::Top | Side::Bottom => (p.y, p.x),
+                    Side::Left | Side::Right => (p.x, p.y),
+                };
+                // On the outside of the exits' line, or on it.
+                let outside = match side {
+                    Side::Top | Side::Left => across <= at + SAME,
+                    Side::Bottom | Side::Right => across >= at - SAME,
+                };
+                let within = along >= lo - SAME && along <= hi + SAME;
+                let turns = match () {
+                    _ if d == inward => 0.0,
+                    _ if d == inward.opposite() => 2.0,
+                    _ => 1.0,
+                };
+                // Heading along the side, away from its exits: round, back and in.
+                let away = match d {
+                    Dir::East | Dir::South => along > hi + SAME,
+                    Dir::West | Dir::North => along < lo - SAME,
+                };
+                let bends = match () {
+                    _ if !outside => f32::max(turns, 2.0),
+                    _ if turns == 0.0 && !within => 2.0,
+                    _ if turns == 1.0 && away => 3.0,
+                    _ => turns,
+                };
+                (across - at).abs() + s.cheapest(along) + bends * BEND
+            })
+            .fold(f32::INFINITY, f32::min)
     }
 }
 
@@ -831,55 +1245,125 @@ impl std::hash::Hasher for IndexHasher {
 /// A map from grid indices: as large as what was stored, not as the grid.
 type IndexMap<V> = HashMap<usize, V, std::hash::BuildHasherDefault<IndexHasher>>;
 
-/// What the search for a route keeps of the states it reached, kept from one route to the
-/// next so that its room is reused.
+/// What the search for a state of the grid keeps: in which search it was last reached and
+/// whether it is a start there (`round`, the start in its top bit), its cheapest cost then and
+/// where from.
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    round: u32,
+    best: f32,
+    came: u32,
+}
+
+/// What the search for a route keeps of the states it reached, one slot per state of the
+/// grid, kept from one route to the next: a new search only counts up its round, so that
+/// the slots of earlier searches read as unreached without being cleared.
 #[derive(Default)]
 struct Search {
-    best: IndexMap<f32>,
-    came: IndexMap<usize>,
-    starts: IndexMap<()>,
+    slots: Vec<Slot>,
+    round: u32,
 }
 
 impl Search {
-    /// Starts a new search.
-    fn begin(&mut self) {
-        self.best.clear();
-        self.came.clear();
-        self.starts.clear();
+    /// No state came from another.
+    const NONE: u32 = u32::MAX;
+    /// The bit of [`Slot::round`] that marks a start.
+    const START: u32 = 1 << 31;
+
+    /// Starts a new search over `states` states.
+    fn begin(&mut self, states: usize) {
+        if self.slots.len() != states || self.round + 1 == Self::START {
+            self.slots = vec![Slot::default(); states];
+            self.round = 0;
+        }
+        self.round += 1;
+    }
+
+    fn slot(&self, state: usize) -> Option<&Slot> {
+        self.slots.get(state).filter(|s| s.round & !Self::START == self.round)
+    }
+
+    fn slot_mut(&mut self, state: usize) -> &mut Slot {
+        let round = self.round;
+        let slot = &mut self.slots[state];
+        if slot.round & !Self::START != round {
+            *slot = Slot { round, best: f32::INFINITY, came: Self::NONE };
+        }
+        slot
     }
 
     fn best(&self, state: usize) -> Option<f32> {
-        self.best.get(&state).copied()
+        self.slot(state).map(|s| s.best)
     }
 
     fn set_best(&mut self, state: usize, cost: f32) {
-        self.best.insert(state, cost);
+        self.slot_mut(state).best = cost;
     }
 
     fn came(&self, state: usize) -> Option<usize> {
-        self.came.get(&state).copied()
-    }
-
-    fn set_came(&mut self, state: usize, from: usize) {
-        self.came.insert(state, from);
+        self.slot(state).filter(|s| s.came != Self::NONE).map(|s| s.came as usize)
     }
 
     fn set_start(&mut self, state: usize) {
-        self.starts.insert(state, ());
+        self.slot_mut(state).round |= Self::START;
     }
 
     fn is_start(&self, state: usize) -> bool {
-        self.starts.contains_key(&state)
+        self.slot(state).is_some_and(|s| s.round & Self::START != 0)
     }
 }
 
-/// The cheapest route for `request`. `used` counts the routes along each stretch of the grid
-/// (by [`Grid::stretch`]).
+/// What earlier routes take of each stretch of the grid (by [`Grid::stretch`]), one entry
+/// per stretch: a lookup costs no more than reading it, as the search does for every step.
+struct Used {
+    /// How many routes run along it.
+    lines: Vec<u32>,
+    /// What running along it costs for labels that stay, where the end labels of earlier
+    /// routes go and for crossing lines that stay ([`CROSSING`]).
+    labels: Vec<f32>,
+    /// Of `labels`, what the end labels at each box cost ([`Rooms::zones`]): a route to or from
+    /// that box does not pay it, since the lines that meet a box side by side are spread so
+    /// that their labels fit between them ([`nudge`]).
+    ends: IndexMap<IndexMap<f32>>,
+}
+
+impl Used {
+    fn new(grid: &Grid) -> Self {
+        let stretches = 2 * grid.cells.len();
+        Self { lines: vec![0; stretches], labels: vec![0.0; stretches], ends: IndexMap::default() }
+    }
+
+    /// Adds what running through `zone` costs for labels, as the end labels at box `b` where
+    /// there is one.
+    fn mark(&mut self, grid: &Grid, zone: Rect, b: Option<usize>) {
+        let labels = &mut self.labels;
+        grid.mark(zone, THROUGH_LABEL, |stretch, cost| labels[stretch] += cost);
+        if let Some(b) = b {
+            let ends = self.ends.entry(b).or_default();
+            grid.mark(zone, THROUGH_LABEL, |stretch, cost| {
+                *ends.entry(stretch).or_default() += cost
+            });
+        }
+    }
+
+    /// What running along `stretch` costs for labels, on a route between the boxes whose end
+    /// labels `own` holds.
+    fn labels(&self, stretch: usize, own: &[&IndexMap<f32>]) -> f32 {
+        let all = self.labels[stretch];
+        if all <= 0.0 {
+            return 0.0;
+        }
+        let own: f32 = own.iter().map(|costs| costs.get(&stretch).copied().unwrap_or(0.0)).sum();
+        (all - own).max(0.0)
+    }
+}
+
+/// The cheapest route for `request`, around what earlier routes took (`used`).
 fn shortest(
     grid: &Grid,
     boxes: &[Rect],
     request: Request,
-    used: &IndexMap<u32>,
+    used: &Used,
     ports: &Ports,
     dividers: &[(usize, f32)],
     search: &mut Search,
@@ -929,15 +1413,16 @@ fn shortest(
     if exits.is_empty() {
         return if request.facing { anywhere(search) } else { None };
     }
-    // The exits at each vertex, and the exits by the grid line they lie on, to find the
-    // nearest without looking at all of them.
-    let mut exits_at: IndexMap<Vec<usize>> = IndexMap::default();
-    for (k, &(e, ..)) in exits.iter().enumerate() {
-        exits_at.entry(e).or_default().push(k);
-    }
-    let rows = ExitRows::new(exits.iter().map(|&(e, ..)| grid.point(e)));
-    let heuristic = |v: usize| rows.nearest(grid.point(v)) + MARGIN;
-    search.begin();
+    // The exits by their vertex, to find those at a vertex by a binary search; and by their
+    // side, for what is left of a route at least (the heuristic of the search).
+    let mut exits_at: Vec<(usize, usize)> =
+        exits.iter().enumerate().map(|(k, &(e, ..))| (e, k)).collect();
+    exits_at.sort_unstable();
+    let reach =
+        Reach::new(exits.iter().map(|&(e, side, _, cost)| (side, grid.point(e), cost + stub(e))));
+    let heuristic =
+        |(i, j): (usize, usize), d: Dir| reach.least(Point::new(grid.xs[i], grid.ys[j]), d);
+    search.begin(goal);
     // The goal states, one per exit.
     let mut done_best: Vec<Option<f32>> = vec![None; exits.len()];
     let mut done_came: Vec<usize> = vec![0; exits.len()];
@@ -958,11 +1443,20 @@ fn shortest(
             search.set_best(state, cost);
             search.set_start(state);
             starts.insert(state, (side, port));
-            queue.push(Entry { estimate: cost + heuristic(v), cost, state });
+            let at = (v % grid.nx(), v / grid.nx());
+            queue.push(Entry {
+                estimate: cost + heuristic(at, side.outward()),
+                cost,
+                state: state as u32,
+            });
         }
     }
+    // The end labels at the line's own boxes, which it does not pay for.
+    let own: Vec<&IndexMap<f32>> =
+        [request.source, request.target].iter().filter_map(|b| used.ends.get(b)).collect();
     let mut finish = None;
     while let Some(Entry { cost, state, .. }) = queue.pop() {
+        let state = state as usize;
         if state >= goal {
             finish = Some(state - goal);
             break;
@@ -971,7 +1465,11 @@ fn shortest(
             continue;
         }
         let (v, arrived) = (state / 4, Dir::ALL[state % 4]);
-        for &k in exits_at.get(&v).map_or(&[][..], Vec::as_slice) {
+        let (i, j) = (v % grid.nx(), v / grid.nx());
+        // Turning right after leaving the source.
+        let short_start = request.markers[0] && search.is_start(state);
+        let first = exits_at.partition_point(|&(e, _)| e < v);
+        for &(_, k) in exits_at[first..].iter().take_while(|&&(e, _)| e == v) {
             let (e, side, _, off) = exits[k];
             let inward = side.outward().opposite();
             let bend = match () {
@@ -983,25 +1481,25 @@ fn shortest(
             if done_best[k].is_none_or(|b| total < b) {
                 done_best[k] = Some(total);
                 done_came[k] = state;
-                queue.push(Entry { estimate: total, cost: total, state: goal + k });
+                queue.push(Entry { estimate: total, cost: total, state: (goal + k) as u32 });
             }
         }
         for d in Dir::ALL {
             if d == arrived.opposite() {
                 continue;
             }
-            let Some((w, through, text)) = grid.step(v, d) else { continue };
+            let Some(Step { to: w, at, through, text, stretch, length, hugs }) =
+                grid.step(v, (i, j), d)
+            else {
+                continue;
+            };
             if blocked(through) || blocked(grid.cell(w)) {
                 continue;
             }
-            let (a, b) = (grid.point(v), grid.point(w));
-            let length = (a.x - b.x).abs() + (a.y - b.y).abs();
-            let hugs =
-                if d.horizontal() { grid.hug_y[v / grid.nx()] } else { grid.hug_x[v % grid.nx()] };
-            let shared = used.get(&grid.stretch(v, w)).copied().unwrap_or(0) as f32;
-            // Turning right after leaving the source.
-            let short_start = request.markers[0] && search.is_start(state);
+            let shared = used.lines[stretch] as f32;
+            let labels = used.labels(stretch, &own);
             let step = length * (1.0 + if hugs { HUG } else { 0.0 } + SHARED * shared + text)
+                + labels
                 + match () {
                     _ if d == arrived => 0.0,
                     _ if short_start => BEND + SHORT_END,
@@ -1009,10 +1507,14 @@ fn shortest(
                 };
             let next = w * 4 + d.index();
             let total = cost + step;
-            if search.best(next).is_none_or(|b| total < b - 1e-3) {
-                search.set_best(next, total);
-                search.set_came(next, state);
-                queue.push(Entry { estimate: total + heuristic(w), cost: total, state: next });
+            let slot = search.slot_mut(next);
+            if total < slot.best - 1e-3 {
+                (slot.best, slot.came) = (total, state as u32);
+                queue.push(Entry {
+                    estimate: total + heuristic(at, d),
+                    cost: total,
+                    state: next as u32,
+                });
             }
         }
     }
@@ -1186,8 +1688,8 @@ fn straighten(points: Vec<Point>) -> Vec<Point> {
 }
 
 /// A stretch of a route: segment `k` of route `line`, at `level` (its y if horizontal, its x
-/// if vertical) from `from` to `to` along it, and the room its line's label takes across it
-/// (none but on the middle stretch).
+/// if vertical) from `from` to `to` along it, and the room its line's labels take across it
+/// ([`Rooms::across`]).
 #[derive(Clone, Copy, Debug)]
 struct Segment {
     line: usize,
@@ -1204,7 +1706,7 @@ fn nudge(
     sides: &[Option<(Side, Side)>],
     boxes: &[Rect],
     requests: &[Request],
-    rooms: &[f32],
+    rooms: &[Rooms],
     horizontal: bool,
 ) {
     // Along and across the segments.
@@ -1217,8 +1719,7 @@ fn nudge(
             let (a, b) = (points[k], points[k + 1]);
             if (across(a) - across(b)).abs() < SAME && (along(a) - along(b)).abs() >= SAME {
                 let (from, to) = (along(a).min(along(b)), along(a).max(along(b)));
-                let middle = k + 1 == points.len() / 2;
-                let room = if middle { rooms.get(line).copied().unwrap_or(0.0) } else { 0.0 };
+                let room = rooms.get(line).map_or(0.0, |r| r.across(k, points.len(), horizontal));
                 segments.push(Segment { line, k, level: across(a), from, to, room });
             }
         }
@@ -1231,18 +1732,70 @@ fn nudge(
         let along_side = |side: Side| matches!(side, Side::Left | Side::Right) == horizontal;
         (s.k == 0 && along_side(left)) || (s.k + 2 == points.len() && along_side(entered))
     };
-    segments.sort_by(|a, b| a.level.total_cmp(&b.level).then(a.from.total_cmp(&b.from)));
-    // Segments closer than their spacing to one of a group along a common stretch join it; at
-    // ports the spacing is wider, so that the labels at the ends fit between the lines. Only a
-    // stretch beside one of the group counts, not one that merely lies within the group's
-    // reach: the stretches of one line that meet at a bend are not side by side.
+    let ports: Vec<bool> = segments.iter().map(at_port).collect();
+    let mut segments: Vec<(Segment, bool)> = segments.into_iter().zip(ports).collect();
+    segments.sort_by(|a, b| a.0.level.total_cmp(&b.0.level).then(a.0.from.total_cmp(&b.0.from)));
+    for (mut group, ports) in nudge_groups(&segments, true) {
+        let spacing = if ports { PORT_SPACING } else { SPACING };
+        let at = nudge_levels(routes, sides, boxes, requests, &mut group, ports, horizontal, true);
+        // Where the bounds squeeze lines of the wider group closer than the plain spacing, they
+        // are spread as if they had no labels: by the plain spacing, in the groups that
+        // spacing makes. (A label beside them may still go to the other side of its line.)
+        let roomy = ports && group.iter().any(|s| s.room > spacing);
+        let mut levels = at.clone();
+        levels.sort_by(f32::total_cmp);
+        let closest = levels.windows(2).map(|w| w[1] - w[0]).fold(f32::INFINITY, f32::min);
+        let placed = if !roomy || closest >= SPACING - SAME {
+            vec![(group, at)]
+        } else {
+            let members: HashSet<(usize, usize)> = group.iter().map(|s| (s.line, s.k)).collect();
+            let plain: Vec<(Segment, bool)> = segments
+                .iter()
+                .filter(|(s, _)| members.contains(&(s.line, s.k)))
+                .copied()
+                .collect();
+            nudge_groups(&plain, false)
+                .into_iter()
+                .map(|(mut group, ports)| {
+                    let at = nudge_levels(
+                        routes, sides, boxes, requests, &mut group, ports, horizontal, false,
+                    );
+                    (group, at)
+                })
+                .collect()
+        };
+        for (group, at) in placed {
+            for (s, target) in group.iter().zip(at) {
+                let points = routes[s.line].as_mut().expect("grouped routes exist");
+                for p in [s.k, s.k + 1] {
+                    if horizontal {
+                        points[p].y = target;
+                    } else {
+                        points[p].x = target;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The groups of `segments` (each with whether it is at a port, sorted by level) that
+/// [`nudge`] spreads apart, each with whether one of it is at a port. Segments closer than
+/// their spacing to one of a group along a common stretch join it; at ports the spacing is
+/// wider, so that the labels at the ends fit between the lines, and with `roomy` wider still
+/// where the labels beside them need more ([`Rooms`]). Only a stretch beside one of the group
+/// counts, not one that merely lies within the group's reach: the stretches of one line that
+/// meet at a bend are not side by side.
+fn nudge_groups(segments: &[(Segment, bool)], roomy: bool) -> Vec<(Vec<Segment>, bool)> {
     let mut groups: Vec<(Vec<Segment>, bool)> = Vec::new();
-    for s in segments {
-        let port = at_port(&s);
+    for &(s, port) in segments {
         let close = |(group, ports): &(Vec<Segment>, bool)| {
             group.iter().any(|g| {
-                let gap =
-                    if port && *ports { PORT_SPACING.max(s.room).max(g.room) } else { SPACING };
+                let gap = match () {
+                    _ if !(port && *ports) => SPACING,
+                    _ if roomy => PORT_SPACING.max(s.room).max(g.room),
+                    _ => PORT_SPACING,
+                };
                 s.level - g.level < gap - SAME && s.from < g.to - 1.0 && s.to > g.from + 1.0
             })
         };
@@ -1254,147 +1807,252 @@ fn nudge(
             None => groups.push((vec![s], port)),
         }
     }
-    for (mut group, ports) in groups.into_iter().filter(|g| g.0.len() > 1) {
-        // Lines that turn toward lower levels at their ends go first, so that they do not
-        // cross the others where they leave the shared stretch.
-        let turn = |s: &Segment| {
-            let points = routes[s.line].as_ref().expect("grouped routes exist");
-            let mut sum = 0.0;
-            if s.k > 0 {
-                sum += (across(points[s.k - 1]) - s.level).signum();
-            }
-            if s.k + 2 < points.len() {
-                sum += (across(points[s.k + 2]) - s.level).signum();
-            }
-            sum
-        };
-        group.sort_by(|a, b| {
-            turn(a).total_cmp(&turn(b)).then(a.level.total_cmp(&b.level)).then(a.line.cmp(&b.line))
-        });
-        let level = group.iter().map(|s| s.level).sum::<f32>() / group.len() as f32;
-        // The free space on either side: up to the nearest box that a stretch passes, on the
-        // side of the stretches that pass it.
-        let (mut low, mut high) = (f32::NEG_INFINITY, f32::INFINITY);
-        for r in boxes {
-            let (r_from, r_to) = if horizontal { (r.x, r.right()) } else { (r.y, r.bottom()) };
-            let (r_low, r_high) = if horizontal { (r.y, r.bottom()) } else { (r.x, r.right()) };
-            let passing: Vec<f32> = group
-                .iter()
-                .filter(|s| r_to > s.from + SAME && r_from < s.to - SAME)
-                .map(|s| s.level)
-                .collect();
-            if passing.is_empty() {
-                continue;
-            }
-            if passing.iter().all(|&l| r_high <= l + SAME) {
-                low = low.max(r_high + MARGIN / 2.0);
-            } else if passing.iter().all(|&l| r_low >= l - SAME) {
-                high = high.min(r_low - MARGIN / 2.0);
-            }
-        }
-        // At ports, a label on its line's middle stretch needs its room between the lines.
-        let mut gaps: Vec<f32> = group
-            .windows(2)
-            .map(|w| if ports { PORT_SPACING.max(w[0].room).max(w[1].room) } else { SPACING })
-            .collect();
-        let total: f32 = gaps.iter().sum();
-        let mut start = level - total / 2.0;
-        if high - low >= total {
-            start = start.clamp(low, high - total);
-        } else if high > low {
-            let scale = (high - low) / total;
-            gaps.iter_mut().for_each(|g| *g *= scale);
-            start = low;
-        }
-        let offsets: Vec<f32> = std::iter::once(0.0)
-            .chain(gaps.iter().scan(0.0, |at, g| {
-                *at += g;
-                Some(*at)
-            }))
-            .collect();
-        // A stretch that starts or ends at a port moves the port along its side, so it stays
-        // within that side.
-        let bounds: Vec<(f32, f32)> = group
-            .iter()
-            .map(|s| {
-                // Clear of the boxes it passes, on the side it passes them.
-                let (mut lo, mut hi) = (f32::NEG_INFINITY, f32::INFINITY);
-                for r in boxes {
-                    let (r_from, r_to) =
-                        if horizontal { (r.x, r.right()) } else { (r.y, r.bottom()) };
-                    let (r_low, r_high) =
-                        if horizontal { (r.y, r.bottom()) } else { (r.x, r.right()) };
-                    if r_to <= s.from + SAME || r_from >= s.to - SAME {
-                        continue;
-                    }
-                    if r_high <= s.level + SAME {
-                        lo = lo.max(r_high + MARGIN / 2.0);
-                    } else if r_low >= s.level - SAME {
-                        hi = hi.min(r_low - MARGIN / 2.0);
-                    }
-                }
-                let Some((left, entered)) = sides[s.line] else { return (lo, hi) };
-                let request = requests[s.line];
-                let last = routes[s.line].as_ref().map_or(0, |p| p.len().saturating_sub(2));
-                for (at_end, side, rect) in [
-                    (s.k == 0, left, boxes[request.source]),
-                    (s.k == last, entered, boxes[request.target]),
-                ] {
-                    if at_end && matches!(side, Side::Left | Side::Right) == horizontal {
-                        let (a, b) = if horizontal {
-                            (rect.y, rect.bottom())
-                        } else {
-                            (rect.x, rect.right())
-                        };
-                        // Sides too short for the inset, like a fork's, keep the port in the
-                        // middle.
-                        let (a, b) = if b - a > 2.0 * PORT_INSET {
-                            (a + PORT_INSET, b - PORT_INSET)
-                        } else {
-                            ((a + b) / 2.0, (a + b) / 2.0)
-                        };
-                        (lo, hi) = (lo.max(a), hi.min(b));
-                    }
-                }
-                if lo > hi { ((lo + hi) / 2.0, (lo + hi) / 2.0) } else { (lo, hi) }
-            })
-            .collect();
-        // Each as close to its place as the others' spacing and its bounds allow: pushed down
-        // past the one before, then up below the one after.
-        let mut at: Vec<f32> = offsets.iter().map(|o| start + o).collect();
-        for i in 0..at.len() {
-            let after = if i > 0 { at[i - 1] + gaps[i - 1] } else { f32::NEG_INFINITY };
-            at[i] = at[i].max(bounds[i].0).max(after);
-        }
-        for i in (0..at.len()).rev() {
-            let before = if i + 1 < at.len() { at[i + 1] - gaps[i] } else { f32::INFINITY };
-            at[i] = at[i].min(bounds[i].1).min(before).clamp(bounds[i].0, bounds[i].1);
-        }
-        for (i, s) in group.iter().enumerate() {
-            let target = at[i];
-            let points = routes[s.line].as_mut().expect("grouped routes exist");
-            for p in [s.k, s.k + 1] {
-                if horizontal {
-                    points[p].y = target;
-                } else {
-                    points[p].x = target;
-                }
-            }
-        }
-    }
+    groups.retain(|g| g.0.len() > 1);
+    groups
 }
 
-/// The room a transition's label takes across its line where it stands beside it, with the
-/// distance it keeps from its own line (4) and, further, from the next (10), so that it reads
-/// as its own line's: `trigger [guard] / effect`, the guard and effect on a second row when
-/// there is a trigger (as [`crate::scene`] draws it). Lines of other kinds take none here.
-fn label_room(kind: &ElementKind) -> f32 {
-    let ElementKind::Transition(t) = kind else { return 0.0 };
-    if t.label().trim().is_empty() {
-        return 0.0;
+/// The levels [`nudge`] gives the segments of `group` (`ports` if one of them is at a port),
+/// in the order it sorts them into: apart by the spacing, at ports with `roomy` by the room
+/// their labels need, within the free space around them and the bounds of each.
+#[allow(clippy::too_many_arguments)]
+fn nudge_levels(
+    routes: &[Option<Vec<Point>>],
+    sides: &[Option<(Side, Side)>],
+    boxes: &[Rect],
+    requests: &[Request],
+    group: &mut [Segment],
+    ports: bool,
+    horizontal: bool,
+    roomy: bool,
+) -> Vec<f32> {
+    let across = |p: Point| if horizontal { p.y } else { p.x };
+    // Lines that turn toward lower levels at their ends go first, so that they do not
+    // cross the others where they leave the shared stretch.
+    let turn = |s: &Segment| {
+        let points = routes[s.line].as_ref().expect("grouped routes exist");
+        let mut sum = 0.0;
+        if s.k > 0 {
+            sum += (across(points[s.k - 1]) - s.level).signum();
+        }
+        if s.k + 2 < points.len() {
+            sum += (across(points[s.k + 2]) - s.level).signum();
+        }
+        sum
+    };
+    group.sort_by(|a, b| {
+        turn(a).total_cmp(&turn(b)).then(a.level.total_cmp(&b.level)).then(a.line.cmp(&b.line))
+    });
+    let level = group.iter().map(|s| s.level).sum::<f32>() / group.len() as f32;
+    // The free space on either side: up to the nearest box that a stretch passes, on the
+    // side of the stretches that pass it.
+    let (mut low, mut high) = (f32::NEG_INFINITY, f32::INFINITY);
+    for r in boxes {
+        let (r_from, r_to) = if horizontal { (r.x, r.right()) } else { (r.y, r.bottom()) };
+        let (r_low, r_high) = if horizontal { (r.y, r.bottom()) } else { (r.x, r.right()) };
+        let passing: Vec<f32> = group
+            .iter()
+            .filter(|s| r_to > s.from + SAME && r_from < s.to - SAME)
+            .map(|s| s.level)
+            .collect();
+        if passing.is_empty() {
+            continue;
+        }
+        if passing.iter().all(|&l| r_high <= l + SAME) {
+            low = low.max(r_high + MARGIN / 2.0);
+        } else if passing.iter().all(|&l| r_low >= l - SAME) {
+            high = high.min(r_low - MARGIN / 2.0);
+        }
     }
-    let rows = if t.trigger.trim().is_empty() || t.guard.trim().is_empty() { 1.0 } else { 2.0 };
-    rows * crate::scene::LABEL_HEIGHT + 14.0
+    // At ports, the labels beside the lines need their room between them.
+    let mut gaps: Vec<f32> = group
+        .windows(2)
+        .map(|w| match () {
+            _ if !ports => SPACING,
+            _ if roomy => PORT_SPACING.max(w[0].room).max(w[1].room),
+            _ => PORT_SPACING,
+        })
+        .collect();
+    let total: f32 = gaps.iter().sum();
+    let mut start = level - total / 2.0;
+    if high - low >= total {
+        start = start.clamp(low, high - total);
+    } else if high > low {
+        let scale = (high - low) / total;
+        gaps.iter_mut().for_each(|g| *g *= scale);
+        start = low;
+    }
+    let offsets: Vec<f32> = std::iter::once(0.0)
+        .chain(gaps.iter().scan(0.0, |at, g| {
+            *at += g;
+            Some(*at)
+        }))
+        .collect();
+    // A stretch that starts or ends at a port moves the port along its side, so it stays
+    // within that side.
+    let bounds: Vec<(f32, f32)> = group
+        .iter()
+        .map(|s| {
+            // Clear of the boxes it passes, on the side it passes them.
+            let (mut lo, mut hi) = (f32::NEG_INFINITY, f32::INFINITY);
+            for r in boxes {
+                let (r_from, r_to) = if horizontal { (r.x, r.right()) } else { (r.y, r.bottom()) };
+                let (r_low, r_high) = if horizontal { (r.y, r.bottom()) } else { (r.x, r.right()) };
+                if r_to <= s.from + SAME || r_from >= s.to - SAME {
+                    continue;
+                }
+                if r_high <= s.level + SAME {
+                    lo = lo.max(r_high + MARGIN / 2.0);
+                } else if r_low >= s.level - SAME {
+                    hi = hi.min(r_low - MARGIN / 2.0);
+                }
+            }
+            let Some((left, entered)) = sides[s.line] else { return (lo, hi) };
+            let request = requests[s.line];
+            let last = routes[s.line].as_ref().map_or(0, |p| p.len().saturating_sub(2));
+            for (at_end, side, rect) in [
+                (s.k == 0, left, boxes[request.source]),
+                (s.k == last, entered, boxes[request.target]),
+            ] {
+                if at_end && matches!(side, Side::Left | Side::Right) == horizontal {
+                    let (a, b) =
+                        if horizontal { (rect.y, rect.bottom()) } else { (rect.x, rect.right()) };
+                    // Sides too short for the inset, like a fork's, keep the port in the
+                    // middle.
+                    let (a, b) = if b - a > 2.0 * PORT_INSET {
+                        (a + PORT_INSET, b - PORT_INSET)
+                    } else {
+                        ((a + b) / 2.0, (a + b) / 2.0)
+                    };
+                    (lo, hi) = (lo.max(a), hi.min(b));
+                }
+            }
+            if lo > hi { ((lo + hi) / 2.0, (lo + hi) / 2.0) } else { (lo, hi) }
+        })
+        .collect();
+    // Each as close to its place as the others' spacing and its bounds allow: pushed down
+    // past the one before, then up below the one after.
+    let mut at: Vec<f32> = offsets.iter().map(|o| start + o).collect();
+    for i in 0..at.len() {
+        let after = if i > 0 { at[i - 1] + gaps[i - 1] } else { f32::NEG_INFINITY };
+        at[i] = at[i].max(bounds[i].0).max(after);
+    }
+    for i in (0..at.len()).rev() {
+        let before = if i + 1 < at.len() { at[i + 1] - gaps[i] } else { f32::INFINITY };
+        at[i] = at[i].min(bounds[i].1).min(before).clamp(bounds[i].0, bounds[i].1);
+    }
+    at
+}
+
+/// What a label keeps across from its own line (4) and, further, from the next (10), so that
+/// it reads as its own line's.
+const LABEL_ROOM: f32 = 14.0;
+
+/// How many rows a transition's label takes: `trigger [guard] / effect`, the guard and effect
+/// on a second row when there is a trigger (as [`crate::scene`] draws it); none for lines of
+/// other kinds.
+fn transition_rows(kind: &ElementKind) -> f32 {
+    let ElementKind::Transition(t) = kind else { return 0.0 };
+    match () {
+        _ if t.label().trim().is_empty() => 0.0,
+        _ if t.trigger.trim().is_empty() || t.guard.trim().is_empty() => 1.0,
+        _ => 2.0,
+    }
+}
+/// Extra cost per unit of length of a stretch where the labels of a line routed before may go
+/// ([`Rooms::zones`]): routes keep clear of them where a way around is not much longer.
+const THROUGH_LABEL: f32 = 2.0;
+
+/// The labels of a line that the layout places beside it ([`crate::labels`]), as the size
+/// (width, height) of the largest at each place: the name (with its stereotypes, a
+/// transition's `trigger [guard] / effect`) beside the middle stretch, the roles and
+/// multiplicities beside the stretches at the source and the target end. Lines that run side
+/// by side leave room for them between each other where they spread apart at a port.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Rooms {
+    pub name: (f32, f32),
+    pub ends: [(f32, f32); 2],
+}
+
+impl Rooms {
+    /// The labels of `edge` that the layout places: those not placed by hand.
+    fn of(edge: &crate::scene::EdgeShape, measure: &dyn crate::scene::TextMeasure) -> Self {
+        use crate::labels::LabelKind;
+        let mut rooms = Self::default();
+        for free in &edge.free_labels {
+            let Some(lines) = edge.labels.get(free.index..free.index + free.lines) else {
+                continue;
+            };
+            let width = lines
+                .iter()
+                .map(|l| crate::scene::label_width(&l.text, measure))
+                .fold(0.0, f32::max);
+            let height = lines.len() as f32 * crate::scene::LABEL_HEIGHT;
+            let slot = match free.kind {
+                LabelKind::Name | LabelKind::Keyword => &mut rooms.name,
+                LabelKind::Role { source } | LabelKind::Multiplicity { source } => {
+                    &mut rooms.ends[usize::from(!source)]
+                }
+            };
+            *slot = (slot.0.max(width), slot.1.max(height));
+        }
+        rooms
+    }
+
+    /// Where the roles and multiplicities at the ends of a line through `points` may go, on
+    /// either side of its end stretches: from the node to as far along as Astah puts a role
+    /// ([`crate::scene`]), as far across as Astah puts them, whichever side the layout chooses
+    /// ([`crate::labels`]); each with its end (0 at the source, 1 at the target). Lines routed
+    /// later keep out of these where they can. (A name has no such zone: measured on the
+    /// layout report's corpus, keeping lines off the middles of others made them cross more
+    /// lines than the names it cleared.)
+    fn zones(&self, points: &[Point]) -> Vec<(usize, Rect)> {
+        // How far along and across from the end Astah puts the middle of a role.
+        const ALONG: f32 = 27.0;
+        const ACROSS: f32 = 18.0;
+        let n = points.len();
+        if n < 2 {
+            return Vec::new();
+        }
+        let ends =
+            [(self.ends[0], points[0], points[1]), (self.ends[1], points[n - 1], points[n - 2])];
+        ends.into_iter()
+            .enumerate()
+            .filter(|&(_, ((w, _), tip, next))| w > 0.0 && tip.distance(next) > 1e-3)
+            .map(|(end, ((w, h), tip, next))| {
+                let d = tip.distance(next);
+                let u = ((next.x - tip.x) / d, (next.y - tip.y) / d);
+                let half_along = (u.0.abs() * w + u.1.abs() * h) / 2.0;
+                let across = ACROSS + (u.1.abs() * w + u.0.abs() * h) / 2.0;
+                let far = ALONG + half_along;
+                let normal = (-u.1, u.0);
+                let corner = |s: f32, t: f32| {
+                    Point::new(tip.x + u.0 * s + normal.0 * t, tip.y + u.1 * s + normal.1 * t)
+                };
+                (end, Rect::from_corners(corner(0.0, -across), corner(far, across)))
+            })
+            .collect()
+    }
+
+    /// The room across segment `k` of a route with `points` points, which runs horizontally
+    /// (`horizontal`) or vertically: what the labels beside it take, with [`LABEL_ROOM`]; none
+    /// where no label stands beside it.
+    fn across(&self, k: usize, points: usize, horizontal: bool) -> f32 {
+        let size = |(w, h): (f32, f32)| {
+            let size = if horizontal { h } else { w };
+            if size > 0.0 { size + LABEL_ROOM } else { 0.0 }
+        };
+        let mut room: f32 = 0.0;
+        if k + 1 == points / 2 {
+            room = room.max(size(self.name));
+        }
+        if k == 0 {
+            room = room.max(size(self.ends[0]));
+        }
+        if k + 2 == points {
+            room = room.max(size(self.ends[1]));
+        }
+        room
+    }
 }
 
 /// Routes lines just drawn or brought along, like [`route_lines`], except on use case and ER diagrams,
@@ -1426,6 +2084,7 @@ pub fn route_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usize> 
     }
     let mut boxes = Vec::new();
     let mut index: HashMap<Id, usize> = HashMap::new();
+    let mut lollipops: HashSet<usize> = HashSet::new();
     for p in view.presentations() {
         let Shape::Node { bounds, .. } = p.shape else { continue };
         let kind = p.element.and_then(|e| model.get(e)).map(|e| e.kind());
@@ -1435,9 +2094,18 @@ pub fn route_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usize> 
         }
         let lollipop = p.style.iconic && matches!(kind, Some(ElementKind::Interface(_)));
         let rect = if lollipop { Rect::new(bounds.x, bounds.y, 24.0, 24.0) } else { bounds };
+        if lollipop {
+            lollipops.insert(boxes.len());
+        }
         index.insert(p.id, boxes.len());
         boxes.push(rect);
     }
+    // Widths as estimated, which is close enough to steer around texts and to leave room for
+    // labels; heights of rows are as drawn.
+    let measure = &crate::scene::ApproxMeasure;
+    let scene = crate::scene::build_geometry(model, diagram, measure);
+    let edge_rooms: HashMap<Id, Rooms> =
+        scene.edges.iter().map(|e| (e.id, Rooms::of(e, measure))).collect();
     let mut requests = Vec::new();
     let mut rooms = Vec::new();
     let mut routed = Vec::new();
@@ -1452,17 +2120,30 @@ pub fn route_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usize> 
             && s != t
         {
             let element = p.element.and_then(|e| model.get(e));
-            let facing = element.is_some_and(|e| {
-                matches!(e.kind(), ElementKind::Generalization(_) | ElementKind::Realization(_))
-            });
-            requests.push(Request { source: s, target: t, facing, markers: end_markers(element) });
-            rooms.push(element.map_or(0.0, |e| label_room(e.kind())));
+            // Realizing a circle is a plain line ([`crate::scene`]): it joins the circle where
+            // it is nearest, rather than build a tree, and has no triangle to keep clear of.
+            let to_lollipop = lollipops.contains(&t)
+                && !element.is_some_and(|e| matches!(e.kind(), ElementKind::Dependency(_)));
+            let facing = !to_lollipop
+                && element.is_some_and(|e| {
+                    matches!(e.kind(), ElementKind::Generalization(_) | ElementKind::Realization(_))
+                });
+            let mut markers = end_markers(element);
+            if to_lollipop {
+                markers[1] = false;
+            }
+            requests.push(Request { source: s, target: t, facing, markers });
+            let mut room = edge_rooms.get(&edge).copied().unwrap_or_default();
+            if room.name.0 <= 0.0 {
+                // A transition's label placed by hand still takes the room its rows take.
+                let rows = element.map_or(0.0, |e| transition_rows(e.kind()));
+                let across = rows * crate::scene::LABEL_HEIGHT;
+                room.name = (across, across);
+            }
+            rooms.push(room);
             routed.push(edge);
         }
     }
-    // Widths as estimated, which is close enough to steer around texts; heights of rows are
-    // as drawn.
-    let scene = crate::scene::build_geometry(model, diagram, &crate::scene::ApproxMeasure);
     // On activity diagrams lines keep off the texts outside nodes (pin names, object node
     // properties).
     let texts: Vec<Rect> =
@@ -1556,12 +2237,43 @@ pub fn route_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usize> 
             Some((p.id, request, points))
         })
         .collect();
+    // The labels of the lines that stay which were placed by hand; not those of message arrows
+    // along a line routed now, which move with it, nor those the layout places, which make way
+    // for the lines routed now ([`crate::labels`]).
+    let moves = |id: Id| {
+        routing.contains(&id)
+            || matches!(view.get(id).map(|p| &p.shape), Some(Shape::Arrow { link, .. }) if routing.contains(link))
+    };
+    let labels: Vec<Rect> = scene
+        .edges
+        .iter()
+        .filter(|e| !moves(e.id))
+        .flat_map(|e| {
+            let free =
+                |k: usize| e.free_labels.iter().any(|f| (f.index..f.index + f.lines).contains(&k));
+            e.labels.iter().enumerate().filter(move |&(k, _)| !free(k)).map(|(_, l)| l)
+        })
+        .filter(|l| !l.text.trim().is_empty())
+        .map(|l| crate::labels::label_rect(l, measure))
+        .collect();
+    // The segments of the lines that stay, which lines routed now cross where they must; not
+    // those of shared trees, which they keep off anyway (`tree_lines`), the more so as a tree's
+    // common line may still lie where it was before the nodes moved.
+    let crossed: Vec<(Point, Point)> = scene
+        .edges
+        .iter()
+        .filter(|e| !moves(e.id))
+        .filter(|e| view.get(e.id).is_some_and(|p| p.style.shared.is_separate()))
+        .flat_map(|e| e.points.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>())
+        .collect();
     let around = Around {
         texts: &texts,
         lines: &tree_lines,
+        labels: &labels,
         loops: &loops,
         taken: &taken,
         dividers: &dividers,
+        crossed: &crossed,
     };
     let mut routes = route_around(&boxes, &around, &requests, &rooms);
     // The new lines and those that stay, to swap ports between them where they cross.
@@ -1622,16 +2334,11 @@ fn trees(
     boxes: &[Rect],
 ) -> (Vec<(usize, Point)>, Vec<Rect>) {
     let rects: HashMap<Id, Rect> = index.iter().map(|(&id, &b)| (id, boxes[b])).collect();
-    let common = crate::shared::common_lines(model, view, &rects);
-    let mut stems = Vec::new();
-    let mut lines = Vec::new();
-    for p in view.presentations().iter().filter(|p| !p.style.shared.is_separate()) {
-        let Some((general, specific)) = crate::shared::ends(model, view, p) else { continue };
-        let (Some(&g), Some(&s)) = (index.get(&general), index.get(&specific)) else { continue };
-        let (r, q) = (boxes[g], boxes[s]);
-        let vertical = p.style.shared != SharedStyle::Horizontal;
-        // The middles of the sides the tree leaves and reaches.
-        let (stem, end, along) = if vertical {
+    let mut common = crate::shared::common_lines(model, view, &rects);
+    // The middles of the sides a tree leaves its general (`r`) and reaches a specific (`q`)
+    // by, and the way across a port's spacing from the first.
+    let sides_of = |r: Rect, q: Rect, vertical: bool| {
+        if vertical {
             let below = q.center().y > r.center().y;
             let (y, z) = if below { (r.bottom(), q.y) } else { (r.y, q.bottom()) };
             (Point::new(r.center().x, y), Point::new(q.center().x, z), (PORT_SPACING, 0.0))
@@ -1639,14 +2346,45 @@ fn trees(
             let right = q.center().x > r.center().x;
             let (x, z) = if right { (r.right(), q.x) } else { (r.x, q.right()) };
             (Point::new(x, r.center().y), Point::new(z, q.center().y), (0.0, PORT_SPACING))
-        };
+        }
+    };
+    // A common line kept from before the nodes moved (as while arranging, before the trees
+    // are drawn anew) that no longer runs between a general and its specifics goes where the
+    // trees are drawn anew: other lines keep off that, not off the old one.
+    let mut groups: HashMap<crate::shared::Group, (Rect, Vec<Rect>, bool)> = HashMap::new();
+    for p in view.presentations().iter().filter(|p| !p.style.shared.is_separate()) {
+        let Some((general, specific)) = crate::shared::ends(model, view, p) else { continue };
+        let (Some(&r), Some(&q)) = (rects.get(&general), rects.get(&specific)) else { continue };
+        let Some(key) = crate::shared::group(model, view, p) else { continue };
+        let Some(&at) = common.get(&key) else { continue };
+        let vertical = p.style.shared != SharedStyle::Horizontal;
+        let (stem, end, _) = sides_of(r, q, vertical);
+        let (a, b) = if vertical { (stem.y, end.y) } else { (stem.x, end.x) };
+        let between = at >= a.min(b) - SAME && at <= a.max(b) + SAME;
+        let group = groups.entry(key).or_insert((r, Vec::new(), true));
+        group.1.push(q);
+        group.2 &= between;
+    }
+    for (key, (general, specifics, between)) in groups {
+        if !between {
+            common.insert(key, crate::shared::default_line(general, &specifics, key.1));
+        }
+    }
+    let mut stems = Vec::new();
+    let mut lines = Vec::new();
+    for p in view.presentations().iter().filter(|p| !p.style.shared.is_separate()) {
+        let Some((general, specific)) = crate::shared::ends(model, view, p) else { continue };
+        let (Some(&g), Some(&s)) = (index.get(&general), index.get(&specific)) else { continue };
+        let (r, q) = (boxes[g], boxes[s]);
+        let vertical = p.style.shared != SharedStyle::Horizontal;
+        let (stem, end, along) = sides_of(r, q, vertical);
         stems.extend([
             (g, stem),
             (g, stem.offset(-along.0, -along.1)),
             (g, stem.offset(along.0, along.1)),
             (s, end),
         ]);
-        if let Some(&at) = common.get(&(general, p.style.shared)) {
+        if let Some(&at) = crate::shared::group(model, view, p).and_then(|k| common.get(&k)) {
             let mut points = vec![end];
             points.extend(crate::shared::waypoints(end, stem, at, p.style.shared));
             points.push(stem);
@@ -1913,6 +2651,58 @@ mod tests {
     }
 
     #[test]
+    fn lines_at_a_port_leave_room_for_their_end_labels() {
+        // Two lines from one wide box down to another, each with a role 120 wide at its end.
+        let boxes = [Rect::new(0.0, 0.0, 400.0, 60.0), Rect::new(0.0, 200.0, 400.0, 60.0)];
+        let request = Request { source: 0, target: 1, facing: false, markers: [false; 2] };
+        let requests = [request, request];
+        let apart = |routes: &[Option<Vec<Point>>]| {
+            let end = |r: &Option<Vec<Point>>| *r.as_ref().expect("routed").last().unwrap();
+            (end(&routes[0]).x - end(&routes[1]).x).abs()
+        };
+        let plain = apart(&route(&boxes, &requests));
+        let role = Rooms { ends: [(0.0, 0.0), (120.0, 15.0)], ..Rooms::default() };
+        let roomy = apart(&route_around(&boxes, &Around::default(), &requests, &[role, role]));
+        assert!(plain < 120.0 && roomy >= 120.0 + LABEL_ROOM - SAME, "{plain} {roomy}");
+    }
+
+    #[test]
+    fn end_label_zones_lie_on_either_side_of_the_end_stretches() {
+        let rooms = Rooms { ends: [(0.0, 0.0), (60.0, 15.0)], ..Rooms::default() };
+        let zones = rooms.zones(&[Point::new(100.0, 0.0), Point::new(100.0, 100.0)]);
+        // Up from the target end to 27 and half the label's height, as far across either way
+        // as 18 and half its width.
+        let expected = Rect::from_corners(Point::new(52.0, 65.5), Point::new(148.0, 100.0));
+        assert_eq!(zones.len(), 1);
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        let (end, z) = zones[0];
+        assert_eq!(end, 1);
+        assert!(
+            close(z.x, expected.x)
+                && close(z.y, expected.y)
+                && close(z.right(), expected.right())
+                && close(z.bottom(), expected.bottom()),
+            "{z:?}"
+        );
+    }
+
+    #[test]
+    fn a_line_keeps_off_the_labels_of_a_line_that_stays() {
+        let boxes = [Rect::new(0.0, 0.0, 100.0, 60.0), Rect::new(400.0, 0.0, 100.0, 60.0)];
+        let requests = [Request { source: 0, target: 1, facing: false, markers: [false; 2] }];
+        // A long label right on the straight way between the boxes.
+        let label = Rect::new(150.0, 23.0, 200.0, 15.0);
+        let hits = |points: &[Point]| points.windows(2).any(|w| segment_hits(w[0], w[1], label));
+        let straight = route(&boxes, &requests);
+        assert!(hits(straight[0].as_ref().expect("routed")));
+        let labels = [label];
+        let around =
+            route_around(&boxes, &Around { labels: &labels, ..Around::default() }, &requests, &[]);
+        let points = around[0].as_ref().expect("routed");
+        assert!(!hits(points) && clear(points, &boxes, [0, 1]), "{points:?}");
+    }
+
+    #[test]
     fn a_line_keeps_off_the_port_of_a_line_that_stays() {
         let boxes = [Rect::new(0.0, 0.0, 100.0, 100.0), Rect::new(300.0, 0.0, 100.0, 100.0)];
         let requests = [Request { source: 0, target: 1, facing: false, markers: [false; 2] }];
@@ -1936,7 +2726,7 @@ mod tests {
         let boxes = [
             Rect::new(0.0, 0.0, 100.0, 60.0),
             Rect::new(400.0, 0.0, 100.0, 60.0),
-            Rect::new(200.0, -40.0, 100.0, 140.0),
+            Rect::new(200.0, -60.0, 100.0, 150.0),
         ];
         let routes =
             route(&boxes, &[Request { source: 0, target: 1, facing: false, markers: [false; 2] }]);
@@ -1946,7 +2736,7 @@ mod tests {
         // into the bottom of the target, with two bends; the ports slide towards each other.
         assert_eq!(points.len(), 4, "{points:?}");
         assert_eq!((points[0].y, points[3].y), (60.0, 60.0), "{points:?}");
-        assert!(points[1].y > 100.0 && points[1].y == points[2].y, "{points:?}");
+        assert!(points[1].y > 90.0 && points[1].y == points[2].y, "{points:?}");
         assert!((50.0..=88.0).contains(&points[0].x), "{points:?}");
         assert!((412.0..=450.0).contains(&points[3].x), "{points:?}");
     }
@@ -2147,22 +2937,52 @@ mod tests {
     }
 
     #[test]
-    fn the_nearest_exit_is_found_by_its_row_as_by_looking_at_each() {
-        // The exits of a box's top and bottom (rows) and of its sides (one per height).
-        let mut exits: Vec<Point> =
-            (0..12).map(|k| Point::new(100.0 + 9.5 * k as f32, 38.0)).collect();
-        exits.extend((0..12).map(|k| Point::new(100.0 + 9.5 * k as f32, 212.0)));
-        exits.extend((0..8).map(|k| Point::new(88.0, 60.0 + 13.0 * k as f32)));
-        exits.extend((0..8).map(|k| Point::new(232.0, 60.0 + 13.0 * k as f32)));
-        let rows = ExitRows::new(exits.iter().copied());
-        for (x, y) in [(0.0, 0.0), (150.0, 120.0), (400.0, 77.7), (-20.0, 300.0), (101.3, 38.0)] {
-            let p = Point::new(x, y);
-            let each = exits
-                .iter()
-                .map(|q| (p.x - q.x).abs() + (p.y - q.y).abs())
-                .fold(f32::INFINITY, f32::min);
-            assert_eq!(rows.nearest(p), each, "{p:?}");
+    fn what_is_left_of_a_route_is_bounded_by_the_exits_and_bends() {
+        // The exits of a box's top and bottom and of its sides, each costing more the further
+        // along it lies.
+        let mut exits: Vec<(Side, Point, f32)> = Vec::new();
+        for k in 0..12 {
+            let x = 100.0 + 9.5 * k as f32;
+            exits.push((Side::Top, Point::new(x, 38.0), 3.0 * k as f32));
+            exits.push((Side::Bottom, Point::new(x, 212.0), 50.0 - 2.0 * k as f32));
         }
+        for k in 0..8 {
+            let y = 60.0 + 13.0 * k as f32;
+            exits.push((Side::Left, Point::new(88.0, y), 5.0));
+            exits.push((Side::Right, Point::new(232.0, y), 7.0 * k as f32));
+        }
+        let reach = Reach::new(exits.iter().copied());
+        // The cheapest exit of one side from `p`, by looking at each.
+        let each = |side: Side, p: Point| {
+            exits
+                .iter()
+                .filter(|e| e.0 == side)
+                .map(|&(_, q, cost)| (p.x - q.x).abs() + (p.y - q.y).abs() + cost)
+                .fold(f32::INFINITY, f32::min)
+        };
+        for x in [0.0, 99.0, 100.0, 131.2, 150.0, 204.5, 205.0, 400.0] {
+            let p = Point::new(x, 0.0);
+            let side = &reach.sides[0];
+            assert_eq!(side.side, Side::Top);
+            assert_eq!(side.cheapest(x) + 38.0, each(Side::Top, p), "{p:?}");
+        }
+        // Above the top, heading down onto its exits: no bend.
+        let p = Point::new(150.0, 0.0);
+        assert_eq!(reach.least(p, Dir::South), each(Side::Top, p));
+        // Heading up: two bends at least, whichever side it enters.
+        let all = Side::ALL.iter().map(|&s| each(s, p)).fold(f32::INFINITY, f32::min);
+        assert_eq!(reach.least(p, Dir::North), all + 2.0 * BEND);
+        // Above and right of the box heading right, away from it: into the top round, back
+        // and in, three bends; into any other side two.
+        let p = Point::new(400.0, 0.0);
+        let expected = (each(Side::Top, p) + 3.0 * BEND)
+            .min(each(Side::Right, p) + 2.0 * BEND)
+            .min(each(Side::Bottom, p) + 2.0 * BEND)
+            .min(each(Side::Left, p) + 2.0 * BEND);
+        assert_eq!(reach.least(p, Dir::East), expected);
+        // Right of the box heading left towards it: straight into the right side.
+        let p = Point::new(400.0, 120.0);
+        assert_eq!(reach.least(p, Dir::West), each(Side::Right, p));
     }
 
     /// The drawn path of the line `edge`, from end to end.

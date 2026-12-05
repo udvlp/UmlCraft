@@ -1,7 +1,11 @@
-//! Astah's shared style of generalizations: the generalizations that end at one node share
-//! one triangle, their lines joining on a common line. In the vertical style the lines leave
-//! the general element straight up or down to a horizontal line and drop from it to each
-//! specific element; the horizontal style turns this on its side.
+//! Shared trees: Astah's shared style of generalizations, which UmlCraft also gives
+//! realizations. The generalizations that end at one node share one triangle, their lines
+//! joining on a common line; so do the realizations of one interface (or other supplier). In
+//! the vertical style the lines leave the general element (the supplier) straight up or down
+//! to a horizontal line and drop from it to each specific element (client); the horizontal
+//! style turns this on its side. Generalizations and realizations make trees of their own
+//! ([`Tree`]), even where they end at the same node. Astah has the style for generalizations
+//! only: its realizations are dependency presentations, which no group joins.
 //!
 //! Each edge of a group keeps the common line in its waypoints, `[(specific, at), (general,
 //! at)]` in the vertical style, where `at` is where the common line runs. The drawing takes
@@ -18,23 +22,67 @@ use umlcraft_model::{
 /// Astah's least distance of the common line from the general element.
 const MIN_GAP: f32 = 15.0;
 
+/// What a shared tree is made of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Tree {
+    /// Generalizations to their general element, as Astah shares them.
+    Generalization,
+    /// Realizations to the element they realize, such as an interface (UmlCraft only).
+    Realization,
+}
+
+/// A group of shared lines: the node they end at, their style and what they are made of.
+pub type Group = (Id, SharedStyle, Tree);
+
+/// The kind of tree the line `edge` can join, if any.
+pub fn tree(model: &Model, edge: &Presentation) -> Option<Tree> {
+    match model.get(edge.element?)?.kind() {
+        ElementKind::Generalization(_) => Some(Tree::Generalization),
+        ElementKind::Realization(_) => Some(Tree::Realization),
+        _ => None,
+    }
+}
+
 /// The node of the general element and the node of the specific one, for a generalization
-/// edge of `view`.
+/// edge of `view`; for a realization, the node of its supplier and that of its client.
 pub fn ends(model: &Model, view: &View, edge: &Presentation) -> Option<(Id, Id)> {
     let Shape::Edge { source, target, .. } = &edge.shape else { return None };
-    let ElementKind::Generalization(g) = model.get(edge.element?)?.kind() else { return None };
+    let general = match model.get(edge.element?)?.kind() {
+        ElementKind::Generalization(g) => g.general,
+        ElementKind::Realization(r) => r.supplier,
+        _ => return None,
+    };
     let source_element = view.get(*source)?.element;
-    if source_element == Some(g.general) && view.get(*target)?.element != Some(g.general) {
+    if source_element == Some(general) && view.get(*target)?.element != Some(general) {
         Some((*source, *target))
     } else {
         Some((*target, *source))
     }
 }
 
-/// The generalization edges of `view` that end at the general node `general`.
-fn generalizations_to(model: &Model, view: &View, general: Id) -> Vec<Id> {
+/// The group the edge `edge` of `view` belongs to with its present style.
+pub fn group(model: &Model, view: &View, edge: &Presentation) -> Option<Group> {
+    let (general, _) = ends(model, view, edge)?;
+    Some((general, edge.style.shared, tree(model, edge)?))
+}
+
+/// Whether the line `edge` of `view` can join a shared tree: a generalization or realization,
+/// but no realization of an interface drawn as a circle, which has no triangle to share.
+pub fn can_share(model: &Model, view: &View, edge: &Presentation) -> bool {
+    match (tree(model, edge), ends(model, view, edge)) {
+        (Some(Tree::Generalization), Some(_)) => true,
+        (Some(Tree::Realization), Some((general, _))) => {
+            !view.get(general).is_some_and(|p| p.style.iconic)
+        }
+        _ => false,
+    }
+}
+
+/// The edges of `view` of the kind `tree_kind` that end at the general node `general`.
+fn tree_edges(model: &Model, view: &View, general: Id, tree_kind: Tree) -> Vec<Id> {
     view.presentations()
         .iter()
+        .filter(|p| tree(model, p) == Some(tree_kind))
         .filter(|p| ends(model, view, p).is_some_and(|(g, _)| g == general))
         .map(|p| p.id)
         .collect()
@@ -69,18 +117,15 @@ pub fn waypoints(specific: Point, general: Point, at: f32, style: SharedStyle) -
     }
 }
 
-/// Where the common line runs, per general node and style, for the drawing: from the first
-/// edge of each group with waypoints, else where Astah puts it.
-pub fn common_lines(
-    model: &Model,
-    view: &View,
-    rects: &HashMap<Id, Rect>,
-) -> HashMap<(Id, SharedStyle), f32> {
+/// Where the common line runs, per group, for the drawing: from the first edge of each group
+/// with waypoints, else where Astah puts it.
+pub fn common_lines(model: &Model, view: &View, rects: &HashMap<Id, Rect>) -> HashMap<Group, f32> {
     let mut lines = HashMap::new();
-    let mut specifics: HashMap<(Id, SharedStyle), Vec<Rect>> = HashMap::new();
+    let mut specifics: HashMap<Group, Vec<Rect>> = HashMap::new();
     for p in view.presentations().iter().filter(|p| !p.style.shared.is_separate()) {
-        let Some((general, specific)) = ends(model, view, p) else { continue };
-        let key = (general, p.style.shared);
+        let (Some((_, specific)), Some(key)) = (ends(model, view, p), group(model, view, p)) else {
+            continue;
+        };
         if let Some(r) = rects.get(&specific) {
             specifics.entry(key).or_default().push(*r);
         }
@@ -100,9 +145,12 @@ pub fn common_lines(
 }
 
 /// Gives all generalizations that end where `edge` ends the shared `style` (or separate lines
-/// again): Astah's "Shared Style" for the generalizations to one element. Their common line goes
-/// where Astah puts it; separate lines lose their waypoints. The style counts as chosen:
-/// arranging the diagram keeps separate lines apart.
+/// again): Astah's "Shared Style" for the generalizations to one element. For a realization,
+/// the same to all realizations of its supplier. Their common line goes where Astah puts it;
+/// separate lines lose their waypoints. The style counts as chosen: arranging the diagram
+/// keeps separate lines apart. A node carries one shared tree: sharing its realizations
+/// makes its shared generalizations separate lines again, and the other way round.
+/// Realizations of an interface drawn as a circle cannot be shared ([`can_share`]).
 pub fn set_style(tx: &mut Tx<'_>, diagram: Id, edge: Id, style: SharedStyle) -> Result<()> {
     apply_style(tx, diagram, edge, style, true)
 }
@@ -127,10 +175,33 @@ fn apply_style(
     let model = tx.model();
     let view = model.view_of(diagram)?;
     let presentation = view.get(edge).ok_or(umlcraft_model::ModelError::NotFound(edge))?;
-    let Some((general, _)) = ends(model, view, presentation) else {
-        return Err(umlcraft_model::ModelError::Invalid(format!("{edge} is no generalization")));
+    let (Some((general, _)), Some(kind)) =
+        (ends(model, view, presentation), tree(model, presentation))
+    else {
+        return Err(umlcraft_model::ModelError::Invalid(format!(
+            "{edge} is no generalization or realization"
+        )));
     };
-    let group = generalizations_to(model, view, general);
+    if !style.is_separate() && !can_share(model, view, presentation) {
+        return Err(umlcraft_model::ModelError::Invalid(format!(
+            "{edge} realizes an interface drawn as a circle, which has no triangle to share"
+        )));
+    }
+    // One tree per node: both would leave it on one stem, their triangles on each other. The
+    // other kind of tree at this node goes back to separate lines.
+    let other = match kind {
+        Tree::Generalization => Tree::Realization,
+        Tree::Realization => Tree::Generalization,
+    };
+    let other_shared = tree_edges(model, view, general, other)
+        .into_iter()
+        .find(|&e| view.get(e).is_some_and(|p| !p.style.shared.is_separate()));
+    if let Some(e) = other_shared.filter(|_| !style.is_separate()) {
+        apply_style(tx, diagram, e, SharedStyle::Separate, false)?;
+    }
+    let model = tx.model();
+    let view = model.view_of(diagram)?;
+    let group = tree_edges(model, view, general, kind);
     let bounds = |id: Id| view.get(id).and_then(|p| p.bounds());
     let general_rect = bounds(general).unwrap_or_default();
     let mut plans = Vec::new();
@@ -174,7 +245,8 @@ pub fn move_common_line(tx: &mut Tx<'_>, diagram: Id, edge: Id, old: &[Point]) -
     let Some(view) = model.view(diagram) else { return Ok(()) };
     let Some(p) = view.get(edge) else { return Ok(()) };
     let style = p.style.shared;
-    let (Some((general, _)), Shape::Edge { waypoints: new, .. }) = (ends(model, view, p), &p.shape)
+    let (Some((general, _)), Some(kind), Shape::Edge { waypoints: new, .. }) =
+        (ends(model, view, p), tree(model, p), &p.shape)
     else {
         return Ok(());
     };
@@ -194,7 +266,7 @@ pub fn move_common_line(tx: &mut Tx<'_>, diagram: Id, edge: Id, old: &[Point]) -
     let bounds = |id: Id| view.get(id).and_then(|p| p.bounds()).unwrap_or_default();
     let general_center = bounds(general).center();
     let mut plans = Vec::new();
-    for e in generalizations_to(model, view, general) {
+    for e in tree_edges(model, view, general, kind) {
         let Some(q) = view.get(e).filter(|q| q.style.shared == style) else { continue };
         let Some((_, specific)) = ends(model, view, q) else { continue };
         plans.push((e, waypoints(bounds(specific).center(), general_center, at, style)));

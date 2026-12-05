@@ -560,10 +560,11 @@ pub struct Style {
     /// Generalizations: drawn in Astah's shared style, one triangle at the general element
     /// for all generalizations of the same style that end at its node, their lines joining
     /// on a common line across (vertical style) or up and down (horizontal style). The
-    /// waypoints keep where that common line is.
+    /// waypoints keep where that common line is. Realizations: the same for the realizations
+    /// of one supplier (UmlCraft only; Astah has no shared style for them).
     #[serde(default, skip_serializing_if = "SharedStyle::is_separate")]
     pub shared: SharedStyle,
-    /// Generalizations: `shared` was chosen rather than given by arranging the diagram, which
+    /// Generalizations and realizations: `shared` was chosen rather than given by arranging the diagram, which
     /// then keeps lines chosen separate apart.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared_chosen: bool,
@@ -664,7 +665,8 @@ impl ParameterDirections {
     }
 }
 
-/// Whether generalizations to one element share their triangle, Astah's "shared style".
+/// Whether generalizations to one element (or realizations of one supplier) share their
+/// triangle, Astah's "shared style".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SharedStyle {

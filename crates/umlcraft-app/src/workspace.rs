@@ -22,6 +22,7 @@ use umlcraft_notation::scene::{self, Alignment, ApproxMeasure, TextMeasure};
 use umlcraft_notation::sequence::Slot;
 use umlcraft_notation::sequence_edit;
 use umlcraft_notation::state_edit;
+use umlcraft_notation::tidy;
 
 /// The open project and what the user is looking at. Shared by all panels as a GPUI entity.
 pub struct Workspace {
@@ -772,13 +773,13 @@ impl Workspace {
             };
             tx.set_route(diagram, edge, route.waypoints, anchors)?;
             tx.update_presentation(diagram, edge, |p| p.style.auto_route = false)?;
-            // A shared generalization takes its whole group along.
+            // A shared generalization or realization takes its whole group along.
             umlcraft_notation::shared::move_common_line(tx, diagram, edge, &old)
         });
     }
 
-    /// Gives the generalizations to the general element of `edge` Astah's shared style, or
-    /// separate lines again.
+    /// Gives the generalizations to the general element of `edge` Astah's shared style (the
+    /// realizations of its supplier, for a realization), or separate lines again.
     pub fn set_shared_style(&mut self, edge: Id, style: SharedStyle) {
         let Some(diagram) = self.active_diagram else { return };
         self.change("edit.shared_style", |tx| {
@@ -858,6 +859,24 @@ impl Workspace {
         // and lines, ports and lifelines follow what moved.
         let result = edit::apply(&mut self.doc, label, measure, |tx| {
             layout::arrange(tx, diagram, scope, direction, measure).map(|_| ())
+        });
+        self.report(result);
+    }
+
+    /// Tidies the active diagram, or with a selection only that: puts the nodes on the grid,
+    /// lines up what is almost lined up, evens out gaps and removes overlaps, keeping what lies
+    /// left of, above or next to what.
+    pub fn tidy(&mut self) {
+        let Some(diagram) = self.active_diagram else { return };
+        if !self.doc.model().diagram_kind(diagram).is_some_and(tidy::can_tidy) {
+            return;
+        }
+        let selected: Vec<Id> = self.selected_nodes().into_iter().map(|(id, _)| id).collect();
+        let scope = (!selected.is_empty()).then_some(&selected[..]);
+        let label = t!("edit.tidy").to_string();
+        let measure = &*self.measure;
+        let result = edit::apply(&mut self.doc, label, measure, |tx| {
+            tidy::tidy(tx, diagram, scope, measure).map(|_| ())
         });
         self.report(result);
     }

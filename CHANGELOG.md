@@ -3,6 +3,54 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Tidy up** (Home › Layout, the context menu, Ctrl+Shift+T, MCP `tidy_diagram`): corrects
+  the layout instead of replacing it. Nodes go onto the 10 px grid, what is almost lined up
+  in rows and columns is lined up, lines that are almost straight become straight, almost
+  equal gaps become equal and overlapping nodes move apart with the least movement; what
+  lies left of, above or next to what stays so. Containers grow where something reaches out
+  of them, nodes stay in their swimlanes, right-angled lines are routed again. For the
+  selection or the whole diagram, on every kind but sequence and timing diagrams; tidying
+  twice changes nothing.
+- **Arrange, class-like diagrams**: on class, object, component and deployment diagrams only
+  generalizations and realizations stack classes; associations, links and compositions pull
+  their ends close beside each other, data types and enumerations go next to the classes
+  whose attributes they type, objects of one class stand in a row, so do the subclasses of
+  one class and the classes realizing one interface, lines that run almost
+  straight become straight and wide empty rows and columns close up. Interfaces drawn as a
+  ball stand beside what provides them, and what a package or node holds turns toward what
+  it is connected to outside. Arrange tries this layout and the layered one, each also
+  tidied up, and keeps the best; on the other kinds it tries the layers with and without
+  tidying up. Large diagrams arrange faster.
+- **Arrange, ER diagrams**: in Chen a relationship sits on the line between its two entities
+  instead of in a column of its own, so the picture is no longer a long chain of columns;
+  IS-A subtypes stand in a row below. In IE and IDEF1X referenced tables come before the
+  tables that refer to them, a junction table between its two parents, tables line up in
+  rows and columns, and lines run at right angles with the crow's feet on the facing sides.
+  Arrange tries several placements (one that folds long chains, one across the direction,
+  the earlier layered one) and keeps the best; arranging again gives the same picture.
+- **Arrange and labels**: labels moved by hand (also in imported Astah files) go back to
+  their automatic places on the lines Arrange routes anew, where the old offsets no longer
+  fit the new route.
+- **Lines and labels**: routed lines keep off labels placed by hand and leave room for the
+  roles and multiplicities of lines routed before them; lines at one side of a node are
+  spread by the width of their labels; a role or multiplicity goes to the free side of its
+  line, away from other lines close by. Lines route about four times faster, avoid crossing
+  lines that stay, and short jogs are straightened out; a line to an interface drawn as a
+  ball is routed as a plain line.
+- **Shared realizations**: the realizations of one interface can share one triangle, their
+  dashed lines joining on a common line, as generalizations to one class already can
+  (context menu › Shared style, MCP `update_element` `shared_style`); Arrange gives them
+  the shared style as it does generalizations. An element has one shared tree, so sharing
+  its realizations makes shared generalizations to it separate lines again; an interface
+  drawn as a circle has none. Astah has no such style: the
+  `.asta` export writes them as separate lines that keep their course.
+- **Layout scores**: a score per diagram (overlaps, crossings, bends, lines through nodes,
+  covered labels, straight lines, spread of line lengths, aspect ratio, area) and a report
+  that compares stored, tidied and arranged layouts on a corpus of diagrams, the measure for
+  the coming work on automatic layout.
+
 ## 0.27.2 – 2026-12-04
 
 - **Editing in place**: a name or member being edited is written right where it is drawn, in

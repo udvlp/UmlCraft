@@ -67,7 +67,9 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
             c.iter().filter_map(Value::as_str).map(unbraced).filter(|c| !c.is_empty()).collect()
         });
     let shared = pick(args, "shared_style", &SHARED_STYLES)?;
-    if shared.is_some() && !matches!(kind, ElementKind::Generalization(_)) {
+    if shared.is_some()
+        && !matches!(kind, ElementKind::Generalization(_) | ElementKind::Realization(_))
+    {
         return Err(format!("a {} has no `shared_style`", kind.type_name()));
     }
     let icon = args.get("icon").and_then(Value::as_bool);

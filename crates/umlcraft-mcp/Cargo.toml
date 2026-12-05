@@ -18,5 +18,10 @@ serde_json.workspace = true
 sha2.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+# The layout report (examples/layout-report) scores Astah's examples and source imports too.
+umlcraft-asta.workspace = true
+umlcraft-reverse.workspace = true
+
 [lints]
 workspace = true

@@ -622,6 +622,56 @@ fn a_failed_attempt_takes_back_only_its_own_part() {
 }
 
 #[test]
+fn a_try_out_is_taken_back_and_reports_what_it_saw() {
+    let (mut doc, _) = order_system();
+    let root = doc.model().root();
+    let (kept, seen) = doc
+        .edit("tried", |tx| {
+            let kept = tx.create(root, class("Kept"))?;
+            let seen = tx.try_out(|tx| {
+                let tried = tx.create(root, class("Tried")).unwrap();
+                tx.model().get(tried).is_some()
+            });
+            Ok((kept, seen))
+        })
+        .unwrap();
+    let model = doc.model();
+    assert!(seen && model.get(kept).is_some());
+    assert!(model.children_named(root, "Tried").is_empty());
+    model.check().unwrap();
+}
+
+#[test]
+fn a_kept_try_is_made_again_on_a_copy_and_undone_as_one_step() {
+    let (mut doc, _) = order_system();
+    let before = doc.model().clone();
+    let root = before.root();
+    // Tried on a copy, as on another thread.
+    let mut copy = Document::new(before.clone());
+    let (tried, changes) = copy
+        .edit("try", |tx| {
+            Ok(tx.try_out_kept(|tx| {
+                let a = tx.create(root, class("A")).unwrap();
+                tx.create(a, class("Inner")).unwrap();
+                tx.update(a, |d| d.name = "B".into()).unwrap();
+                a
+            }))
+        })
+        .unwrap();
+    assert_eq!(copy.model(), &before);
+    doc.edit("replayed", |tx| {
+        tx.replay(changes);
+        Ok(())
+    })
+    .unwrap();
+    let made = doc.model().get(tried).unwrap();
+    assert_eq!((made.name(), made.children().len()), ("B", 1));
+    doc.model().check().unwrap();
+    assert!(doc.undo());
+    assert_eq!(doc.model(), &before);
+}
+
+#[test]
 fn a_panicking_edit_leaves_the_model_as_it_was() {
     let (mut doc, _) = order_system();
     let before = doc.model().clone();
