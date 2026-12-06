@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.28.1 – 2026-12-06
 
 - **Arrange after dragging**: with a single node selected that holds nothing, as it is after
   every drag, Arrange lays out the whole diagram, so a class dragged onto another no longer
