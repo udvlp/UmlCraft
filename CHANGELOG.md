@@ -3,6 +3,14 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Arrange after dragging**: with a single node selected that holds nothing, as it is after
+  every drag, Arrange lays out the whole diagram, so a class dragged onto another no longer
+  stays there. With several nodes selected the others give way to the arranged selection and
+  then to each other, each no further than it must, instead of being pushed onto their
+  neighbors; a class the selection lies in gives way too instead of growing around it.
+
 ## 0.28.0 – 2026-12-06
 
 - **Tidy up** (Home › Layout, the context menu, Ctrl+Shift+T, MCP `tidy_diagram`): corrects

@@ -844,7 +844,9 @@ impl Workspace {
     }
 
     /// Arranges the active diagram, or with a selection only that, and routes its lines.
-    /// Nodes in the way of the arranged selection move aside.
+    /// Nodes in the way of the arranged selection move aside. A single selected node that holds
+    /// nothing has nothing to arrange (it is selected after every drag), so the whole diagram
+    /// is arranged then.
     pub fn arrange(&mut self, direction: Option<layout::Direction>) {
         let Some(diagram) = self.active_diagram else { return };
         let kind = self.doc.model().diagram_kind(diagram);
@@ -852,7 +854,11 @@ impl Workspace {
             return;
         };
         let selected: Vec<Id> = self.selected_nodes().into_iter().map(|(id, _)| id).collect();
-        let scope = (!selected.is_empty()).then_some(&selected[..]);
+        let several = selected.len() > 1 || {
+            let drawn = scene::build_geometry(self.doc.model(), diagram, &*self.measure);
+            scene::with_contents(self.doc.model(), &drawn, &selected).len() > 1
+        };
+        let scope = several.then_some(&selected[..]);
         let label = t!("edit.arrange").to_string();
         let measure = &*self.measure;
         // Through `edit::apply` like every other edit (and the MCP tool), so boxes are refitted
@@ -2550,6 +2556,35 @@ mod tests {
                     |doc: &Document| format!("{:?}", doc.model().view(d).unwrap().presentations());
                 assert_eq!(shown(&ws.doc), shown(&other), "{kind:?} {scope:?}");
             }
+        }
+    }
+
+    /// A class dragged onto another stays selected; Arrange then lays out the whole diagram,
+    /// as with nothing selected.
+    #[test]
+    fn arranging_with_one_box_selected_arranges_the_whole_diagram() {
+        let (doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let boxes = |doc: &Document| -> Vec<(Id, Rect)> {
+            let view = doc.model().view(d).unwrap();
+            view.presentations().iter().filter_map(|p| Some((p.id, p.bounds()?))).collect()
+        };
+        let before = boxes(&doc);
+        let ((dragged, r), (_, onto)) = (before[0], before[1]);
+        let mut ws = Workspace::new(doc, None);
+        ws.open_diagram(d);
+        let to = Rect::new(onto.x + 40.0, onto.y + 30.0, r.width, r.height);
+        ws.change("edit.move", |tx| edit::set_node_bounds(tx, d, &[(dragged, to)]));
+        let mut whole = Workspace::new(ws.doc.clone(), None);
+        whole.open_diagram(d);
+        whole.arrange(None);
+        ws.selection = vec![dragged];
+        ws.arrange(None);
+        assert!(ws.message.is_none(), "{:?}", ws.message);
+        let after = boxes(&ws.doc);
+        assert_eq!(after, boxes(&whole.doc));
+        for (i, a) in after.iter().enumerate() {
+            assert!(after[i + 1..].iter().all(|b| !a.1.intersects(&b.1)), "{a:?}");
         }
     }
 

@@ -1702,38 +1702,45 @@ fn arrange_grown(
         }
         let after = top.iter().map(|i| bounds[i]).reduce(|a, b| a.union(&b)).expect("not empty");
 
-        // Make room: nodes right of or below the old place move by what the result grew; others
-        // in its way move right. Containers around the scope grow to hold it.
+        // Make room: containers around the scope grow to hold it, and the other nodes give way
+        // to it and then to each other, each no further than it must ([`tidy::separate`]), so
+        // that nothing is pushed onto its neighbor.
         let mut moved: Vec<(usize, Rect)> = bounds.into_iter().collect();
         if scope.is_some() {
-            let grow = (after.right() - before.right()).max(0.0);
-            let grow_down = (after.bottom() - before.bottom()).max(0.0);
             let outside: Vec<usize> = (0..nodes.len())
                 .filter(|i| {
                     !in_scope.contains(i) && parent[*i].is_none_or(|p| !in_scope.contains(&p))
                 })
                 .collect();
+            let kept = |rect: Rect, fixed: bool| TidyBox { rect, fixed, whole_steps: true };
+            // What stays: the arranged scope with room around it, or what is drawn around it.
+            let mut boxes: Vec<TidyBox> = Vec::new();
+            let mut free: Vec<usize> = Vec::new();
             for i in outside {
                 let r = nodes[i].bounds;
-                if r.contains_rect(&before) {
+                // Only a container is drawn around the scope; a class the scope was dragged
+                // into gives way like the rest.
+                if nodes[i].container && r.contains_rect(&before) {
                     let wanted = r.union(&after.inflate(PADDING));
                     if wanted != r {
                         moved.push((i, wanted));
                     }
-                    continue;
+                    if parent[i].is_none() {
+                        boxes.push(kept(wanted, true));
+                    }
+                } else if parent[i].is_none() {
+                    free.push(i);
                 }
-                if parent[i].is_some() {
-                    continue;
-                }
-                let (dx, dy) = if r.x >= before.right() - 0.5 {
-                    (grow, 0.0)
-                } else if r.y >= before.bottom() - 0.5 {
-                    (0.0, grow_down)
-                } else if r.intersects(&after.inflate(PADDING)) {
-                    (after.right() + NODE_GAP - r.x, 0.0)
-                } else {
-                    (0.0, 0.0)
-                };
+            }
+            if boxes.is_empty() {
+                boxes.push(kept(after.inflate(PADDING), true));
+            }
+            let fixed = boxes.len();
+            boxes.extend(free.iter().map(|&i| kept(nodes[i].bounds, false)));
+            let places = tidy::separate(&boxes);
+            for (&i, place) in free.iter().zip(&places[fixed..]) {
+                let r = nodes[i].bounds;
+                let (dx, dy) = (place.x - r.x, place.y - r.y);
                 if dx != 0.0 || dy != 0.0 {
                     // What it holds moves along.
                     for j in (0..nodes.len()).filter(|&j| ancestors(&parent, j).contains(&i)) {
@@ -3427,6 +3434,32 @@ mod tests {
         assert_eq!(after.origin(), corner);
         assert!(!overlap(&leaves(doc.model(), d)));
         doc.model().check().unwrap();
+    }
+
+    /// A node dragged onto another and arranged on its own stays, and the others give way to
+    /// it and to each other: none is pushed onto its neighbor.
+    #[test]
+    fn arranging_a_node_dragged_onto_another_leaves_no_overlap() {
+        use umlcraft_model::sample::order_system;
+        let (doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let view = doc.model().view(d).unwrap();
+        let nodes: Vec<(Id, Rect)> =
+            view.presentations().iter().filter_map(|p| Some((p.id, p.bounds()?))).collect();
+        for &(id, r) in &nodes {
+            for &(_, o) in nodes.iter().filter(|n| n.0 != id) {
+                let mut doc = doc.clone();
+                let to = Rect::new(o.x + 40.0, o.y + 30.0, r.width, r.height);
+                doc.edit("arrange", |tx| {
+                    tx.set_bounds(d, id, to)?;
+                    arrange(tx, d, Some(&[id]), Direction::Down, &scene::ApproxMeasure)
+                })
+                .unwrap();
+                let view = doc.model().view(d).unwrap();
+                assert_eq!(view.get(id).unwrap().bounds().unwrap().origin(), to.origin());
+                assert!(!overlap(&leaves(doc.model(), d)), "{r:?} onto {o:?}");
+            }
+        }
     }
 
     /// The presentation of `element` on `diagram`, its bounds.

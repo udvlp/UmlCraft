@@ -517,29 +517,51 @@ fn tidy_once(boxes: &[TidyBox], links: &[(usize, usize)]) -> Vec<Point> {
     // Lined up boxes move together, and that can leave two of them in each other's way: what
     // still overlaps is separated again with each box on its own.
     if crowded(&rects) {
-        let free = |rects: &[Rect], axis: Axis| {
-            let mut a = Alignment {
-                var: (0..n).collect(),
-                offset: vec![0.0; n],
-                desired: Vec::new(),
-                weight: Vec::new(),
-                members: (0..n).map(|i| vec![i]).collect(),
-                phase: Vec::new(),
-            };
-            for (r, b) in rects.iter().zip(boxes) {
-                let start = interval(r, axis).0;
-                let phase = if b.whole_steps { start.rem_euclid(GRID) } else { 0.0 };
-                a.desired.push(start);
-                a.weight.push(if b.fixed { FIXED } else { 1.0 });
-                a.phase.push(phase);
-            }
-            a
-        };
-        let (mut xs, mut ys) = (free(&rects, Axis::X), free(&rects, Axis::Y));
+        let (mut xs, mut ys) = (free(boxes, &rects, Axis::X), free(boxes, &rects, Axis::Y));
         rects = remove_overlaps(boxes, &mut xs, &mut ys);
     }
     (0..n)
         .map(|i| if boxes[i].fixed { boxes[i].rect.origin() } else { rects[i].origin() })
+        .collect()
+}
+
+/// Each of `boxes` on its own along `axis`, lined up with nothing, at its place in `rects`.
+fn free(boxes: &[TidyBox], rects: &[Rect], axis: Axis) -> Alignment {
+    let n = boxes.len();
+    let mut a = Alignment {
+        var: (0..n).collect(),
+        offset: vec![0.0; n],
+        desired: Vec::new(),
+        weight: Vec::new(),
+        members: (0..n).map(|i| vec![i]).collect(),
+        phase: Vec::new(),
+    };
+    for (r, b) in rects.iter().zip(boxes) {
+        let start = interval(r, axis).0;
+        let phase = if b.whole_steps { start.rem_euclid(GRID) } else { 0.0 };
+        a.desired.push(start);
+        a.weight.push(if b.fixed { FIXED } else { 1.0 });
+        a.phase.push(phase);
+    }
+    a
+}
+
+/// Moves boxes apart until no two are closer than [`MIN_GAP`], with the least movement and
+/// nothing else: no lining up, no evening out. Returns the new top left corners; fixed boxes
+/// keep theirs, and where nothing is too close every box does.
+pub(crate) fn separate(boxes: &[TidyBox]) -> Vec<Point> {
+    let mut rects: Vec<Rect> = boxes.iter().map(|b| b.rect).collect();
+    for _ in 0..PASSES {
+        if !crowded(&rects) {
+            break;
+        }
+        let (mut xs, mut ys) = (free(boxes, &rects, Axis::X), free(boxes, &rects, Axis::Y));
+        rects = remove_overlaps(boxes, &mut xs, &mut ys);
+    }
+    boxes
+        .iter()
+        .zip(&rects)
+        .map(|(b, r)| if b.fixed { b.rect.origin() } else { r.origin() })
         .collect()
 }
 
