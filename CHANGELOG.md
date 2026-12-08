@@ -3,6 +3,18 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## 0.28.2 – 2026-12-08
+
+- **Arch Linux**: each release carries a package for pacman
+  (`UmlCraft-<version>-linux-x64.pkg.tar.zst`), and `packaging/arch/PKGBUILD` builds UmlCraft
+  from a release's source for the AUR.
+- **Roles and multiplicities** stay at their own end of a line again. Since 0.28.0 they
+  could move along a short line to its other end or all to one side: where the usual place
+  touched the room around an arrowhead, or where another line passed close by (a
+  constraint's dashed line, an attribute's line in an ER diagram). Now only lines with
+  labels of their own that meet the same node make them give way.
+- Dependencies updated, among them serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+
 ## 0.28.1 – 2026-12-06
 
 - **Arrange after dragging**: with a single node selected that holds nothing, as it is after
