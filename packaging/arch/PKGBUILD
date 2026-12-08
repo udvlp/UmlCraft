@@ -1,0 +1,67 @@
+# Maintainer: UmlCraft <app@umlcraft.com>
+
+# UmlCraft for Arch Linux (AUR), built from the release's source: the app `umlcraft`, the MCP
+# server `umlcraft-cli` and the desktop integration (launcher, icons, AppStream metadata, file
+# types). For a new release: set pkgver, reset pkgrel to 1, then `updpkgsums` and
+# `makepkg --printsrcinfo > .SRCINFO`. `build.sh` beside this file tries it out in a container;
+# the release itself carries the same package made from the release binary (nfpm.yaml).
+
+pkgname=umlcraft
+pkgver=0.28.1
+pkgrel=1
+pkgdesc='UML modeling tool: class, sequence, activity and other diagrams, Astah projects, structograms'
+arch=('x86_64')
+url='https://umlcraft.com/'
+license=('MIT OR Apache-2.0')
+# The binary links libxcb, FreeType and xkbcommon; GPUI loads Vulkan, Wayland and Fontconfig at
+# run time (see packaging/linux/nfpm.yaml).
+depends=(
+  'fontconfig'
+  'freetype2'
+  'gcc-libs'
+  'glibc'
+  'hicolor-icon-theme'
+  'libxcb'
+  'libxkbcommon'
+  'libxkbcommon-x11'
+  'vulkan-icd-loader'
+  'wayland'
+)
+# librsvg: rsvg-convert renders the PNG icons.
+makedepends=(
+  'cargo'
+  'librsvg'
+  'libx11'
+  'pkgconf'
+)
+optdepends=(
+  'vulkan-driver: GPU rendering (vulkan-radeon, vulkan-intel, nvidia-utils, ...)'
+  "ttf-liberation: Arial's metrics for diagram texts, where Arial itself is missing"
+)
+# ring's assembly does not link with makepkg's LTO flags.
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/udvlp/UmlCraft/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('c1023bff07954934a862c6a4a57b3b6fee2061b81d6ba0575d8a1120009f2db6')
+
+prepare() {
+  cd "UmlCraft-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "UmlCraft-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p umlcraft-app -p umlcraft-cli
+}
+
+# No check(): the workspace tests run in CI, and some of them need Astah's files.
+
+package() {
+  cd "UmlCraft-$pkgver"
+  bash packaging/linux/install-desktop-files.sh \
+    target/release/umlcraft "$pkgdir/usr" target/release/umlcraft-cli
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

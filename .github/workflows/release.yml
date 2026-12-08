@@ -1,5 +1,5 @@
-# Builds the release packages for Windows, Linux (.tar.gz, .deb, .rpm, AppImage, Flatpak, Snap)
-# and macOS.
+# Builds the release packages for Windows, Linux (.tar.gz, .deb, .rpm, Arch, AppImage, Flatpak,
+# Snap) and macOS.
 #
 # Pushing a tag `vX.Y.Z` (matching the workspace version) builds everything and creates a draft
 # GitHub release with the packages attached. Running the workflow by hand only builds the packages
@@ -480,7 +480,7 @@ jobs:
           echo "$APPIMAGE_RUNTIME_SHA256  $RUNNER_TEMP/appimage-runtime" | sha256sum -c
           echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime" >> "$GITHUB_ENV"
 
-      - name: Package deb and rpm
+      - name: Package deb, rpm and Arch
         run: |
           bash packaging/linux/install-desktop-files.sh dist/binary/umlcraft dist/linux/usr \
             dist/binary/umlcraft-cli
@@ -488,6 +488,19 @@ jobs:
             nfpm package -f packaging/linux/nfpm.yaml -p "$format" \
               -t "dist/UmlCraft-$VERSION-linux-x64.$format"
           done
+          nfpm package -f packaging/linux/nfpm.yaml -p archlinux \
+            -t "dist/UmlCraft-$VERSION-linux-x64.pkg.tar.zst"
+
+      # pacman takes the package with its dependencies, and the program starts.
+      - name: Try the Arch package
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" archlinux:base bash -euc "
+            pacman -Sy --noconfirm
+            pacman -U --noconfirm /dist/UmlCraft-$VERSION-linux-x64.pkg.tar.zst
+            umlcraft-cli --version
+            test -x /usr/bin/umlcraft
+            if ldd /usr/bin/umlcraft /usr/bin/umlcraft-cli | grep 'not found'; then exit 1; fi
+          "
 
       # Named as the AppImage catalog asks, after the architecture only. The copy under the old
       # name serves the update of 0.21.0 and older, which looks for it; drop it once few run
@@ -504,6 +517,7 @@ jobs:
           path: |
             dist/*.deb
             dist/*.rpm
+            dist/*.pkg.tar.zst
             dist/*.AppImage
           if-no-files-found: error
 

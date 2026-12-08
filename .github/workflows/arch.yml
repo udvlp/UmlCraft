@@ -1,0 +1,42 @@
+# Builds the Arch package from source with `packaging/arch/PKGBUILD`, the way the AUR does, and
+# installs it (`packaging/arch/build.sh`). A build takes GPUI and everything else from scratch,
+# so it runs only when the dependencies or the packaging change, and for every release tag.
+# The release's own Arch package, made from the release binary, comes from release.yml.
+
+name: Arch
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - packaging/arch/**
+      - packaging/linux/**
+      - .github/workflows/arch.yml
+  pull_request:
+    paths:
+      - Cargo.toml
+      - Cargo.lock
+      - packaging/arch/**
+      - packaging/linux/**
+      - .github/workflows/arch.yml
+  workflow_dispatch:
+
+concurrency:
+  group: arch-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Arch package (x86_64)
+    runs-on: ubuntu-latest
+    # Arch is a rolling release: the build is meant to meet today's packages.
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash packaging/arch/build.sh

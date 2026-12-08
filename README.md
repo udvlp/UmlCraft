@@ -13,8 +13,10 @@ it works and why it is not a drawing program ([auf Deutsch](GETTING-STARTED.de.m
 ## Download
 
 Releases for Windows (x64: installer and `.zip`), macOS (universal) and Linux (x64: `.deb`,
-`.rpm`, AppImage, Flatpak, Snap and `.tar.gz`) are on the
+`.rpm`, Arch package, AppImage, Flatpak, Snap and `.tar.gz`) are on the
 [releases page](https://github.com/udvlp/UmlCraft/releases).
+On Arch Linux, `sudo pacman -U` installs the release's `.pkg.tar.zst`;
+`packaging/arch/PKGBUILD` builds the same package from source.
 On macOS, Homebrew installs it from UmlCraft's own tap: `brew install --cask udvlp/tap/umlcraft`.
 On NixOS, the flake builds UmlCraft from source: `nix run github:udvlp/UmlCraft`, or
 `nix profile install github:udvlp/UmlCraft`; a NixOS configuration adds the flake's
@@ -254,7 +256,7 @@ nobody sees it, sets theme, language, zoom and selection (in a structogram an el
 path, which the properties panel then edits), and opens the sample project, so
 that screenshots need no one at the screen. The app accepts connections from this computer only, with a token only the user
 can read. The Flatpak, Snap and AppImage packages contain no `umlcraft-cli`; a server from the
-Linux tarball, `.deb` or `.rpm` reaches the Flatpak app (it shares the network and
+Linux tarball, `.deb`, `.rpm` or Arch package reaches the Flatpak app (it shares the network and
 `$XDG_RUNTIME_DIR/umlcraft` for that).
 
 `umlcraft-cli export` writes diagrams as images without an AI client, e.g. in a build script,
@@ -372,7 +374,7 @@ wait for nixpkgs.
 3. The [release workflow](.github/workflows/release.yml) checks that the tag and the metainfo
    match the version, builds the Windows `.zip` and installer (Inno Setup 7,
    `packaging/windows/umlcraft.iss`, tried out by installing and uninstalling it), the Linux
-   `.tar.gz`, `.deb`, `.rpm`,
+   `.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst` (Arch, tried out with pacman in a container),
    `.AppImage`, `.flatpak` and `.snap` and the macOS `.dmg`, adds the third-party license
    notices (`cargo about`, configured in `about.toml`) and creates a draft release. The Linux
    packages are all made from the one Linux binary; their files are in `packaging/linux`.

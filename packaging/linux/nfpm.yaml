@@ -1,10 +1,13 @@
-# The .deb and .rpm packages, built with nfpm (https://nfpm.goreleaser.com) from the repository
-# root after install-desktop-files.sh has filled dist/linux/usr, with VERSION set:
+# The .deb, .rpm and Arch (.pkg.tar.zst) packages, built with nfpm (https://nfpm.goreleaser.com)
+# from the repository root after install-desktop-files.sh has filled dist/linux/usr, with VERSION
+# set:
 #   nfpm package -f packaging/linux/nfpm.yaml -p deb -t dist/UmlCraft-$VERSION-linux-x64.deb
+# (`-p archlinux` for Arch.)
 #
 # The binary links libxcb, FreeType and xkbcommon; GPUI loads Vulkan, Wayland and Fontconfig at
 # run time, so these are listed by hand. The rpm requires sonames, which Fedora and openSUSE
-# both provide under different package names.
+# both provide under different package names. The Arch package carries the name and the
+# dependencies of packaging/arch/PKGBUILD, which builds the same package from source for the AUR.
 name: umlcraft
 version: ${VERSION}
 arch: amd64
@@ -50,8 +53,30 @@ contents:
     dst: /usr/share/doc/umlcraft/LICENSE-APACHE
   - src: THIRD-PARTY-LICENSES.html
     dst: /usr/share/doc/umlcraft/THIRD-PARTY-LICENSES.html
+  # Where Arch keeps a package's licenses.
+  - src: LICENSE-MIT
+    dst: /usr/share/licenses/umlcraft/LICENSE-MIT
+    packager: archlinux
+  - src: LICENSE-APACHE
+    dst: /usr/share/licenses/umlcraft/LICENSE-APACHE
+    packager: archlinux
+
+archlinux:
+  packager: UmlCraft <app@umlcraft.com>
 
 overrides:
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+      - libxcb
+      - freetype2
+      - libxkbcommon
+      - libxkbcommon-x11
+      - vulkan-icd-loader
+      - wayland
+      - fontconfig
+      - hicolor-icon-theme
   deb:
     depends:
       - libc6 (>= 2.35)
