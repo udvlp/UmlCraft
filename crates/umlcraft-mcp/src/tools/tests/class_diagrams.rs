@@ -284,6 +284,52 @@ fn labels_of_both_ends_fit_between_classes_laid_out_left_to_right() {
 }
 
 #[test]
+fn labels_of_both_ends_keep_their_ends_on_a_short_line_down() {
+    // A line 68 long between two classes, one above the other, navigable both ways: each
+    // end's role and multiplicity stay at that end, on opposite sides of the line. (They all
+    // went to one side, the lower end's role to the upper end.)
+    let mut host = Headless::new();
+    let r = build(
+        &mut host,
+        json!([
+            { "tool": "create_diagram", "arguments": { "kind": "class", "name": "both" } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram",
+              "tool": "class", "name": "Leser" } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram",
+              "tool": "class", "name": "Buch" } },
+            { "tool": "move_node", "arguments": { "diagram": "$0.diagram",
+              "node": "$1.presentation", "x": 45, "y": 40, "width": 191, "height": 118 } },
+            { "tool": "move_node", "arguments": { "diagram": "$0.diagram",
+              "node": "$2.presentation", "x": 40, "y": 226, "width": 201, "height": 133 } },
+            { "tool": "connect", "arguments": { "diagram": "$0.diagram",
+              "tool": "association", "source": "$1.element", "target": "$2.element",
+              "source_end": { "role": "- leser", "multiplicity": "0..1",
+                              "navigability": "navigable" },
+              "target_end": { "role": "- buch", "multiplicity": "0..1",
+                              "navigability": "navigable" } } },
+        ]),
+    );
+    let (lines, _) = drawn_labels(&mut host, &id(&r[0]["diagram"]));
+    let (points, labels) = &lines[0];
+    assert_eq!(points.len(), 2, "{points:?}");
+    let (x, middle) = (points[0].x, (points[0].y + points[1].y) / 2.0);
+    let upper = |r: &Rect| r.center().y < middle;
+    let left = |r: &Rect| r.center().x < x;
+    let rect = |text: &str| labels.iter().find(|(t, _)| t.contains(text)).unwrap().1;
+    let (leser, buch) = (rect("leser"), rect("buch"));
+    assert!(upper(&leser) && !upper(&buch), "{labels:?}");
+    let ones: Vec<Rect> = labels.iter().filter(|(t, _)| t == "0..1").map(|(_, r)| *r).collect();
+    let [at_leser, at_buch] = match ones[..] {
+        [a, b] if upper(&a) => [a, b],
+        [a, b] => [b, a],
+        _ => panic!("{labels:?}"),
+    };
+    assert!(upper(&at_leser) && !upper(&at_buch), "{labels:?}");
+    assert_ne!(left(&leser), left(&at_leser), "{labels:?}");
+    assert_ne!(left(&buch), left(&at_buch), "{labels:?}");
+}
+
+#[test]
 fn a_role_beside_a_generalization_keeps_to_its_target() {
     let mut host = Headless::new();
     let d = id(&run(&mut host, "get_document", json!({}))["diagrams"][0]["id"]);

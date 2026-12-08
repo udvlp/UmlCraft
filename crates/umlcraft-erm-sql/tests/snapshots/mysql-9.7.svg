@@ -206,7 +206,7 @@
 <polyline points="1211.8,1257.26 1272.05,1249.74" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1211.8,1272.74 1272.05,1280.26" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="388.96,964.28 630,960.74" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="567.77" y="984.86" font-size="12">[0,n]</text>
+<text x="591.16" y="984.52" font-size="12">[0,n]</text>
 <polyline points="340.18,989.99 340.02,1150" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="305.54" y="1137.44" font-size="12">[0,m]</text>
 <polyline points="321.52,949.3 143.81,800" fill="none" stroke="#000000" stroke-width="1"/>
@@ -224,7 +224,7 @@
 <polyline points="804.38,718.99 992.04,510" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="977.61" y="545.05" font-size="12">[1,1]</text>
 <polyline points="780.64,754.15 689.78,940" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="713.37" y="913.85" font-size="12">[0,n]</text>
+<text x="707.22" y="926.43" font-size="12">[0,n]</text>
 <polyline points="698.18,721.36 740,690 740,590 692,510" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="710.86" y="531.56" font-size="12">[0,1]</text>
 <polyline points="680,760 680,940" fill="none" stroke="#000000" stroke-width="1"/>
@@ -232,7 +232,7 @@
 <polyline points="440.27,783.09 281.62,510" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="255.5" y="542.8" font-size="12">[1,1]</text>
 <polyline points="480.01,823.44 650.71,940" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="535.65" y="901.81" font-size="12">[0,n]</text>
+<text x="571.99" y="926.63" font-size="12">[0,n]</text>
 <polyline points="581.03,629.17 314.7,510" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="327.59" y="508.88" font-size="12">[1,1]</text>
 <polyline points="621.2,668.76 675.96,940" fill="none" stroke="#000000" stroke-width="1"/>
@@ -261,7 +261,7 @@
 <polyline points="664.62,470 641.09,439.41" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="692.36,470 711.13,439.62" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="480.67,487.55 320,489.42" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="349.29" y="476.34" font-size="12">[1,1]</text>
+<text x="335.29" y="476.5" font-size="12">[1,1]</text>
 <polyline points="558.99,485.8 630.04,487.09" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="558.92,489.8 629.96,491.09" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="590.54" y="512.13" font-size="12">[0,n]</text>
@@ -275,7 +275,7 @@
 <polyline points="2083.85,940 2074.59,909.9" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="2118.77,940 2163.07,909.2" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1821.24,964.22 1660,961" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1689.85" y="949.38" font-size="12">[1,1]</text>
+<text x="1666.5" y="948.91" font-size="12">[1,1]</text>
 <polyline points="1898.66,964.16 2040,961.09" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="2001.24" y="985.03" font-size="12">[0,1]</text>
 <polyline points="640,1283.75 672.05,1279.74" fill="none" stroke="#000000" stroke-width="1"/>
@@ -284,7 +284,7 @@
 <text x="594.98" y="1341.65" font-size="12">vorgesetzter</text>
 <text x="595.34" y="1361.07" font-size="12">[0,1]</text>
 <polyline points="585.01,1442.46 561.61,1378.05 583.55,1310" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="536.27" y="1339.15" font-size="12">[0,n]</text>
+<text x="540.57" y="1325.83" font-size="12">[0,n]</text>
 <polyline points="390,1155.42 428.43,1144.21" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="390,1172.08 420.24,1173.34" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="390,1188.75 431.72,1204.39" fill="none" stroke="#000000" stroke-width="1"/>
@@ -294,7 +294,7 @@
 <polyline points="1361.49,130 1363.72,100" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1390.77,130 1440.01,97.99" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1108.86,316.64 1021.4,470" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1046.86" y="446.43" font-size="12">[1,1]</text>
+<text x="1039.93" y="458.59" font-size="12">[1,1]</text>
 <polyline points="1139.95,282.52 1326.32,168.29" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1142.04,285.93 1328.41,171.71" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="1299.8" y="203.35" font-size="12">[0,n]</text>
@@ -302,7 +302,7 @@
 <polyline points="1150,940 1150,910" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1179.18,940 1225.16,908.48" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="901.19,964.25 730,960.96" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="759.84" y="949.3" font-size="12">[1,1]</text>
+<text x="736.48" y="948.85" font-size="12">[1,1]</text>
 <polyline points="978.53,964.08 1100,961.19" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="1061.26" y="985.18" font-size="12">[0,n]</text>
 <polyline points="1398.76,964.22 1560,961" fill="none" stroke="#000000" stroke-width="1"/>

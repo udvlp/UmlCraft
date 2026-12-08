@@ -205,7 +205,7 @@
 <polyline points="1605.6,1733.44 1641.71,1729.34" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1605.6,1750.93 1644.28,1758.25" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1277.48,1624.07 1001.21,1490" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="1048.35" y="1506.33" font-size="12">[1,1]</text>
+<text x="1033.96" y="1499.34" font-size="12">[1,1]</text>
 <polyline points="1323.84,1645.1 1500.6,1720" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="1447.61" y="1729.54" font-size="12">[0,n]</text>
 <polyline points="133.58,430 85.09,393.13" fill="none" stroke="#000000" stroke-width="1"/>
@@ -291,7 +291,7 @@
 <polyline points="1353.85,80 1344.59,49.9" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1388.77,80 1433.07,49.2" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="1143.87,279.92 981.62,430" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="966.63" y="405.8" font-size="12">[1,1]</text>
+<text x="969.96" y="406.46" font-size="12">[1,1]</text>
 <polyline points="1177.24,250.78 1335.76,120" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="1312.56" y="154.31" font-size="12">[0,1]</text>
 <polyline points="1757.69,1450 1738.99,1419.62" fill="none" stroke="#000000" stroke-width="1"/>
@@ -328,7 +328,7 @@
 <polyline points="947.69,80 928.99,49.62" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="975.38,80 998.91,49.41" fill="none" stroke="#000000" stroke-width="1"/>
 <polyline points="960,290 960,430" fill="none" stroke="#000000" stroke-width="1"/>
-<text x="923" y="403.45" font-size="12">[1,1]</text>
+<text x="925.5" y="417.45" font-size="12">[1,1]</text>
 <polyline points="960,240 960,120" fill="none" stroke="#000000" stroke-width="1"/>
 <text x="961.5" y="143.45" font-size="12">[0,1]</text>
 </svg>

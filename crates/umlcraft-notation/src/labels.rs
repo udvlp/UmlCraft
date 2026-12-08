@@ -60,11 +60,10 @@ const WIDER: [f32; 3] = [0.0, 16.0, 32.0];
 const LINE_COST: f32 = 1.0;
 const NODE_COST: f32 = 1.5;
 const LABEL_COST: f32 = 2.0;
-/// How far around a role or multiplicity other lines and fixed labels crowd it, and what that
-/// costs as a share of covering them: of the spots that cover nothing, it takes the free one,
-/// on the side of its line away from the lines of its neighbours, so that the labels of lines
-/// that meet a node side by side do not run into one another. A spot that covers something
-/// pays [`CROWD_MAX`], the most: a label never covers something to be clear of it.
+/// How far around a role or multiplicity the labelled lines that meet the node at its end and
+/// fixed labels crowd it, and what that costs at most and as a share of covering them: it
+/// takes the free spot, on the side of its line away from the lines of its neighbours, so
+/// that the labels of lines that meet a node side by side do not run into one another.
 const CLEAR: f32 = 6.0;
 const CROWD_SHARE: f32 = 0.5;
 const CROWD_MAX: f32 = 10.0;
@@ -125,18 +124,35 @@ pub fn place(nodes: &[NodeShape], edges: &mut [EdgeShape], measure: &dyn TextMea
                 .collect();
             let block = &blocks[k];
             let end = matches!(block.kind, LabelKind::Role { .. } | LabelKind::Multiplicity { .. });
+            // The node the label's end is at: only labelled lines that meet it crowd the
+            // label, since it is their labels it could run into. A line that merely passes (a
+            // constraint's between two associations) or one without labels (an attribute's in
+            // an ER diagram) would send it along its line toward the other end.
+            let node = match block.kind {
+                LabelKind::Role { source } | LabelKind::Multiplicity { source } => {
+                    Some(edges[block.edge].ends[usize::from(!source)])
+                }
+                LabelKind::Name | LabelKind::Keyword => None,
+            };
+            let neighbour = |e: usize| {
+                e == NO_EDGE
+                    || node.is_some_and(|node| {
+                        edges[e].ends.contains(&node) && !edges[e].labels.is_empty()
+                    })
+            };
+            let crowd = |i: usize| {
+                let crowd = nearby[k].crowd(block.rect(i), block.edge, &neighbour);
+                (crowd * CROWD_SHARE).min(CROWD_MAX)
+            };
+            // A spot that covers something is crowded like any other: Astah's spot often
+            // covers a little (the room around an arrowhead), and a charge for that alone
+            // would send the label far along its line.
             let score = |i: usize| {
                 let r = block.rect(i);
                 let moved = block.spots[i].distance(block.spots[0]);
-                let covers = nearby[k].cost(r) + overlaps(spaced(r), &others) * LABEL_COST;
-                // Being clear only counts among spots that cover nothing: one that covers
-                // something pays as much as the most crowded.
-                let crowd = match () {
-                    _ if !end => 0.0,
-                    _ if covers > 0.0 => CROWD_MAX,
-                    _ => (nearby[k].crowd(r, block.edge) * CROWD_SHARE).min(CROWD_MAX),
-                };
-                covers
+                let crowd = if end { crowd(i) } else { 0.0 };
+                nearby[k].cost(r)
+                    + overlaps(spaced(r), &others) * LABEL_COST
                     + crowd
                     + i as f32 * RANK_COST
                     + moved * DISTANCE_COST
@@ -704,15 +720,15 @@ impl Obstacles {
         boxes * NODE_COST + labels * LABEL_COST + lines * LINE_COST
     }
 
-    /// How much the lines of edges other than `own` and the fixed labels crowd a label at `r`
-    /// without covering it: what of them lies within [`CLEAR`] around it, weighed as
-    /// [`Obstacles::cost`] weighs covering.
-    fn crowd(&self, r: Rect, own: usize) -> f32 {
+    /// How much the lines of edges other than `own` that are a `neighbour` and the fixed
+    /// labels crowd a label at `r` without covering it: what of them lies within [`CLEAR`]
+    /// around it, weighed as [`Obstacles::cost`] weighs covering.
+    fn crowd(&self, r: Rect, own: usize, neighbour: &dyn Fn(usize) -> bool) -> f32 {
         let (near, on) = (r.inflate(CLEAR), r.inflate(1.0));
         let lines: f32 = self
             .segments
             .iter()
-            .filter(|s| s.2 != own)
+            .filter(|s| s.2 != own && neighbour(s.2))
             .map(|&(a, b, _)| inside_length(near, a, b) - inside_length(on, a, b))
             .sum();
         let labels = overlaps(near, &self.labels) - overlaps(spaced(r), &self.labels);
@@ -1009,18 +1025,34 @@ mod tests {
         let mut alone = vec![edge.clone()];
         place(&[], &mut alone, &measure);
         assert_eq!(alone[0].labels[0].anchor, astah);
-        // Another line, from elsewhere, runs past the role close by on the right without
-        // touching it: the role goes to the free side, on the left.
+        // Another line with a label of its own meets the same node close by on the right
+        // without touching the role: the role goes to the free side, on the left.
         let x = astah.x + width + GAP + 1.0;
-        let other = EdgeShape::new(
+        let mut other = EdgeShape::new(
             umlcraft_model::Id::generate(),
-            vec![Point::new(x, 0.0), Point::new(x, 200.0)],
-            [top, Rect::new(x - 20.0, 200.0, 40.0, 30.0)],
+            vec![Point::new(x, 0.0), Point::new(x, 100.0)],
+            [top, bottom],
         );
-        let mut both = vec![edge, other];
+        let far = Point::new(x + 10.0, 5.0);
+        other.labels.push(EdgeLabel::new("1".into(), far, crate::scene::LabelAlign::Left));
+        let mut both = vec![edge.clone(), other.clone()];
         place(&[], &mut both, &measure);
         let anchor = both[0].labels[0].anchor;
         assert!(anchor.x + width < 0.0, "{anchor:?}");
+        // A line without labels, or one that passes close by on its way elsewhere (a
+        // constraint's, an ER attribute's), leaves the role where it is: it would not move
+        // to the other side but along its line, toward the other end.
+        let mut bare = other.clone();
+        bare.labels.clear();
+        bare.ends = [Rect::new(x - 20.0, -30.0, 40.0, 30.0), bottom];
+        let mut passing = other;
+        passing.ends = [top, Rect::new(x - 20.0, 200.0, 40.0, 30.0)];
+        passing.points[1].y = 200.0;
+        for (case, near) in [("bare", bare), ("passing", passing)] {
+            let mut both = vec![edge.clone(), near];
+            place(&[], &mut both, &measure);
+            assert_eq!(both[0].labels[0].anchor, astah, "{case}");
+        }
     }
 
     #[test]
