@@ -61,6 +61,9 @@ fn agent(timeout: Option<Duration>) -> ureq::Agent {
     // ureq leaves the choice of rustls' cryptography to the application.
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
+        // rustls 0.23.48 deprecates ring for its lack of post-quantum key exchange. The other
+        // provider, aws-lc-rs, needs CMake and NASM to build; the update check stays with ring.
+        #[expect(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
     let tls = ureq::tls::TlsConfig::builder()

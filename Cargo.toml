@@ -31,7 +31,7 @@ gpui-kit = "^0.12.0"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-serde-saphyr = "2.2"
+serde-saphyr = "3.0"
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 indexmap = { version = "2", features = ["serde"] }
 thiserror = "2"
@@ -53,7 +53,7 @@ embed-resource = "3"
 # The MCP server's screenshot of the app window: the window's handle (as GPUI gives it) and the
 # Win32 calls that capture it. GPUI pulls in both, in these versions.
 raw-window-handle = "0.6"
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
