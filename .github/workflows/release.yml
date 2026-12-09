@@ -601,7 +601,8 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [version, checks, build-windows, build-macos, build-linux, linux-packages, flatpak, snap]
     runs-on: ubuntu-latest
-    # Holds UPDATE_SIGNING_KEY; required reviewers on it keep the key to approved releases.
+    # Holds UPDATE_SIGNING_KEY. The environment has no required reviewers: whoever may push a
+    # `v*` tag gets the checksums signed.
     environment: release
     permissions:
       contents: write
