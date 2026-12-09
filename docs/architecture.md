@@ -1809,8 +1809,8 @@ and stdout, one message per line (`umlcraft_mcp::protocol::serve`: `server/disco
 2026-07-28 has no handshake: each request names its version in
 `params._meta["io.modelcontextprotocol/protocolVersion"]`, its result carries `resultType`, and
 `server/discover` and `tools/list` add `ttlMs` and `cacheScope`; another version there gets
--32022 with the supported ones. A request without that key is answered as in 2025-06-18,
-2025-03-26 and 2024-11-05, agreed on by `initialize`; the server keeps no state between
+-32022 with the supported ones. A request without that key is answered as in 2025-11-25,
+2025-06-18, 2025-03-26 and 2024-11-05, agreed on by `initialize`; the server keeps no state between
 requests either way, so a client of 2026-07-28 that falls back to `initialize` works too.
 `server/discover` also declares the skills extension (`io.modelcontextprotocol/skills`):
 `umlcraft_mcp::skills` serves the skill `uml-modeling` (`skills/list`, `skills/get`, its files

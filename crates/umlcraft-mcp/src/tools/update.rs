@@ -73,6 +73,13 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
         return Err(format!("a {} has no `shared_style`", kind.type_name()));
     }
     let icon = args.get("icon").and_then(Value::as_bool);
+    let socket = args.get("socket").and_then(Value::as_bool);
+    if socket.is_some() && !matches!(kind, ElementKind::Interface(_)) {
+        return Err(format!("a {} has no `socket`: only interfaces do", kind.type_name()));
+    }
+    if icon == Some(false) && socket == Some(true) {
+        return Err("a socket is an icon: `socket` true does not go with `icon` false".into());
+    }
     let shown = model.shown_on(id);
     // A line's route goes to the one drawing of it that `diagram` (or the only one) names.
     let route = line::Route::parse(args)?;
@@ -117,16 +124,18 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
     if let Some(classifier) = uml::classifier(model, args)? {
         uml::set_classifier(&mut settings, classifier)?;
     }
-    // Robustness classes, and lifelines standing for an actor or a robustness class.
+    // Interfaces, robustness classes, and lifelines standing for an actor or a robustness
+    // class.
     let has_icon = match &settings {
+        ElementKind::Interface(_) => true,
         ElementKind::Lifeline(p) => {
             p.represents.is_some_and(|r| umlcraft_notation::sequence::type_has_icon(model, r))
         }
         _ => model.get(id).and_then(scene::robustness_icon).is_some(),
     };
     if icon.is_some() && !has_icon {
-        return Err("only classes whose first stereotype is boundary, control or entity, and \
-                    lifelines standing for an actor or such a class take `icon`"
+        return Err("only interfaces, classes whose first stereotype is boundary, control or \
+                    entity, and lifelines standing for an actor or such a class take `icon`"
             .into());
     }
     let represents_changed = match (&kind, &settings) {
@@ -308,7 +317,17 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
                 umlcraft_notation::shared::set_style(tx, diagram, presentation, style)?;
             }
             if let Some(icon) = icon {
-                tx.update_presentation(diagram, presentation, |p| p.style.iconic = icon)?;
+                tx.update_presentation(diagram, presentation, |p| {
+                    p.style.iconic = icon;
+                    // A box is neither ball nor socket.
+                    p.style.socket &= icon;
+                })?;
+            }
+            if let Some(socket) = socket {
+                tx.update_presentation(diagram, presentation, |p| {
+                    p.style.socket = socket;
+                    p.style.iconic |= socket;
+                })?;
             }
             if let Some(shown) = empty_slots {
                 tx.update_presentation(diagram, presentation, |p| {

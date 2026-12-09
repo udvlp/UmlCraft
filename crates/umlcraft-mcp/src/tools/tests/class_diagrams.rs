@@ -781,7 +781,22 @@ fn association_classes_constraints_shared_generalizations_and_robustness_icons()
         json!({ "id": g1["element"], "shared_style": "vertical", "constraints": ["complete"] }),
     );
     run(&mut host, "update_element", json!({ "id": screen["element"], "icon": false }));
-    // Only generalizations share, only robustness classes have an icon.
+    // An interface as a socket, which is an icon; as a box it is no socket any more.
+    let api = class(&mut host, "interface", "Api");
+    let style_of = |host: &Headless, node: &Value| {
+        let (d, id) = (d.as_str().unwrap().parse::<Id>().unwrap(), node["element"].as_str());
+        let view = host.document().model().view(d).unwrap();
+        view.presentations_of(id.unwrap().parse().unwrap()).next().unwrap().style.clone()
+    };
+    run(&mut host, "update_element", json!({ "id": api["element"], "socket": true }));
+    assert!(style_of(&host, &api).iconic && style_of(&host, &api).socket);
+    run(&mut host, "update_element", json!({ "id": api["element"], "socket": false }));
+    assert!(style_of(&host, &api).iconic && !style_of(&host, &api).socket);
+    run(&mut host, "update_element", json!({ "id": api["element"], "socket": true }));
+    run(&mut host, "update_element", json!({ "id": api["element"], "icon": false }));
+    assert!(!style_of(&host, &api).iconic && !style_of(&host, &api).socket);
+    refusal(&mut host, "update_element", json!({ "id": student["element"], "socket": true }));
+    // Only generalizations share, only interfaces and robustness classes have an icon.
     let wrong = json!({ "id": enrolment["element"], "shared_style": "vertical" });
     refusal(&mut host, "update_element", wrong);
     let wrong = json!({ "id": student["element"], "icon": true });

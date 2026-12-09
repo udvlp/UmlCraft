@@ -3441,6 +3441,10 @@ mod tests {
         let drawn = scene.node(node).unwrap();
         assert!(matches!(drawn.figure, Figure::StateInvariant));
         assert_eq!(drawn.rows.first().map(|r| r.text.as_str()), Some("x > 0"));
+        // It is drawn last, in front of the messages and their labels.
+        assert!(scene.edges.iter().any(|e| e.labels.iter().any(|l| !l.text.is_empty())));
+        let svg = crate::svg::render(&scene, &ApproxMeasure);
+        assert!(svg.rsplit("<text").next().unwrap().contains("x &gt; 0"), "{svg}");
     }
 
     #[test]

@@ -55,7 +55,7 @@ pub fn render_scaled(scene: &Scene, measure: &dyn TextMeasure, units: f32) -> St
         border: Paint::None,
         style: LineStyle::Solid,
     });
-    for node in &scene.nodes {
+    let node_shape = |svg: &mut Svg, node: &scene::NodeShape| {
         svg.fill = node.fill;
         svg.line = node.stroke;
         for p in draw::figure(node) {
@@ -67,13 +67,16 @@ pub fn render_scaled(scene: &Scene, measure: &dyn TextMeasure, units: f32) -> St
         svg.fill = None;
         svg.line = None;
         if draw::rows_on_backdrop(node) {
-            continue;
+            return;
         }
         for row in &node.rows {
             svg.ink = row.color;
             svg.row(row);
         }
         svg.ink = None;
+    };
+    for node in scene.nodes.iter().filter(|n| !draw::in_front_of_lines(n)) {
+        node_shape(&mut svg, node);
     }
     // The labels of combined fragments over the lifelines and bars that pass beneath them.
     for node in scene.nodes.iter().filter(|n| draw::rows_on_backdrop(n)) {
@@ -137,6 +140,9 @@ pub fn render_scaled(scene: &Scene, measure: &dyn TextMeasure, units: f32) -> St
                 svg.row(row);
             }
         }
+    }
+    for node in scene.nodes.iter().filter(|n| draw::in_front_of_lines(n)) {
+        node_shape(&mut svg, node);
     }
     svg.out += "</svg>\n";
     svg.out

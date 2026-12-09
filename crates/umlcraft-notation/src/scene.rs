@@ -2193,8 +2193,9 @@ fn layout_element(
     let more = |lines: &[Line]| lines.len().saturating_sub(1) as f32;
     match e.kind() {
         ElementKind::Interface(_) if style.iconic => {
-            // Astah: a circle of radius 10 in a 24 × 24 box, the bold name right below it.
-            let r = Rect::new(bounds.x, bounds.y, 24.0, 24.0);
+            // Astah: a circle of radius 10 filling a 20 × 20 box (its 2 px line reaches 1
+            // beyond), the bold name right below it.
+            let r = Rect::new(bounds.x, bounds.y, LOLLIPOP_BOX, LOLLIPOP_BOX);
             let top = r.center().y + LOLLIPOP_RADIUS;
             let rows = name_below(name_lines(12.0, true), r.center().x, top, 0.0, measure);
             // A socket opens to the left until `aim_sockets` turns it away from its line.
@@ -3982,6 +3983,8 @@ pub fn fitted_box(
 
 /// Radius of an interface drawn as a circle.
 pub const LOLLIPOP_RADIUS: f32 = 10.0;
+/// Width and height of the box of an interface drawn as a circle or socket, as Astah stores it.
+pub const LOLLIPOP_BOX: f32 = 2.0 * LOLLIPOP_RADIUS;
 
 /// The robustness icon a class may be drawn as: Astah offers it when the class's first
 /// stereotype is «boundary», «control» or «entity».
@@ -4196,7 +4199,9 @@ fn layout_classifier(
     if !style.hide_stereotypes {
         stereotypes.extend(e.data().stereotypes.iter().cloned());
     }
-    let mut header = stereotype_lines([&stereotypes], size, id, measure);
+    // Astah gives the keyword and each stereotype a row of its own, in their order.
+    let rows: Vec<Vec<String>> = stereotypes.into_iter().map(|s| vec![s]).collect();
+    let mut header = stereotype_lines(&rows, size, id, measure);
     // The name on the lines it is written on.
     let mut name =
         Line::broken(&crate::member::display_name(model, id), size, RowRole::Name, Some(id));
@@ -5625,6 +5630,24 @@ mod tests {
         assert_eq!(row.text, "+ aVeryLongAttributeName5");
     }
 
+    /// Measured on a class «service» «extra» exported to Astah: baselines 15.09 apart, each
+    /// row centered, the name below them.
+    #[test]
+    fn a_class_shows_each_stereotype_on_a_row_of_its_own() {
+        let (mut doc, ids) = order_system();
+        doc.edit("stereotypes", |tx| {
+            tx.update(ids.order, |e| e.stereotypes = vec!["service".into(), "extra".into()])
+        })
+        .unwrap();
+        let node = doc.model().shown_on(ids.order)[0].1;
+        let scene = build(doc.model(), ids.class_diagram, &Preview::default(), &ApproxMeasure);
+        let rows = &scene.node(node).unwrap().rows;
+        let texts: Vec<&str> = rows.iter().take(3).map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["<<service>>", "<<extra>>", "Order"]);
+        assert!((rows[1].rect.y - rows[0].rect.y - line_height(FONT_SIZE)).abs() < 0.01);
+        assert!((rows[2].rect.y - rows[1].rect.y - line_height(FONT_SIZE)).abs() < 0.01);
+    }
+
     #[test]
     fn hidden_compartments_and_lollipops() {
         let (mut doc, ids) = order_system();
@@ -5668,7 +5691,7 @@ mod tests {
         let scene = build(doc.model(), d, &Preview::default(), &ApproxMeasure);
         let circle = scene.nodes.iter().find(|n| n.element == Some(interface)).unwrap();
         assert!(matches!(circle.figure, Figure::Lollipop));
-        assert_eq!(circle.rect.size(), umlcraft_model::Size::new(24.0, 24.0));
+        assert_eq!(circle.rect.size(), umlcraft_model::Size::new(20.0, 20.0));
         let edge = scene.edge(realization).unwrap();
         assert!(edge.line == LineStyle::Solid && edge.target_marker == EndMarker::None);
 

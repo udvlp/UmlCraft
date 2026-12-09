@@ -372,6 +372,9 @@ fn main() {
             key(cx, "secondary-shift-t", Tidy, Some("Canvas")),
             key(cx, "secondary-0", ResetZoom, None),
             key(cx, "secondary-=", ZoomIn, None),
+            // Layouts whose `+` has a key of its own (German, next to Enter) have `=` on
+            // Shift+0, so `secondary-=` is not their plus key; on a US layout this is Ctrl+Shift+=.
+            key(cx, "secondary-+", ZoomIn, None),
             key(cx, "secondary--", ZoomOut, None),
             key(cx, "secondary-shift-0", ZoomToFit, None),
             key(cx, "secondary-,", OpenSettings, None),

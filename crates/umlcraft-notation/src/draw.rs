@@ -501,7 +501,8 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
                 ),
             ]
         }
-        Figure::Action => vec![rounded(r, 1.0, ACTION_RADIUS)],
+        // Astah outlines actions, object nodes and call behavior actions 2 px wide.
+        Figure::Action => vec![rounded(r, 2.0, ACTION_RADIUS)],
         Figure::Flow(shape) => crate::flow::outline(*shape, r),
         Figure::Dfd(figure, notation, copy) => crate::dfd::outline(*figure, *notation, *copy, r),
         Figure::Initial => {
@@ -598,7 +599,7 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             result
         }
         Figure::ObjectNode { exception } => {
-            let mut result = vec![frame(r, Paint::Fill)];
+            let mut result = vec![thick_frame(r)];
             result.extend(exception_mark(*exception));
             result
         }
@@ -641,7 +642,7 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             let (stem, bar, foot) = (bottom - 12.0, bottom - 7.5, bottom - 3.0);
             let mid = right - 17.5;
             vec![
-                rounded(r, 1.0, ACTION_RADIUS),
+                rounded(r, 2.0, ACTION_RADIUS),
                 thick(vec![Point::new(mid, foot), Point::new(mid, stem)]),
                 thick(vec![
                     Point::new(right - 12.0, foot),
@@ -804,6 +805,15 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             frame(r, Paint::Translucent),
             line(vec![Point::new(r.x, *header), Point::new(r.right(), *header)], solid),
         ],
+        // A free text has no outline; one given a fill color stands on it.
+        Figure::Text if node.fill.is_some() => vec![Primitive::Frame {
+            rect: r,
+            width: 0.0,
+            radius: 0.0,
+            fill: Paint::Fill,
+            border: Paint::None,
+            style: solid,
+        }],
         // A picture is drawn by the canvas and the SVG export themselves.
         Figure::Text | Figure::Image { .. } => Vec::new(),
         Figure::ErEntity { weak, associative } => {
@@ -1274,6 +1284,12 @@ pub fn backdrop(area: Rect, width: f32, size: f32, align: LabelAlign) -> Primiti
         border: Paint::None,
         style: LineStyle::Solid,
     }
+}
+
+/// Whether `node` is drawn after the lines and their labels: a state invariant, which Astah
+/// draws in front of the messages' labels (and which covers its lifeline and bar).
+pub fn in_front_of_lines(node: &NodeShape) -> bool {
+    matches!(node.figure, Figure::StateInvariant)
 }
 
 /// Whether the rows of `node` stand on a [`backdrop`], drawn after all nodes: the operator and

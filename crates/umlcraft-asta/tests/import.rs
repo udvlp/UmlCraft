@@ -422,6 +422,18 @@ fn sample_data_flow_diagrams() {
     let labels: Vec<&str> =
         built.edges.iter().flat_map(|e| e.labels.iter().map(|l| l.text.as_str())).collect();
     assert!(labels.contains(&"Card, Password"), "{labels:?}");
+    // The sample's green notes keep their color and are drawn on it.
+    let green: umlcraft_model::Color = "#99ff66".parse().unwrap();
+    let notes = dfds
+        .iter()
+        .flat_map(|d| {
+            let scene = scene::build(model, d.id(), &Preview::default(), &ApproxMeasure);
+            scene.nodes.into_iter().filter(|n| matches!(n.figure, Figure::Text))
+        })
+        .filter(|n| n.fill == Some(green))
+        .inspect(|n| assert_eq!(umlcraft_notation::draw::figure(n).len(), 1))
+        .count();
+    assert!(notes > 0);
 }
 
 /// Astah's requirement table keeps only its settings; its rows come from the requirements of
@@ -1094,4 +1106,47 @@ fn sample_er_diagrams() {
     assert_eq!(shown(|k| matches!(k, ElementKind::ErEntity(_))), 4);
     assert_eq!(shown(|k| matches!(k, ElementKind::ErRelationship(_))), 3);
     assert_eq!(shown(|k| matches!(k, ElementKind::ErAttribute(_))), 0);
+}
+
+/// Tidying a sequence diagram just imported leaves the order of the interaction's children
+/// alone: the import puts them where `sequence_edit::tidy` wants them.
+#[test]
+fn sample_interactions_keep_their_order_when_tidied() {
+    let Some(path) = astah_file("Sample.asta") else { return };
+    let imported = umlcraft_asta::import(&path).unwrap();
+    let owners: Vec<_> = imported
+        .model
+        .elements()
+        .filter(|e| {
+            matches!(e.kind(), ElementKind::Interaction | ElementKind::InteractionOperand(_))
+        })
+        .map(|e| e.id())
+        .collect();
+    assert!(!owners.is_empty());
+    let mut doc = umlcraft_model::Document::new(imported.model);
+    let order = |doc: &umlcraft_model::Document| -> Vec<Vec<String>> {
+        owners
+            .iter()
+            .map(|&o| {
+                let model = doc.model();
+                model
+                    .children(o)
+                    .iter()
+                    .map(|&c| {
+                        let e = model.get(c).unwrap();
+                        format!("{} {}", e.kind().type_name(), e.name())
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let before = order(&doc);
+    let sequences: Vec<_> =
+        diagrams(doc.model(), DiagramKind::Sequence).iter().map(|d| d.id()).collect();
+    // Not `tidy_all`, which would pass over a diagram it cannot tidy.
+    doc.edit("tidy", |tx| {
+        sequences.iter().try_for_each(|&d| umlcraft_notation::sequence_edit::tidy(tx, d))
+    })
+    .unwrap();
+    assert_eq!(before, order(&doc));
 }

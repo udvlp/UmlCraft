@@ -446,7 +446,12 @@ impl Importer<'_> {
             "TextPresentation" => {
                 let bounds = self.rect(p)?.translate(shift.x, shift.y);
                 let mut presentation = Presentation::text(bounds, r.text(p, "text"));
-                presentation.style.font_size = self.fill(p).font_size;
+                let style = self.fill(p);
+                presentation.style.font_size = style.font_size;
+                // Astah's texts are white unless colored, which is no fill here.
+                presentation.style.fill = style.fill.filter(|_| {
+                    !r.style(p, "fill.color").is_some_and(|c| c.eq_ignore_ascii_case("#FFFFFF"))
+                });
                 Some(presentation)
             }
             "LinePresentation" => {

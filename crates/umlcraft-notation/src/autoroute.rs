@@ -2093,7 +2093,8 @@ pub fn route_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usize> 
             continue;
         }
         let lollipop = p.style.iconic && matches!(kind, Some(ElementKind::Interface(_)));
-        let rect = if lollipop { Rect::new(bounds.x, bounds.y, 24.0, 24.0) } else { bounds };
+        let side = crate::scene::LOLLIPOP_BOX;
+        let rect = if lollipop { Rect::new(bounds.x, bounds.y, side, side) } else { bounds };
         if lollipop {
             lollipops.insert(boxes.len());
         }

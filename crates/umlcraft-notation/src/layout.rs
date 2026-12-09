@@ -1302,7 +1302,8 @@ fn arrange_grown(
         let size = if lollipop {
             // The circle and the name below it.
             let name = element.map_or(0.0, |e| measure.width(e.name(), scene::FONT_SIZE, true));
-            Size::new(name.max(24.0), 24.0 + scene::line_height(scene::FONT_SIZE))
+            let side = scene::LOLLIPOP_BOX;
+            Size::new(name.max(side), side + scene::line_height(scene::FONT_SIZE))
         } else {
             let size = scene::fitted_size(model, p, measure)
                 .or_else(|| scene::drawn_size(model, p, measure))

@@ -19,7 +19,7 @@ use crate::tools::{self, Reply};
 const MODERN: &str = "2026-07-28";
 
 /// The versions agreed on by `initialize`, newest first.
-const LEGACY: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 /// Where a request since 2026-07-28 names its version.
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";

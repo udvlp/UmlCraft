@@ -1149,12 +1149,14 @@ impl EdgeTool {
 pub fn can_show(diagram: DiagramKind, kind: &ElementKind) -> bool {
     match diagram {
         // Class diagrams may show components, nodes and instances too (object diagrams); Astah's
-        // API exports component and deployment diagrams as class diagrams.
+        // API exports component and deployment diagrams as class diagrams. Actors as well, as
+        // in Astah: dragged in from the model tree, there is no tool for them here.
         DiagramKind::Class => {
             is_class_like(kind)
                 || matches!(
                     kind,
                     ElementKind::Package
+                        | ElementKind::Actor(_)
                         | ElementKind::Comment(_)
                         | ElementKind::Component(_)
                         | ElementKind::Artifact(_)
@@ -2635,6 +2637,8 @@ mod tests {
         assert_eq!(class[0], Tool::Select);
         assert!(class.contains(&Tool::Node(NodeTool::Interface)));
         assert!(!class.contains(&Tool::Node(NodeTool::Actor)));
+        // An actor has no tool there, but one of the model may be shown, as in Astah.
+        assert!(can_show(DiagramKind::Class, &ElementKind::Actor(Default::default())));
         let use_case = palette(DiagramKind::UseCase);
         assert!(use_case.contains(&Tool::Edge(EdgeTool::Include)));
         assert!(palette(DiagramKind::Sequence).contains(&Tool::Node(NodeTool::Lifeline)));

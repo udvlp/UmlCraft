@@ -4041,7 +4041,9 @@ impl Render for DiagramCanvas {
                                 });
                                 return;
                             }
-                            for node in &scene.nodes {
+                            let (front, behind): (Vec<_>, Vec<_>) =
+                                scene.nodes.iter().partition(|n| draw::in_front_of_lines(n));
+                            for node in behind {
                                 p.node(node, editing_element);
                             }
                             p.images.end_frame(p.window);
@@ -4056,6 +4058,9 @@ impl Render for DiagramCanvas {
                             }
                             for edge in &scene.edges {
                                 p.edge(edge, selection.contains(&edge.id));
+                            }
+                            for node in front {
+                                p.node(node, editing_element);
                             }
                             let selected_nodes: Vec<&NodeShape> =
                                 scene.nodes.iter().filter(|n| selection.contains(&n.id)).collect();

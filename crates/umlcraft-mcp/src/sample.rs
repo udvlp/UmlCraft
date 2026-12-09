@@ -570,7 +570,7 @@ impl Builder<'_, '_> {
 
     /// An interface drawn as a circle.
     fn lollipop(&mut self, diagram: Id, element: Id, (x, y): (f32, f32)) -> Result<Id> {
-        let mut p = Presentation::node(Some(element), Rect::new(x, y, 24.0, 24.0));
+        let mut p = Presentation::node(Some(element), Rect::new(x, y, 20.0, 20.0));
         p.style.iconic = true;
         self.tx.add_presentation(diagram, p)
     }

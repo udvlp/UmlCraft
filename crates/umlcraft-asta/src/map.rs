@@ -1800,11 +1800,71 @@ impl Importer<'_> {
         if !kind.is_derived() {
             self.presentations(diagram, kind, object);
         }
+        if kind == DiagramKind::Sequence {
+            self.order_interaction(owner, diagram);
+        }
+        // Astah has no object diagrams of its own: they are class diagrams. One that shows
+        // objects and no classifier, package or component is taken for an object diagram, so
+        // that it offers the object tools.
+        if kind == DiagramKind::Class && self.shows_only_objects(diagram) {
+            self.update_kind(diagram, |k| match k {
+                ElementKind::Diagram(props) => {
+                    props.objects = true;
+                    true
+                }
+                _ => false,
+            });
+        }
         if kind == DiagramKind::CrudMatrix {
             self.matrices.push((diagram, object));
         }
         if kind == DiagramKind::TraceabilityMap {
             self.trace_maps.push((diagram, object));
+        }
+    }
+
+    /// Whether the nodes of `diagram` that show model elements are objects, at least one, and
+    /// comments.
+    fn shows_only_objects(&self, diagram: Id) -> bool {
+        let Some(view) = self.model.view(diagram) else { return false };
+        let mut objects = 0;
+        for p in view.presentations().iter().filter(|p| p.bounds().is_some()) {
+            match p.element.and_then(|e| self.model.get(e)).map(|e| e.kind()) {
+                Some(ElementKind::Instance(i)) if i.instance == InstanceKind::Object => {
+                    objects += 1
+                }
+                Some(ElementKind::Comment(_) | ElementKind::Diagram(_)) | None => {}
+                Some(_) => return false,
+            }
+        }
+        objects > 0
+    }
+
+    /// Orders an interaction's children as `sequence_edit::tidy` keeps them: what `diagram`
+    /// does not draw along the lifelines first (lifelines, constraints, the diagram itself),
+    /// then the messages, fragments, interaction uses and marks it shows. Otherwise the first
+    /// tidy of an imported project would change the model.
+    fn order_interaction(&mut self, interaction: Id, diagram: Id) {
+        let Some(view) = self.model.view(diagram) else { return };
+        let drawn = |id: &Id| {
+            let ordered = matches!(
+                self.model.get(*id).map(|e| e.kind()),
+                Some(
+                    ElementKind::Message(_)
+                        | ElementKind::CombinedFragment(_)
+                        | ElementKind::InteractionUse(_)
+                        | ElementKind::StateInvariant(_)
+                        | ElementKind::Termination(_)
+                )
+            );
+            ordered && view.presentations_of(*id).next().is_some()
+        };
+        let (last, first): (Vec<Id>, Vec<Id>) =
+            self.model.children(interaction).iter().partition(|id| drawn(id));
+        for (index, id) in first.into_iter().chain(last).enumerate() {
+            if self.model.children(interaction).get(index) != Some(&id) {
+                let _ = self.model.apply(Op::MoveElement { id, owner: interaction, index });
+            }
         }
     }
 
@@ -2365,6 +2425,38 @@ mod tests {
         };
         assert_eq!(bounds(order), Rect::new(20.0, 100.0, 100.0, 60.0));
         assert_eq!(bounds(item), Rect::new(250.0, 40.0, 100.0, 60.0));
+        assert!(matches!(m.get(diagram).unwrap().kind(), ElementKind::Diagram(p) if !p.objects));
+    }
+
+    #[test]
+    fn a_class_diagram_of_objects_only_is_an_object_diagram() {
+        let mut b = Builder::default();
+        let model = named(&mut b, "UModelImp", "Model");
+        let order = named(&mut b, "UClassifierImp", "Order");
+        let object = named(&mut b, "UObjectImp", "o1");
+        let classifiers = b.list(&[order]);
+        b.set(object, "classifiers", classifiers);
+        let diagram = named(&mut b, "UDiagramImp", "Objects");
+        let kind = b.string("Class Diagram");
+        b.set(diagram, "type", kind);
+        b.own(model, &[order, object, diagram]);
+        let p = b.instance("ObjectPresentation");
+        b.set(p, "model", Value::Object(object));
+        let at = b.instance("Pnt2d");
+        b.set(at, "x", Value::Double(40.0));
+        b.set(at, "y", Value::Double(40.0));
+        b.set(p, "location", Value::Object(at));
+        b.set(p, "width", Value::Double(100.0));
+        b.set(p, "height", Value::Double(60.0));
+        let presentations = b.list(&[p]);
+        b.set(diagram, "presentation", presentations);
+
+        let imported = import(&b.0).unwrap();
+        let m = &imported.model;
+        m.check().unwrap();
+        let diagram = m.elements().find(|e| e.name() == "Objects").unwrap();
+        assert!(m.view(diagram.id()).is_some_and(|v| v.presentations().len() == 1));
+        assert!(matches!(diagram.kind(), ElementKind::Diagram(p) if p.objects));
     }
 
     #[test]

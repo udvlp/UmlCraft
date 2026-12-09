@@ -819,7 +819,8 @@ pub fn list() -> Vec<Value> {
              lines below their name); on every diagram showing it, the shared style of a \
              generalization (one triangle for all generalizations to its general element) \
              or realization (one triangle for all realizations of its interface) \
-             and whether a class «boundary», «control» or «entity» is drawn as its icon; \
+             and whether a class «boundary», «control» or «entity» is drawn as its icon, \
+             an interface as a circle or socket; \
              whether a sequence diagram shows message numbers, return values and its frame; \
              whether a state machine diagram draws simple states with their name only; \
              the ends of associations and links (role, multiplicity, navigability, \
@@ -900,11 +901,18 @@ pub fn list() -> Vec<Value> {
                                                       one shared tree: sharing one kind makes \
                                                       the other separate lines again." },
                     "icon": { "type": "boolean",
-                              "description": "Classes whose first stereotype is boundary, control \
+                              "description": "Interfaces: drawn as a circle (ball) with the \
+                                              name below instead of a box. Classes whose \
+                                              first stereotype is boundary, control \
                                               or entity: drawn as the robustness icon. \
                                               Lifelines standing for an actor or such a \
                                               class: the head drawn as its icon (an actor's \
                                               is on by default)." },
+                    "socket": { "type": "boolean",
+                                "description": "Interfaces: drawn as the socket of a required \
+                                                interface, a half circle open away from its \
+                                                line (true also sets `icon`); false makes a \
+                                                socket a circle again." },
                 }),
                 &[
                     &activity_node,
