@@ -3,6 +3,25 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## 0.28.3 – 2026-12-09
+
+- **Zoom in with Ctrl and the plus key** on keyboards where plus has a key of its own
+  (German and others); before, only Ctrl+= zoomed in, which is Ctrl+Shift+0 there.
+- **Stereotypes** of a class, interface or enumeration stand on a row each, below the
+  keyword, instead of in one row separated by commas.
+- **Interfaces as circle or socket** sit 2 px further up and left: their box is 20 × 20
+  instead of 24 × 24, so lines meet them where they do in imported `.asta` files.
+- **Activity diagrams**: actions, call behavior actions and object nodes have a 2 px outline.
+- **Sequence diagrams**: a state invariant is drawn in front of the messages and their
+  labels.
+- **Actors on class diagrams**: an actor of the model can be shown on a class diagram and
+  associated with classes there; the `.asta` import keeps such actors.
+- **`.asta` import**: free texts keep their fill color (the notes of data flow diagrams); a
+  class diagram that shows only objects is opened as an object diagram, with the object
+  tools; tidying an imported sequence diagram no longer reorders the model.
+- **MCP**: `update_element` draws an interface as a circle (`icon`) or socket (`socket`);
+  `initialize` agrees on protocol version 2025-11-25.
+
 ## 0.28.2 – 2026-12-08
 
 - **Arch Linux**: each release carries a package for pacman
