@@ -441,17 +441,14 @@ fn nodes_of(view: &View) -> Nodes {
 /// action's or state's, or the frame), if that is shown.
 pub fn borne_nodes(model: &Model, diagram: Id) -> std::collections::HashMap<Id, Option<Id>> {
     let kind = model.diagram_kind(diagram);
-    let bordered = matches!(
-        kind,
-        Some(DiagramKind::Activity | DiagramKind::Flowchart | DiagramKind::StateMachine)
-    );
-    let Some(view) = model.view(diagram).filter(|_| bordered) else {
+    let Some(view) = model.view(diagram).filter(|_| kind.is_some_and(is_bordered)) else {
         return Default::default();
     };
     let nodes = nodes_of(view);
     view.presentations()
         .iter()
-        .filter(|p| borne_kind(model, kind, p).is_some())
+        // Ports keep to their hosts differently (`port_host`).
+        .filter(|p| borne_kind(model, kind, p).is_some_and(|b| b != Borne::Port))
         .map(|p| (p.id, owner_host(model, &nodes, diagram, p)))
         .collect()
 }
@@ -558,20 +555,24 @@ fn is_part(model: &Model, p: &Presentation) -> bool {
     matches!(element_kind(model, p), Some(ElementKind::Attribute(_)))
 }
 
+/// Whether diagrams of `kind` have nodes on the borders of others: ports on composite
+/// structure diagrams, pins and parameter nodes on activity diagrams and flowcharts, entry and
+/// exit points on state machine diagrams.
+fn is_bordered(kind: DiagramKind) -> bool {
+    matches!(
+        kind,
+        DiagramKind::CompositeStructure
+            | DiagramKind::Activity
+            | DiagramKind::Flowchart
+            | DiagramKind::StateMachine
+    )
+}
+
 /// Composite structure, activity and state machine diagrams, with their kind.
 fn bordered_views(model: &Model) -> impl Iterator<Item = (Id, &View, Option<DiagramKind>)> {
     model.views().filter_map(|(d, view)| {
         let kind = model.diagram_kind(d);
-        matches!(
-            kind,
-            Some(
-                DiagramKind::CompositeStructure
-                    | DiagramKind::Activity
-                    | DiagramKind::Flowchart
-                    | DiagramKind::StateMachine
-            )
-        )
-        .then_some((d, view, kind))
+        kind.is_some_and(is_bordered).then_some((d, view, kind))
     })
 }
 

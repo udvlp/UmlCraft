@@ -80,6 +80,18 @@ today.
   typed.
 - **Attributes typed in place**: `a : T []`, with a space before the brackets, is an array
   of `T`, as `a : T[]` is. Before, it was refused.
+- **Traceability maps** show every element within their depth, each where the fewest steps
+  reach it. Before, an element reached first by a longer way could hide what lies beyond
+  it.
+- **Traceability maps**: an element whose name runs over several lines shows its first line
+  as part of the name, not as the relationship's keyword, and it can be clicked to edit
+  there.
+- **Communication diagrams**: messages whose activators make a cycle get sequence numbers;
+  the cycle's first message in the interaction is numbered as one without an activator.
+  Before, they showed no number.
+- **CRUD matrices**: typing or clearing a cell sets exactly the letters typed, also where an
+  imported project holds several accesses for one function and data. Before, letters of the
+  others stayed in the cell.
 
 ## 0.28.3 – 2026-12-09
 

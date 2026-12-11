@@ -3,7 +3,8 @@
 //!
 //! A message's sequence number follows from the interaction: messages without an activator are
 //! numbered 1, 2, 3 in the interaction's order, and those a message's handling sends continue
-//! its number (`2.1`, `2.2`). Each arrow is 40 long, parallel to its link and 20 to the left of
+//! its number (`2.1`, `2.2`); where activators make a cycle, its first message counts as one
+//! without an activator. Each arrow is 40 long, parallel to its link and 20 to the left of
 //! the way it points, its label 45 to that side of the link, as Astah draws them.
 
 use std::collections::{HashMap, HashSet};
@@ -43,32 +44,53 @@ pub fn numbers(model: &Model, interaction: Id) -> HashMap<Id, String> {
             _ => None,
         })
         .collect();
-    let ids: HashSet<Id> = messages.iter().map(|m| m.0).collect();
-    let parent = |activator: Option<Id>| activator.filter(|a| ids.contains(a));
+    let parents = parents(&messages);
     let mut numbers = HashMap::new();
-    let mut seen = HashSet::new();
     fn assign(
         parent: Option<Id>,
         prefix: &str,
         messages: &[(Id, Option<Id>)],
-        of: &dyn Fn(Option<Id>) -> Option<Id>,
+        parents: &HashMap<Id, Option<Id>>,
         numbers: &mut HashMap<Id, String>,
-        seen: &mut HashSet<Id>,
     ) {
-        let children = messages.iter().filter(|m| of(m.1) == parent);
+        let children = messages.iter().filter(|m| parents[&m.0] == parent);
         for (i, &(id, _)) in children.enumerate() {
-            // A cycle of activators numbers each message once.
-            if !seen.insert(id) {
-                continue;
-            }
             let number =
                 if prefix.is_empty() { (i + 1).to_string() } else { format!("{prefix}.{}", i + 1) };
-            assign(Some(id), &number, messages, of, numbers, seen);
+            assign(Some(id), &number, messages, parents, numbers);
             numbers.insert(id, number);
         }
     }
-    assign(None, "", &messages, &parent, &mut numbers, &mut seen);
+    assign(None, "", &messages, &parents, &mut numbers);
     numbers
+}
+
+/// Each message's parent in the numbering: its activator if that is one of `messages`. In a
+/// cycle of activators, the cycle's first message in the interaction's order counts as sent
+/// without one, so every message gets a number and they make a forest.
+fn parents(messages: &[(Id, Option<Id>)]) -> HashMap<Id, Option<Id>> {
+    let order: HashMap<Id, usize> = messages.iter().enumerate().map(|(i, m)| (m.0, i)).collect();
+    let mut parents: HashMap<Id, Option<Id>> =
+        messages.iter().map(|&(id, a)| (id, a.filter(|a| order.contains_key(a)))).collect();
+    // Messages known to lead up to one sent without an activator.
+    let mut rooted: HashSet<Id> = HashSet::new();
+    for &(start, _) in messages {
+        let mut path = Vec::new();
+        let mut at = Some(start);
+        // Each message has one parent, so a walk ends at a root, at a message known to reach
+        // one, or runs into its own path: then the cycle is the path from there on.
+        while let Some(id) = at.filter(|id| !rooted.contains(id)) {
+            if let Some(from) = path.iter().position(|&p| p == id) {
+                let first = path[from..].iter().copied().min_by_key(|p| order[p]);
+                parents.insert(first.expect("a cycle has a message"), None);
+                break;
+            }
+            path.push(id);
+            at = parents[&id];
+        }
+        rooted.extend(path);
+    }
+    parents
 }
 
 /// A message's label: its number, guard and call, `2.1: [ok] save(order)`.
@@ -318,6 +340,44 @@ mod tests {
         let numbers = numbers(doc.model(), ids[0]);
         let of = |i: usize| numbers[&ids[i]].as_str();
         assert_eq!([of(1), of(2), of(3), of(4), of(5)], ["1", "2", "2.1", "2.1.1", "2.2"]);
+    }
+
+    #[test]
+    fn messages_in_an_activator_cycle_are_numbered_from_the_first_of_them() {
+        let mut doc = Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let mut ids = Vec::new();
+        doc.edit("x", |tx| {
+            let i = tx.create(root, ElementData::new("i", ElementKind::Interaction))?;
+            let lifeline = ElementKind::Lifeline(LifelineProps::default());
+            let a = tx.create(i, ElementData::new("a", lifeline.clone()))?;
+            let b = tx.create(i, ElementData::new("b", lifeline))?;
+            let mut message = || {
+                tx.create(
+                    i,
+                    ElementData::new("m", ElementKind::message(MessageSort::Synchronous, a, b)),
+                )
+            };
+            let first = message()?;
+            let (x, y, own, z) = (message()?, message()?, message()?, message()?);
+            // x and y activate each other, `own` itself, z is sent by y.
+            for (m, activator) in [(x, y), (y, x), (own, own), (z, y)] {
+                tx.update(m, |d| {
+                    if let ElementKind::Message(p) = &mut d.kind {
+                        p.activator = Some(activator);
+                    }
+                })?;
+            }
+            ids = vec![i, first, x, y, own, z];
+            Ok(())
+        })
+        .unwrap();
+        let numbers = numbers(doc.model(), ids[0]);
+        let of = |i: usize| numbers.get(&ids[i]).map(String::as_str);
+        assert_eq!(
+            [of(1), of(2), of(3), of(4), of(5)],
+            [Some("1"), Some("2"), Some("2.1"), Some("3"), Some("2.1.1")]
+        );
     }
 
     #[test]

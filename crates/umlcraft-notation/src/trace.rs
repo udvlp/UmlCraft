@@ -11,7 +11,7 @@
 //! including to the included use case, from the extending to the extended one, and along an
 //! association to an end marked navigable. An element also depends on the diagrams it owns.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use umlcraft_model::{
     DiagramKind, ElementKind, Id, Model, Navigability, Point, Rect, RefRole, Style,
@@ -152,8 +152,10 @@ pub struct Entry {
 }
 
 /// The elements the map `diagram` shows: its root, then what the root depends on (left) and
-/// what depends on it (right), each followed as deep as the map goes. An element shows once,
-/// where it is first reached; the relationships back to it are not followed again.
+/// what depends on it (right), each followed as deep as the map goes. The map is walked
+/// breadth-first, so an element shows once, where the fewest steps reach it (on a tie, the
+/// left side and the earlier sibling win), and everything within the depth shows; the
+/// relationships back to an element shown are not followed again.
 pub fn entries(model: &Model, diagram: Id) -> Vec<Entry> {
     let Some(p) = props(model, diagram).copied() else { return Vec::new() };
     let Some(root) = p.root.filter(|&r| model.contains(r)) else { return Vec::new() };
@@ -161,49 +163,45 @@ pub fn entries(model: &Model, diagram: Id) -> Vec<Entry> {
     let mut out =
         vec![Entry { element: root, parent: None, left: false, level: 0, relation: String::new() }];
     let mut seen: HashSet<Id> = HashSet::from([root]);
-    for (left, on) in [(true, p.targets), (false, p.sources)] {
-        if on {
-            follow(&relations, root, left, 1, p.depth as usize, &mut seen, &mut out);
+    let mut queue: VecDeque<(Id, bool, usize)> = [(true, p.targets), (false, p.sources)]
+        .into_iter()
+        .filter(|&(_, on)| on)
+        .map(|(left, _)| (root, left, 0))
+        .collect();
+    while let Some((from, left, level)) = queue.pop_front() {
+        if level >= usize::from(p.depth) {
+            continue;
+        }
+        let steps = if left { relations.targets(from) } else { relations.sources(from) };
+        for step in steps {
+            if seen.insert(step.other) {
+                out.push(Entry {
+                    element: step.other,
+                    parent: Some(from),
+                    left,
+                    level: level + 1,
+                    relation: step.relation.clone(),
+                });
+                queue.push_back((step.other, left, level + 1));
+            }
         }
     }
     out
 }
 
-fn follow(
-    relations: &Relations,
-    from: Id,
-    left: bool,
-    level: usize,
-    depth: usize,
-    seen: &mut HashSet<Id>,
-    out: &mut Vec<Entry>,
-) {
-    if level > depth {
-        return;
-    }
-    let steps = if left { relations.targets(from) } else { relations.sources(from) };
-    for step in steps {
-        if !seen.insert(step.other) {
-            continue;
-        }
-        out.push(Entry {
-            element: step.other,
-            parent: Some(from),
-            left,
-            level,
-            relation: step.relation.clone(),
-        });
-        follow(relations, step.other, left, level + 1, depth, seen, out);
-    }
+/// Whether `entry` gets a keyword row above its name: the relationship that led to it.
+fn has_keyword(entry: &Entry) -> bool {
+    !matches!(entry.relation.as_str(), "" | "diagram")
 }
 
 /// What a topic of the map says: the relationship that led to it as a keyword, then the
 /// element's name.
 fn topic_text(model: &Model, entry: &Entry, guillemets: bool) -> String {
     let name = crate::member::display_name(model, entry.element);
-    match entry.relation.as_str() {
-        "" | "diagram" => name,
-        relation => format!("{}\n{name}", keyword_text(relation, guillemets)),
+    if has_keyword(entry) {
+        format!("{}\n{name}", keyword_text(&entry.relation, guillemets))
+    } else {
+        name
     }
 }
 
@@ -215,6 +213,8 @@ pub fn scene(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Scene {
         return Scene::empty();
     }
     let guillemets = measure.display().guillemets;
+    let keywords: HashSet<Id> =
+        entries.iter().filter(|e| has_keyword(e)).map(|e| e.element).collect();
     let topics: Vec<Topic> = entries
         .iter()
         .map(|e| Topic {
@@ -243,8 +243,7 @@ pub fn scene(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Scene {
             let (rect, figure, mut rows) =
                 mindmap::topic_layout(&t.text, level, &t.style, Some(t.id), rect, measure);
             // The keyword above the name is no part of it.
-            let keyword = rows.len() > 1;
-            if keyword {
+            if keywords.contains(&t.id) {
                 rows[0].element = None;
                 rows[0].italic = true;
             }
@@ -324,5 +323,77 @@ mod tests {
         // Deleting the root leaves an empty map.
         doc.edit("delete", |tx| tx.delete(ids["Order"])).unwrap();
         assert!(entries(doc.model(), map).is_empty());
+    }
+
+    /// A model with classes `names`, a dependency for each pair of `depends` (client,
+    /// supplier) and a traceability map from `root` as deep as `depth`.
+    fn map(
+        names: &[&'static str],
+        depends: &[(&str, &str)],
+        root: &str,
+        depth: u8,
+    ) -> (Document, HashMap<&'static str, Id>) {
+        let mut doc = Document::new(Model::new("m"));
+        let owner = doc.model().root();
+        let mut ids = HashMap::new();
+        doc.edit("model", |tx| {
+            for &name in names {
+                ids.insert(name, tx.create(owner, ElementData::new(name, ElementKind::class()))?);
+            }
+            for (client, supplier) in depends {
+                let kind = ElementKind::Dependency(umlcraft_model::DirectedProps {
+                    client: ids[client],
+                    supplier: ids[supplier],
+                });
+                tx.create(owner, ElementData::new("", kind))?;
+            }
+            let mut kind = ElementKind::diagram(DiagramKind::TraceabilityMap);
+            if let ElementKind::Diagram(p) = &mut kind {
+                p.trace.root = Some(ids[root]);
+                p.trace.depth = depth;
+            }
+            ids.insert("map", tx.create(owner, ElementData::new("Trace", kind))?);
+            Ok(())
+        })
+        .unwrap();
+        (doc, ids)
+    }
+
+    #[test]
+    fn a_map_shows_every_element_within_its_depth_where_it_is_reached_first() {
+        // R depends on A and B, A on B, B on C: C is two steps from R.
+        let (doc, ids) =
+            map(&["R", "A", "B", "C"], &[("R", "A"), ("R", "B"), ("A", "B"), ("B", "C")], "R", 2);
+        let shown: Vec<(Id, Option<Id>, usize)> = entries(doc.model(), ids["map"])
+            .iter()
+            .map(|e| (e.element, e.parent, e.level))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (ids["R"], None, 0),
+                (ids["A"], Some(ids["R"]), 1),
+                (ids["B"], Some(ids["R"]), 1),
+                (ids["C"], Some(ids["B"]), 2),
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_relationship_makes_a_keyword_row() {
+        let (doc, ids) = map(
+            &["Order\nsystem", "Customer"],
+            &[("Order\nsystem", "Customer")],
+            "Order\nsystem",
+            1,
+        );
+        let scene = scene(doc.model(), ids["map"], &crate::scene::ApproxMeasure);
+        // The root's two-line name is all name.
+        let root = scene.node(ids["Order\nsystem"]).unwrap();
+        assert_eq!(root.rows.len(), 2);
+        assert!(root.rows.iter().all(|r| !r.italic && r.element == Some(ids["Order\nsystem"])));
+        let customer = scene.node(ids["Customer"]).unwrap();
+        assert!(customer.rows[0].italic && customer.rows[0].element.is_none());
+        assert!(!customer.rows[1].italic && customer.rows[1].element == Some(ids["Customer"]));
     }
 }

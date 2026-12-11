@@ -77,6 +77,15 @@ impl Line {
     pub fn is_member(&self) -> bool {
         matches!(self, Self::Member { .. })
     }
+
+    /// The element the line stands for: the group's diagram or the member; none for the total.
+    pub fn element(&self) -> Option<Id> {
+        match self {
+            Self::Group { diagram, .. } => Some(*diagram),
+            Self::Member { id, .. } => Some(*id),
+            Self::Total => None,
+        }
+    }
 }
 
 /// The lines of one axis, in order, and all members on it.
@@ -125,22 +134,33 @@ pub fn accesses(model: &Model) -> HashMap<(Id, Id), Crud> {
     map
 }
 
-/// The CRUD access element of `function` on `data`, if there is one.
-pub fn access_of(model: &Model, function: Id, data: Id) -> Option<Id> {
-    model.elements().find_map(|e| match e.kind() {
+/// The CRUD access elements of `function` on `data`: usually one or none, but an import may
+/// bring several, which the matrix shows together.
+fn accesses_of(model: &Model, function: Id, data: Id) -> impl Iterator<Item = Id> + '_ {
+    model.elements().filter_map(move |e| match e.kind() {
         ElementKind::CrudAccess(p) if p.function == function && p.data == data => Some(e.id()),
         _ => None,
     })
 }
 
+/// The CRUD access element of `function` on `data`, if there is one.
+pub fn access_of(model: &Model, function: Id, data: Id) -> Option<Id> {
+    accesses_of(model, function, data).next()
+}
+
 /// Sets what `function` does with `data`: makes, changes or (for nothing) deletes its access.
+/// Further accesses of the same pair go, so the cell shows `access` alone.
 pub fn set_access(
     tx: &mut Tx<'_>,
     function: Id,
     data: Id,
     access: Crud,
 ) -> umlcraft_model::Result<()> {
-    match access_of(tx.model(), function, data) {
+    let found: Vec<Id> = accesses_of(tx.model(), function, data).collect();
+    for &extra in found.iter().skip(1) {
+        tx.delete(extra)?;
+    }
+    match found.first().copied() {
         Some(id) if access.is_empty() => tx.delete(id),
         Some(id) => tx.update(id, |d| {
             if let ElementKind::CrudAccess(p) = &mut d.kind {
@@ -264,11 +284,7 @@ fn label(model: &Model, line: &Line, member: &dyn Fn(Id) -> String) -> String {
 }
 
 fn line_id(diagram: Id, line: &Line, salt: u128) -> Id {
-    match line {
-        Line::Group { diagram, .. } => *diagram,
-        Line::Member { id, .. } => *id,
-        Line::Total => synthetic(diagram, salt),
-    }
+    line.element().unwrap_or_else(|| synthetic(diagram, salt))
 }
 
 /// An id of the matrix's own for a node no element stands behind (totals, colored cells),
@@ -340,11 +356,7 @@ pub fn scene(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Scene {
     });
     for (i, (line, text)) in columns.iter().zip(&column_labels).enumerate() {
         let rect = Rect::new(lefts[i], ORIGIN, widths[i], ROW_HEIGHT);
-        let element = match line {
-            Line::Group { diagram, .. } => Some(*diagram),
-            Line::Member { id, .. } => Some(*id),
-            Line::Total => None,
-        };
+        let element = line.element();
         let role = if line.is_member() { RowRole::Name } else { RowRole::Stereotype };
         let text = cell_text(text.clone(), rect, LabelAlign::Center, role, element, measure);
         nodes.push(NodeShape {
@@ -365,11 +377,7 @@ pub fn scene(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Scene {
         let header_fill =
             if matches!(line, Line::Total) { FUNCTION_TOTAL } else { FUNCTION_HEADER };
         cells.push(colored(next_id(), header, header_fill));
-        let element = match line {
-            Line::Group { diagram, .. } => Some(*diagram),
-            Line::Member { id, .. } => Some(*id),
-            Line::Total => None,
-        };
+        let element = line.element();
         let role = if line.is_member() { RowRole::Name } else { RowRole::Stereotype };
         let indented = Rect::new(header.x + indent(line), y, first - indent(line), ROW_HEIGHT);
         let mut texts =
@@ -540,5 +548,38 @@ mod tests {
         doc.edit("remove", |tx| set_props(tx, matrix, |p| assert!(remove_from_axes(p, cases))))
             .unwrap();
         assert!(super::props(doc.model(), matrix).unwrap().rows.is_empty());
+    }
+
+    #[test]
+    fn setting_a_cell_replaces_every_access_of_its_pair() {
+        // An import may bring two accesses for one function and data, `C` and `R`.
+        let mut doc = Document::new(Model::new("p"));
+        let root = doc.model().root();
+        let mut ids = Vec::new();
+        doc.edit("crud", |tx| {
+            let order = tx.create(root, ElementData::new("Order", ElementKind::use_case()))?;
+            let customer = tx.create(
+                root,
+                ElementData::new("Customer", ElementKind::ErEntity(ErEntityProps::default())),
+            )?;
+            for letters in ["C", "R"] {
+                let kind = ElementKind::CrudAccess(CrudAccessProps {
+                    function: order,
+                    data: customer,
+                    access: Crud::parse(letters),
+                });
+                tx.create(root, umlcraft_model::ElementData::new("", kind))?;
+            }
+            ids = vec![order, customer];
+            Ok(())
+        })
+        .unwrap();
+        let [order, customer] = ids[..] else { unreachable!() };
+        let shown = |doc: &Document| accesses(doc.model()).get(&(order, customer)).copied();
+        assert_eq!(shown(&doc), Some(Crud::parse("CR")));
+        doc.edit("set", |tx| set_access(tx, order, customer, Crud::parse("C"))).unwrap();
+        assert_eq!(shown(&doc), Some(Crud::parse("C")));
+        doc.edit("clear", |tx| set_access(tx, order, customer, Crud::default())).unwrap();
+        assert_eq!(shown(&doc), None);
     }
 }
