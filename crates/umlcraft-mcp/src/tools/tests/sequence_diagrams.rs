@@ -1304,8 +1304,9 @@ fn x_alone_places_a_lifeline() {
 fn lifeline_and_message_names_keep_their_line_breaks() {
     let mut host = Headless::new();
     let mut calls = lifelines(&["a:A", "web\n(Linux VM)", "c:C"]);
-    calls.push(message("message", 1, 2, "fetch()", Some(100.0)));
-    calls.push(message("message", 1, 3, "check\nstock()", Some(130.0)));
+    // Below the taller head: a message there would go below it.
+    calls.push(message("message", 1, 2, "fetch()", Some(120.0)));
+    calls.push(message("message", 1, 3, "check\nstock()", Some(150.0)));
     let r = build(&mut host, json!(calls));
     let scene = drawn(&mut host, &r[0]["diagram"]);
     let h = scene::line_height(12.0);
@@ -1333,6 +1334,6 @@ fn lifeline_and_message_names_keep_their_line_breaks() {
     let texts: Vec<&str> = two.iter().map(|(t, _)| t.as_str()).collect();
     assert_eq!(texts, ["check", "stock()"]);
     // The last line as far above its arrow as the single line above its own.
-    assert!(((two[1].1 - 130.0) - (one[0].1 - 100.0)).abs() < 0.01, "{one:?} {two:?}");
+    assert!(((two[1].1 - 150.0) - (one[0].1 - 120.0)).abs() < 0.01, "{one:?} {two:?}");
     assert!((two[1].1 - two[0].1 - h).abs() < 0.01);
 }

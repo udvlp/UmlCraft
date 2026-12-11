@@ -10,7 +10,8 @@
 //! - [`draw`] turns a scene's figures into drawing primitives; [`svg`] writes them as an image.
 //! - [`metrics`] and [`arial`] hold the measured widths of Astah's fonts.
 //! - [`sequence`] draws sequence diagrams from the geometry Astah stores;
-//!   [`sequence_edit`] edits that geometry the way Astah does.
+//!   [`sequence_edit`] edits that geometry the way Astah does; both read it through
+//!   `sequence_geometry`.
 //! - [`state_edit`] keeps substates in the state or region they are drawn in and edits regions.
 //! - [`composite`] keeps parts inside their structured class and ports on their border;
 //!   [`activity`] does the same for pins and activity parameter nodes.
@@ -49,6 +50,7 @@ pub mod route;
 pub mod scene;
 pub mod sequence;
 pub mod sequence_edit;
+mod sequence_geometry;
 pub mod shared;
 pub mod state_edit;
 pub mod stress;

@@ -52,6 +52,14 @@ today.
 - **MCP**: a lifeline's `timeline` with a tick past the longest axis there can be is
   refused, also for a lifeline on no timing diagram. Before, a very large tick was stored as
   a small one.
+- **Sequence diagrams**: a lifeline whose name runs over several lines is edited where it is
+  drawn. Messages stay below its taller head, a termination's cross sits where its line
+  ends, a destroyed lifeline's cross at the end of the destroy message's bar, and the
+  diagram's frame keeps its margin below it. Before, these went by a head of one line.
+- **Sequence diagrams**: the label of a found message placed right of its lifeline stays on
+  one line. Before, it was broken into one word per line.
+- **Sequence diagrams**: a message label exactly as wide as the free stretch of its line can
+  no longer crash UmlCraft while it draws the diagram.
 
 ## 0.28.3 – 2026-12-09
 

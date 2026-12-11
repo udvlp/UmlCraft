@@ -24,6 +24,7 @@ use crate::scene::{
     EdgeLabel, EdgeShape, EndMarker, FONT_SIZE, Figure, HeadIcon, LabelAlign, LineStyle, NodeShape,
     Row, RowRole, TextMeasure, line_height,
 };
+use crate::sequence_geometry::{Geometry, Lane as GeoLane, Msg};
 
 /// Height of a lifeline's head box as Astah creates it.
 pub const HEAD_HEIGHT: f32 = 30.0;
@@ -284,78 +285,6 @@ fn signature(model: &Model, operation: Id, name: &str, style: &Style) -> String 
     text
 }
 
-/// An activation bar as laid out.
-#[derive(Clone, Copy)]
-struct Bar {
-    id: Id,
-    top: f32,
-    bottom: f32,
-    left: f32,
-    width: f32,
-    level: usize,
-}
-
-impl Bar {
-    fn right(&self) -> f32 {
-        self.left + self.width
-    }
-
-    fn contains(&self, y: f32) -> bool {
-        self.top - 0.5 <= y && y <= self.bottom + 0.5
-    }
-}
-
-/// A lifeline as laid out.
-struct LaneState {
-    head: Rect,
-    bars: Vec<Bar>,
-}
-
-impl LaneState {
-    fn center(&self) -> f32 {
-        self.head.center().x
-    }
-
-    /// The innermost bar at `y`, leaving out `except`.
-    fn bar_at(&self, y: f32, except: Option<Id>) -> Option<Bar> {
-        self.bars
-            .iter()
-            .filter(|b| b.contains(y) && Some(b.id) != except)
-            .max_by_key(|b| b.level)
-            .copied()
-    }
-
-    /// The bar a message arriving at `y` starts, if any.
-    fn bar_starting(&self, y: f32) -> Option<Bar> {
-        self.bars.iter().filter(|b| (b.top - y).abs() < 0.5).max_by_key(|b| b.level).copied()
-    }
-
-    /// Where a message at `y` meets this lifeline coming from the side `from_right`.
-    fn side(&self, bar: Option<Bar>, from_right: bool) -> f32 {
-        match bar {
-            Some(b) if from_right => b.right(),
-            Some(b) => b.left,
-            None => self.center(),
-        }
-    }
-}
-
-/// A message shown on the diagram.
-struct Msg {
-    presentation: Id,
-    element: Option<Id>,
-    source: Id,
-    target: Id,
-    y: f32,
-    end_y: Option<f32>,
-    gate_x: Option<f32>,
-    loop_x: Option<f32>,
-    label: Option<Point>,
-    style: Style,
-    sort: MessageSort,
-    gate: MessageGate,
-}
-
 /// Lays out the sequence diagram `diagram`: gives lifelines, bars, frames and fragments their
 /// figures and texts and returns the message edges.
 pub(crate) fn arrange(
@@ -366,7 +295,14 @@ pub(crate) fn arrange(
     measure: &dyn TextMeasure,
 ) -> (SequenceLayout, Vec<EdgeShape>) {
     let mut layout = SequenceLayout::default();
-    let mut lanes: HashMap<Id, LaneState> = HashMap::new();
+    // The heads where the nodes have them: a drag shows them moved before it ends.
+    let heads: HashMap<Id, Rect> = nodes
+        .iter()
+        .filter(|n| matches!(view.get(n.id).map(|p| &p.shape), Some(Shape::Lifeline { .. })))
+        .map(|n| (n.id, n.rect))
+        .collect();
+    let mut g = Geometry::of(model, diagram, view);
+    g.move_heads(&heads);
     let (hide_numbers, flat_numbers, hide_returns) = match model.get(diagram).map(|d| d.kind()) {
         Some(ElementKind::Diagram(p)) => {
             (p.hide_message_numbers, p.flat_message_numbers, p.hide_return_values)
@@ -379,27 +315,20 @@ pub(crate) fn arrange(
     for node in nodes.iter_mut() {
         let Some(p) = view.get(node.id) else { continue };
         match &p.shape {
-            Shape::Lifeline { length, destroyed, .. } => {
-                let Some(lifeline) = p.element else { continue };
-                let icon = if p.style.iconic { head_icon(model, lifeline) } else { HeadIcon::Box };
-                let head = node.rect;
-                let (line_top, rows) =
-                    lifeline_rows(model, lifeline, &p.style, head, icon, measure);
-                // A box head reaches down to where the line starts, below a name on several
-                // lines.
-                let head = match icon {
-                    HeadIcon::Box => Rect::new(head.x, head.y, head.width, line_top - head.y),
-                    _ => head,
-                };
-                let bottom = line_top + length;
+            Shape::Lifeline { .. } => {
+                let Some(lane) = g.lane(p.id).copied() else { continue };
+                let (_, rows) =
+                    lifeline_rows(model, lane.lifeline, &p.style, lane.head, lane.icon, measure);
+                let head = lane.drawn_head();
+                let (line_top, bottom) = (lane.line_top(), lane.bottom());
                 node.rect = Rect::new(head.x, head.y, head.width, bottom - head.y);
-                node.figure = Figure::Lifeline { head, icon, line: (line_top, bottom) };
+                node.figure = Figure::Lifeline { head, icon: lane.icon, line: (line_top, bottom) };
                 node.rows = rows;
-                if *destroyed {
-                    layout.destructions.push(Point::new(head.center().x, bottom));
+                if lane.destroyed {
+                    layout.destructions.push(Point::new(lane.center(), bottom));
                 }
-                layout.lanes.push(Lane { presentation: p.id, lifeline, center: head.center().x });
-                lanes.insert(p.id, LaneState { head, bars: Vec::new() });
+                let center = lane.center();
+                layout.lanes.push(Lane { presentation: p.id, lifeline: lane.lifeline, center });
             }
             Shape::Node { .. } if p.element == Some(diagram) => {
                 let name = model.get(diagram).map(|d| d.name()).unwrap_or_default();
@@ -526,29 +455,11 @@ pub(crate) fn arrange(
         }
     }
 
-    // Bars, with x from their lifeline and from the bars they lie within.
-    let mut bars: Vec<(Id, Id, f32, f32, f32)> = view
-        .presentations()
-        .iter()
-        .filter_map(|p| match p.shape {
-            Shape::Activation { lifeline, top, height, width } if lanes.contains_key(&lifeline) => {
-                Some((p.id, lifeline, top, top + height, width.unwrap_or(BAR)))
-            }
-            _ => None,
-        })
-        .collect();
-    bars.sort_by(|a, b| a.2.total_cmp(&b.2).then(b.3.total_cmp(&a.3)));
-    for &(id, lane, top, bottom, width) in &bars {
-        let state = lanes.get_mut(&lane).expect("filtered above");
-        let level = state.bars.iter().filter(|b| b.top <= top && bottom <= b.bottom).count();
-        let left = state.center() - width / 2.0 + level as f32 * BAR;
-        state.bars.push(Bar { id, top, bottom, left, width, level });
-    }
+    // Bars on the lifelines shown, with x from their lifeline and from the bars they lie within.
+    let bars: HashMap<Id, crate::sequence_geometry::Bar> =
+        g.bars.iter().filter(|b| g.lane(b.lane).is_some()).map(|b| (b.id, *b)).collect();
     for node in nodes.iter_mut() {
-        if let Some(Shape::Activation { lifeline, .. }) = view.get(node.id).map(|p| &p.shape)
-            && let Some(bar) =
-                lanes.get(lifeline).and_then(|l| l.bars.iter().find(|b| b.id == node.id))
-        {
+        if let Some(bar) = bars.get(&node.id) {
             node.rect = Rect::new(bar.left, bar.top, bar.width, bar.bottom - bar.top);
             node.figure = Figure::Activation;
             node.rows = Vec::new();
@@ -562,12 +473,13 @@ pub(crate) fn arrange(
         let Some(row) = node.rows.get_mut(k) else { continue };
         let (top, bottom) = (row.rect.y - GUARD_GAP, row.rect.bottom() + GUARD_GAP);
         // What each lifeline inside the frame takes up at the guard's height, from the left.
-        let mut taken: Vec<(f32, f32)> = lanes
-            .values()
+        let mut taken: Vec<(f32, f32)> = g
+            .lanes
+            .iter()
             .filter(|l| frame.x < l.center() && l.center() < frame.right())
             .filter(|l| l.head.y < bottom)
             .map(|l| {
-                let bars = l.bars.iter().filter(|b| b.top < bottom && b.bottom > top);
+                let bars = g.bars_on(l.id).filter(|b| b.top < bottom && b.bottom > top);
                 bars.fold((l.center(), l.center()), |(lo, hi), b| {
                     (lo.min(b.left), hi.max(b.right()))
                 })
@@ -590,14 +502,10 @@ pub(crate) fn arrange(
     // Bars are not nodes of their own presentations' bounds; add those the scene left out.
     let present: HashSet<Id> = nodes.iter().map(|n| n.id).collect();
     for p in view.presentations() {
-        let Shape::Activation { lifeline, .. } = p.shape else { continue };
         if present.contains(&p.id) {
             continue;
         }
-        let Some(bar) = lanes.get(&lifeline).and_then(|l| l.bars.iter().find(|b| b.id == p.id))
-        else {
-            continue;
-        };
+        let Some(bar) = bars.get(&p.id) else { continue };
         nodes.push(NodeShape {
             id: p.id,
             element: None,
@@ -618,57 +526,29 @@ pub(crate) fn arrange(
         (combined, order.get(&n.id).copied().unwrap_or(usize::MAX))
     });
 
-    let frame =
-        view.presentations().iter().find(|p| p.element == Some(diagram)).and_then(|p| p.bounds());
-    let messages: Vec<Msg> = view
-        .presentations()
+    // The messages between lifelines shown.
+    let messages: Vec<Msg> = g
+        .messages
         .iter()
-        .filter_map(|p| {
-            let Shape::Message { source, target, y, end_y, gate_x, loop_x, labels } = p.shape
-            else {
-                return None;
-            };
-            if !lanes.contains_key(&source) || !lanes.contains_key(&target) {
-                return None;
-            }
-            let props = p.element.and_then(|e| model.get(e)).and_then(|e| match e.kind() {
-                ElementKind::Message(m) => Some(m),
-                _ => None,
-            });
-            Some(Msg {
-                presentation: p.id,
-                element: p.element,
-                source,
-                target,
-                y,
-                end_y,
-                gate_x,
-                loop_x,
-                label: labels.name,
-                style: p.style.clone(),
-                sort: props.map_or(MessageSort::Synchronous, |m| m.sort),
-                gate: props.map_or(MessageGate::None, |m| m.gate),
-            })
-        })
+        .filter(|m| g.lane(m.source).is_some() && g.lane(m.target).is_some())
+        .copied()
         .collect();
-    let numbers =
-        if hide_numbers { HashMap::new() } else { numbers(&messages, &lanes, flat_numbers) };
-    let returns = if hide_returns { HashMap::new() } else { returns(model, &messages, &lanes) };
+    let numbers = if hide_numbers { HashMap::new() } else { numbers(&messages, &g, flat_numbers) };
+    let returns = if hide_returns { HashMap::new() } else { returns(model, &messages, &g) };
+    let plain = Style::default();
     let edges: Vec<EdgeShape> = messages
         .iter()
         .map(|m| {
-            let label = Label {
-                number: numbers.get(&m.presentation),
-                returned: returns.get(&m.presentation),
-            };
-            message_edge(model, m, &lanes, frame, label, measure, &mut layout)
+            let label = Label { number: numbers.get(&m.id), returned: returns.get(&m.id) };
+            let style = view.get(m.id).map_or(&plain, |p| &p.style);
+            message_edge(model, m, style, &g, label, measure, &mut layout)
         })
         .collect();
     time_constraints(model, view, &edges, nodes, measure);
 
     layout.slots = slots(model, diagram, view);
-    layout.left = lanes.values().map(|l| l.head.x).reduce(f32::min).unwrap_or(0.0);
-    layout.right = lanes.values().map(|l| l.head.right()).reduce(f32::max).unwrap_or(0.0);
+    layout.left = g.lanes.iter().map(|l| l.head.x).reduce(f32::min).unwrap_or(0.0);
+    layout.right = g.lanes.iter().map(|l| l.head.right()).reduce(f32::max).unwrap_or(0.0);
     (layout, edges)
 }
 
@@ -922,6 +802,20 @@ pub fn represents_actor(model: &Model, lifeline: Id) -> bool {
     head_icon(model, lifeline) == HeadIcon::Actor
 }
 
+/// The name a lifeline shows: `name : Type`, either of them hidden by `style`. None for
+/// anything but a lifeline.
+pub(crate) fn lifeline_text(model: &Model, lifeline: Id, style: &Style) -> Option<String> {
+    let e = model.get(lifeline)?;
+    let ElementKind::Lifeline(p) = e.kind() else { return None };
+    // A bound class shows what it binds: `list : List<Order>`.
+    let type_name = p.represents.filter(|&t| model.get(t).is_some() && !style.hide_instance_type);
+    let name = if style.hide_instance_name { "" } else { e.name() };
+    Some(match type_name {
+        Some(t) => format!("{name} : {}", crate::member::display_name(model, t)),
+        None => name.to_owned(),
+    })
+}
+
 /// Where a lifeline's dashed line starts, and its name: inside a box head, below an icon.
 /// Astah centers the name by its rounded width.
 pub(crate) fn lifeline_rows(
@@ -932,24 +826,17 @@ pub(crate) fn lifeline_rows(
     icon: HeadIcon,
     measure: &dyn TextMeasure,
 ) -> (f32, Vec<Row>) {
-    let Some(e) = model.get(lifeline) else { return (head.bottom(), Vec::new()) };
-    let ElementKind::Lifeline(p) = e.kind() else { return (head.bottom(), Vec::new()) };
-    // A bound class shows what it binds: `list : List<Order>`. Name and classifier may be
-    // hidden.
-    let type_name = p.represents.filter(|&t| model.get(t).is_some() && !style.hide_instance_type);
-    let name = if style.hide_instance_name { "" } else { e.name() };
-    let text = match type_name {
-        Some(t) => format!("{name} : {}", crate::member::display_name(model, t)),
-        None => name.to_owned(),
+    let Some(text) = lifeline_text(model, lifeline, style) else {
+        return (head.bottom(), Vec::new());
     };
     // On the lines it is written on, each centered; a box head grows for the lines after the
     // first, and the dashed line starts below them.
     let lines = crate::scene::text_lines(&text);
     let h = line_height(12.0);
-    let more = h * (lines.len() - 1) as f32;
-    let (line_top, row_top) = match icon {
-        HeadIcon::Box => (head.bottom() + more, head.y + ROW_17),
-        _ => (head.bottom() + h + more, head.bottom() + LABEL_TO_ROW),
+    let line_top = head.bottom() + crate::sequence_geometry::name_below(lines.len(), icon);
+    let row_top = match icon {
+        HeadIcon::Box => head.y + ROW_17,
+        _ => head.bottom() + LABEL_TO_ROW,
     };
     let rows = lines
         .into_iter()
@@ -1068,21 +955,17 @@ pub(crate) fn frame_with_tab(
 /// message that started the bar ("2.1"), the others count from 1. Messages that branch off the
 /// same point share a number with "-A", "-B" appended. Replies have none. `flat` counts all
 /// calls from top to bottom instead.
-fn numbers(messages: &[Msg], lanes: &HashMap<Id, LaneState>, flat: bool) -> HashMap<Id, String> {
+fn numbers(messages: &[Msg], g: &Geometry, flat: bool) -> HashMap<Id, String> {
     let mut calls: Vec<&Msg> = messages.iter().filter(|m| m.sort != MessageSort::Reply).collect();
-    calls.sort_by(|a, b| a.y.total_cmp(&b.y).then(end(a).total_cmp(&end(b))));
+    calls.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.end().total_cmp(&b.end())));
     if flat {
-        return calls
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.presentation, (i + 1).to_string()))
-            .collect();
+        return calls.iter().enumerate().map(|(i, m)| (m.id, (i + 1).to_string())).collect();
     }
     // The bar each call starts; of two calls arriving at one bar's top, the first in order.
     let mut started: HashMap<Id, Id> = HashMap::new();
     for m in &calls {
-        if let Some(bar) = lanes[&m.target].bar_starting(end(m)) {
-            started.entry(bar.id).or_insert(m.presentation);
+        if let Some(bar) = g.bar_starting(m.target, m.end()) {
+            started.entry(bar.id).or_insert(m.id);
         }
     }
     let mut parent_of: HashMap<Id, Option<Id>> = HashMap::new();
@@ -1090,11 +973,11 @@ fn numbers(messages: &[Msg], lanes: &HashMap<Id, LaneState>, flat: bool) -> Hash
         let parent = if m.gate == MessageGate::Found {
             None
         } else {
-            let own = lanes[&m.target].bar_starting(end(m)).map(|b| b.id);
-            let from = lanes[&m.source].bar_at(m.y, own.filter(|_| m.source == m.target));
+            let own = g.bar_starting(m.target, m.end()).map(|b| b.id);
+            let from = g.bar_at_but(m.source, m.y, own.filter(|_| m.source == m.target));
             from.and_then(|b| started.get(&b.id).copied())
         };
-        parent_of.insert(m.presentation, parent);
+        parent_of.insert(m.id, parent);
     }
     let mut numbers: HashMap<Id, String> = HashMap::new();
     let mut counts: HashMap<Option<Id>, usize> = HashMap::new();
@@ -1103,13 +986,13 @@ fn numbers(messages: &[Msg], lanes: &HashMap<Id, LaneState>, flat: bool) -> Hash
         // Calls leaving the same point at the same height branch; a message to self never does,
         // whichever of them comes first.
         let first = calls[i];
-        let parent = parent_of[&first.presentation];
+        let parent = parent_of[&first.id];
         let mut j = i + 1;
         while j < calls.len()
             && first.source != first.target
             && (calls[j].y - first.y).abs() < 0.5
             && calls[j].source == first.source
-            && parent_of[&calls[j].presentation] == parent
+            && parent_of[&calls[j].id] == parent
             && calls[j].source != calls[j].target
         {
             j += 1;
@@ -1126,21 +1009,17 @@ fn numbers(messages: &[Msg], lanes: &HashMap<Id, LaneState>, flat: bool) -> Hash
             } else {
                 base.clone()
             };
-            numbers.insert(m.presentation, number);
+            numbers.insert(m.id, number);
         }
         i = j;
     }
     numbers
 }
 
-fn end(m: &Msg) -> f32 {
-    m.end_y.unwrap_or(m.y)
-}
-
 /// The return values shown, by message presentation: a call and the reply that answers it
 /// (the one leaving the bar the call started) show the same value, the reply's or else the
 /// call's own; a call without a reply shows its own.
-fn returns(model: &Model, messages: &[Msg], lanes: &HashMap<Id, LaneState>) -> HashMap<Id, String> {
+fn returns(model: &Model, messages: &[Msg], g: &Geometry) -> HashMap<Id, String> {
     let own = |m: &Msg| match m.element.and_then(|e| model.get(e)).map(|e| e.kind()) {
         Some(ElementKind::Message(p)) if !p.return_value.trim().is_empty() => {
             Some(p.return_value.clone())
@@ -1149,24 +1028,24 @@ fn returns(model: &Model, messages: &[Msg], lanes: &HashMap<Id, LaneState>) -> H
     };
     let mut returns = HashMap::new();
     for reply in messages.iter().filter(|m| m.sort == MessageSort::Reply) {
-        let call = lanes[&reply.source].bar_at(reply.y, None).and_then(|bar| {
+        let call = g.bar_at(reply.source, reply.y).and_then(|bar| {
             messages.iter().find(|m| {
                 m.sort != MessageSort::Reply
                     && m.target == reply.source
-                    && lanes[&m.target].bar_starting(end(m)).is_some_and(|b| b.id == bar.id)
+                    && g.bar_starting(m.target, m.end()).is_some_and(|b| b.id == bar.id)
             })
         });
         let Some(value) = own(reply).or_else(|| call.and_then(own)) else { continue };
         if let Some(call) = call {
-            returns.insert(call.presentation, value.clone());
+            returns.insert(call.id, value.clone());
         }
-        returns.insert(reply.presentation, value);
+        returns.insert(reply.id, value);
     }
     for call in messages.iter().filter(|m| m.sort != MessageSort::Reply) {
-        if !returns.contains_key(&call.presentation)
+        if !returns.contains_key(&call.id)
             && let Some(value) = own(call)
         {
-            returns.insert(call.presentation, value);
+            returns.insert(call.id, value);
         }
     }
     returns
@@ -1226,7 +1105,12 @@ fn between(
     free_stretches(span, taken)
         .into_iter()
         .filter(|&(l, r)| r - l >= width)
-        .map(|(l, r)| (center.clamp(l + half, r - half), (l + r) / 2.0))
+        .map(|(l, r)| {
+            let middle = (l + r) / 2.0;
+            // Rounding can leave a stretch as wide as the label too narrow to move it in.
+            let (least, most) = (l + half, r - half);
+            (if least <= most { center.clamp(least, most) } else { middle }, middle)
+        })
         .min_by(|(a, _), (b, _)| {
             let off = |x: &f32| ((x - center).abs() * 2.0).round();
             off(a).total_cmp(&off(b)).then((a - source).abs().total_cmp(&(b - source).abs()))
@@ -1237,31 +1121,36 @@ fn between(
 fn message_edge(
     model: &Model,
     m: &Msg,
-    lanes: &HashMap<Id, LaneState>,
-    frame: Option<Rect>,
+    style: &Style,
+    g: &Geometry,
     label: Label<'_>,
     measure: &dyn TextMeasure,
     layout: &mut SequenceLayout,
 ) -> EdgeShape {
-    let (from, to) = (&lanes[&m.source], &lanes[&m.target]);
-    let (y0, y1) = (m.y, end(m));
+    let (Some(from), Some(to)) = (g.lane(m.source), g.lane(m.target)) else {
+        unreachable!("only messages between lanes are drawn")
+    };
+    // The innermost bar on `lane` at `y`, or else the one starting there.
+    let starting_or_at = |lane: Id, y: f32| g.bar_starting(lane, y).or_else(|| g.bar_at(lane, y));
+    let (y0, y1) = (m.y, m.end());
     let points = match (m.gate, m.gate_x) {
         (MessageGate::Found, Some(gx)) => {
             let from_right = gx > to.center();
-            let bar = to.bar_starting(y0).or_else(|| to.bar_at(y0, None));
+            let bar = starting_or_at(to.id, y0);
             vec![Point::new(gx, y0), Point::new(to.side(bar, from_right), y0)]
         }
         (MessageGate::Lost, Some(gx)) => {
             let right = gx >= from.center();
-            vec![Point::new(from.side(from.bar_at(y0, None), right), y0), Point::new(gx, y0)]
+            let bar = g.bar_at(from.id, y0);
+            vec![Point::new(from.side(bar, right), y0), Point::new(gx, y0)]
         }
         _ if m.source == m.target => {
             // Out of the outer bar's right side, down and back into the bar the call starts.
-            let own = to.bar_starting(y1);
-            let outer = from.bar_at(y0, own.map(|b| b.id));
+            let own = g.bar_starting(to.id, y1);
+            let outer = g.bar_at_but(from.id, y0, own.map(|b| b.id));
             let start = from.side(outer, true);
             let y1 = if m.end_y.is_some() { y1 } else { y0 + SELF_DROP };
-            let end = to.side(own.or_else(|| to.bar_at(y1, None)), true);
+            let end = to.side(own.or_else(|| g.bar_at(to.id, y1)), true);
             let loop_x = match m.loop_x {
                 Some(x) => (from.center() + x).max(start + BAR),
                 None => start + SELF_WIDTH,
@@ -1275,12 +1164,11 @@ fn message_edge(
         }
         _ => {
             let right = to.center() >= from.center();
-            let start = from.side(from.bar_at(y0, None), right);
+            let start = from.side(g.bar_at(from.id, y0), right);
             let end = if m.sort == MessageSort::Create {
                 if right { to.head.x } else { to.head.right() }
             } else {
-                let bar = to.bar_starting(y1).or_else(|| to.bar_at(y1, None));
-                to.side(bar, !right)
+                to.side(starting_or_at(to.id, y1), !right)
             };
             if (y1 - y0).abs() > 0.5 {
                 let turn = if right { start + BRANCH_RUN } else { start - BRANCH_RUN };
@@ -1291,12 +1179,10 @@ fn message_edge(
         }
     };
     // A gate on the frame's border has no dot.
-    if let Some(gx) = m.gate_x {
-        let on_frame =
-            frame.is_some_and(|f| (gx - f.x).abs() < 1.5 || (gx - f.right()).abs() < 1.5);
-        if !on_frame {
-            layout.gates.push(Point::new(gx, y0));
-        }
+    if let Some(gx) = m.gate_x
+        && !crate::sequence_geometry::on_frame(g.diagram_frame.map(|(_, f)| f), gx)
+    {
+        layout.gates.push(Point::new(gx, y0));
     }
     let (line, target_marker) = match m.sort {
         MessageSort::Synchronous | MessageSort::Destroy => {
@@ -1308,7 +1194,7 @@ fn message_edge(
 
     let (stereotype, text) = m
         .element
-        .map(|e| message_parts(model, e, &m.style, false, measure.display().guillemets))
+        .map(|e| message_parts(model, e, style, false, measure.display().guillemets))
         .unwrap_or_default();
     let guard = match m.element.and_then(|e| model.get(e)).map(|e| e.kind()) {
         Some(ElementKind::Message(p)) if !p.guard.trim().is_empty() => format!("[{}] ", p.guard),
@@ -1348,23 +1234,23 @@ fn message_edge(
             let top = b.y - LABEL_ABOVE;
             let above = (if stereotype.is_some() { STEREOTYPE_ABOVE } else { 0.0 }) + raised;
             let span = (a.x.min(b.x), a.x.max(b.x));
-            let bars: Vec<(f32, f32)> = lanes
+            // The lifelines the line crosses, and their bars beside the label.
+            let crossed: Vec<&GeoLane> = g
+                .lanes
                 .iter()
-                .filter(|(id, _)| **id != m.source && **id != m.target)
-                .filter(|(_, l)| span.0 < l.center() && l.center() < span.1)
-                .flat_map(|(_, l)| &l.bars)
+                .filter(|l| l.id != m.source && l.id != m.target)
+                .filter(|l| span.0 < l.center() && l.center() < span.1)
+                .collect();
+            let bars: Vec<(f32, f32)> = crossed
+                .iter()
+                .flat_map(|l| g.bars_on(l.id))
                 .filter(|b| b.top < top + line_height(FONT_SIZE) && b.bottom > top - above)
-                .map(|b| (b.left, b.left + b.width))
+                .map(|b| (b.left, b.right()))
                 .collect();
             // Off the lifelines the line crosses and off the arrowhead, where the label fits
             // between them; a label too long for that covers the lifelines, and goes up a
             // little where it reaches over the arrowhead.
-            let crossed = lanes
-                .iter()
-                .filter(|(id, _)| **id != m.source && **id != m.target)
-                .map(|(_, l)| l.center())
-                .filter(|&x| span.0 < x && x < span.1)
-                .map(|x| (x - LINE_GAP, x + LINE_GAP));
+            let crossed = crossed.iter().map(|l| (l.center() - LINE_GAP, l.center() + LINE_GAP));
             let head = if b.x >= a.x { (b.x - HEAD_ROOM, b.x) } else { (b.x, b.x + HEAD_ROOM) };
             let beside_bars = bars.iter().map(|&(l, r)| (l - LINE_GAP, r + LINE_GAP));
             let taken: Vec<(f32, f32)> = beside_bars.chain(crossed).chain([head]).collect();
@@ -1393,8 +1279,9 @@ fn message_edge(
     // where it would run past the lifeline it calls: the last line stays where the whole label
     // would be.
     if let Some(first) = labels.first().cloned() {
-        let found = m.gate == MessageGate::Found && first.align == LabelAlign::Left;
+        // A label right of the lifeline has no room to keep: it stays as it is.
         let room = to.center() - first.anchor.x;
+        let found = m.gate == MessageGate::Found && first.align == LabelAlign::Left && room > 0.0;
         let lines: Vec<String> = crate::scene::text_lines(&first.text)
             .into_iter()
             .flat_map(|line| if found { break_lines(&line, room, measure) } else { vec![line] })
@@ -1439,7 +1326,7 @@ fn message_edge(
         target_marker,
         labels,
         fixed: true,
-        ..EdgeShape::new(m.presentation, points, [Rect::default(); 2])
+        ..EdgeShape::new(m.id, points, [Rect::default(); 2])
     }
 }
 
@@ -1494,6 +1381,7 @@ fn slots(model: &Model, diagram: Id, view: &View) -> Vec<Slot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sequence_geometry::Bar;
 
     #[test]
     fn labels_move_off_the_bars_their_line_crosses() {
@@ -1504,24 +1392,46 @@ mod tests {
         assert_eq!(clear_of_bars(300.0, 100.0, (100.0, 500.0), vec![(310.0, 320.0)]), 205.0);
     }
 
-    fn lane(x: f32, bars: &[(u128, f32, f32)]) -> LaneState {
+    /// A free stretch exactly as wide as the label, where rounding puts the label's least center
+    /// right of its greatest one: the label goes in the middle.
+    #[test]
+    fn a_label_as_wide_as_its_stretch_goes_in_the_middle() {
+        let (l, width) = (0.1_f32, 2.1_f32);
+        let r = l + width;
+        assert!(l + width / 2.0 > r - width / 2.0, "the rounding this is about");
+        let taken = vec![(-5.0, l), (r, 10.0)];
+        assert_eq!(between(0.0, width, (l, r), l, taken), Some((l + r) / 2.0));
+    }
+
+    /// A lifeline presentation `id` with its line at `x` and the bars `bars` (id, top, bottom).
+    fn lane(id: Id, x: f32, bars: &[(u128, f32, f32)]) -> (GeoLane, Vec<Bar>) {
+        let lane = GeoLane {
+            id,
+            lifeline: id,
+            head: Rect::new(x - 40.0, 40.0, 80.0, 40.0),
+            icon: HeadIcon::Box,
+            below: 0.0,
+            length: 300.0,
+            destroyed: false,
+        };
         let bars = bars
             .iter()
-            .map(|&(id, top, bottom)| Bar {
-                id: Id::from_u128(id),
+            .map(|&(bar, top, bottom)| Bar {
+                id: Id::from_u128(bar),
+                lane: id,
                 top,
                 bottom,
-                left: x - 5.0,
-                width: 10.0,
+                left: 0.0,
+                width: BAR,
                 level: 0,
             })
             .collect();
-        LaneState { head: Rect::new(x - 40.0, 40.0, 80.0, 40.0), bars }
+        (lane, bars)
     }
 
     fn msg(id: u128, source: Id, target: Id, y: f32, end_y: Option<f32>) -> Msg {
         Msg {
-            presentation: Id::from_u128(id),
+            id: Id::from_u128(id),
             element: None,
             source,
             target,
@@ -1530,7 +1440,6 @@ mod tests {
             gate_x: None,
             loop_x: None,
             label: None,
-            style: Style::default(),
             sort: MessageSort::Synchronous,
             gate: MessageGate::None,
         }
@@ -1539,10 +1448,10 @@ mod tests {
     #[test]
     fn numbers_take_the_first_call_into_a_bar_and_never_branch_a_message_to_self() {
         let (a, b, c) = (Id::from_u128(1), Id::from_u128(2), Id::from_u128(3));
-        let lanes = HashMap::from([
-            (a, lane(100.0, &[(10, 100.0, 200.0), (11, 150.0, 175.0)])),
-            (b, lane(300.0, &[(20, 100.0, 200.0)])),
-            (c, lane(500.0, &[(30, 100.0, 150.0)])),
+        let g = Geometry::of_lanes(vec![
+            lane(a, 100.0, &[(10, 100.0, 200.0), (11, 150.0, 175.0)]),
+            lane(b, 300.0, &[(20, 100.0, 200.0)]),
+            lane(c, 500.0, &[(30, 100.0, 150.0)]),
         ]);
         let messages = [
             // Two calls arrive at the top of b's bar; the first numbers what b sends from it.
@@ -1553,7 +1462,7 @@ mod tests {
             msg(103, a, b, 130.0, None),
             msg(104, a, a, 130.0, Some(150.0)),
         ];
-        let numbers = numbers(&messages, &lanes, false);
+        let numbers = numbers(&messages, &g, false);
         let number = |id: u128| numbers[&Id::from_u128(id)].clone();
         assert_eq!(number(102), "1.1");
         assert!(!number(103).contains('-') && !number(104).contains('-'), "{numbers:?}");

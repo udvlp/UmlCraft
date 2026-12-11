@@ -20,7 +20,8 @@ use umlcraft_model::{
     TimeConstraintProps, Tx, View,
 };
 
-use crate::sequence::SELF_DROP;
+use crate::sequence::{CONSTRAINT_LABEL, SELF_DROP};
+use crate::sequence_geometry::{Bar, Constraint, Frame, Geometry, Lane, Msg, on_frame};
 
 /// Height of the bar a call starts.
 pub const RECEIVER_BAR: f32 = 25.0;
@@ -42,8 +43,6 @@ const LIFELINE_LENGTH: f32 = 300.0;
 const FRAME_MARGIN: f32 = 15.0;
 /// The frame's top lies this far above the lifeline heads, as Astah puts it.
 const FRAME_ABOVE_HEADS: f32 = 35.093_75;
-/// Below an icon head, the name; the line starts below it.
-const ICON_NAME: f32 = 15.093_75;
 /// Distance between a new message and the last thing above it.
 const NEXT: f32 = 40.0;
 /// Space between the bar a call starts and the next call from the same sender to the same
@@ -69,119 +68,6 @@ const FRAGMENT_PADDING: f32 = 10.0;
 /// How far a fragment reaches beyond the left and right of a fragment drawn in it.
 const FRAGMENT_INSET: f32 = 10.0;
 
-#[derive(Clone, Copy)]
-struct Lane {
-    id: Id,
-    head: Rect,
-    length: f32,
-    destroyed: bool,
-    iconic: bool,
-}
-
-impl Lane {
-    fn line_top(&self) -> f32 {
-        self.head.bottom() + if self.iconic { ICON_NAME } else { 0.0 }
-    }
-
-    fn bottom(&self) -> f32 {
-        self.line_top() + self.length
-    }
-
-    fn center(&self) -> f32 {
-        self.head.center().x
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Bar {
-    id: Id,
-    lane: Id,
-    top: f32,
-    bottom: f32,
-}
-
-#[derive(Clone, Copy)]
-struct Msg {
-    id: Id,
-    element: Option<Id>,
-    source: Id,
-    target: Id,
-    y: f32,
-    end_y: Option<f32>,
-    sort: MessageSort,
-    /// Found or lost: drawn to or from a gate beside the lifeline.
-    gate: bool,
-}
-
-impl Msg {
-    fn end(&self) -> f32 {
-        self.end_y.unwrap_or(self.y)
-    }
-
-    /// Where the drawn line ends lowest: a message to self without an end of its own (a reply)
-    /// still loops down by [`SELF_DROP`].
-    fn drawn_end(&self) -> f32 {
-        if self.source == self.target && self.end_y.is_none() && !self.gate {
-            self.y + SELF_DROP
-        } else {
-            self.end()
-        }
-    }
-
-    /// Whether this message starts `bar`: the bar is on its target, starting where it ends.
-    fn starts(&self, bar: &Bar) -> bool {
-        bar.lane == self.target && (bar.top - self.end()).abs() < 0.5
-    }
-}
-
-#[derive(Clone)]
-struct Frame {
-    id: Id,
-    element: Id,
-    rect: Rect,
-    separators: Vec<f32>,
-}
-
-impl Frame {
-    /// Whether (`x`, `y`) lies inside the frame, below its top line.
-    fn contains(&self, x: f32, y: f32) -> bool {
-        let r = self.rect;
-        r.y < y && y < r.bottom() && r.x <= x && x <= r.right()
-    }
-
-    /// The operand (counted from the top) that (`x`, `y`) lies in, if inside the frame.
-    fn operand_at(&self, x: f32, y: f32) -> Option<usize> {
-        self.contains(x, y).then(|| self.separators.iter().filter(|&&s| s < y).count())
-    }
-}
-
-/// A state invariant or a termination on the lifeline presentation `lane`.
-#[derive(Clone, Copy)]
-struct Mark {
-    id: Id,
-    element: Id,
-    lane: Id,
-    rect: Rect,
-    termination: bool,
-}
-
-impl Mark {
-    /// Where it lies on its lifeline: an invariant's top, a cross's center.
-    fn y(&self) -> f32 {
-        if self.termination { self.rect.center().y } else { self.rect.y }
-    }
-}
-
-/// The node of a duration or time constraint.
-#[derive(Clone, Copy)]
-struct Constraint {
-    id: Id,
-    element: Id,
-    rect: Rect,
-    /// Its label's offset from its usual place, if moved by hand.
-    label: Option<umlcraft_model::Point>,
-}
-
 /// Size of a termination's cross.
 pub const CROSS: f32 = 20.0;
 /// State invariants: Astah's box, as wide whatever it reads (longer text wraps), at least as
@@ -198,165 +84,9 @@ pub fn invariant_height(lines: usize) -> f32 {
 }
 /// Time constraints: how far the line goes on beyond the message's arrowhead.
 pub const TIME_TICK: f32 = 30.0;
-/// Edge labels' height, by which constraint labels are centered on their point.
-const CONSTRAINT_LABEL: f32 = 15.093_75;
 
-/// The stored geometry of a sequence diagram.
-#[derive(Default)]
-struct Geometry {
-    lanes: Vec<Lane>,
-    bars: Vec<Bar>,
-    messages: Vec<Msg>,
-    /// Combined fragments and interaction uses.
-    frames: Vec<Frame>,
-    /// The diagram frame.
-    diagram_frame: Option<(Id, Rect)>,
-    notes: Vec<Rect>,
-    /// State invariants and terminations.
-    marks: Vec<Mark>,
-    /// Duration and time constraints.
-    constraints: Vec<Constraint>,
-}
-
+/// What only editing asks of the geometry.
 impl Geometry {
-    fn read(model: &Model, diagram: Id) -> Result<Self> {
-        let view = model.view_of(diagram)?;
-        let mut g = Geometry::default();
-        for p in view.presentations() {
-            match &p.shape {
-                Shape::Lifeline { head, length, destroyed } => g.lanes.push(Lane {
-                    id: p.id,
-                    head: *head,
-                    length: *length,
-                    destroyed: *destroyed,
-                    iconic: p.style.iconic,
-                }),
-                Shape::Activation { lifeline, top, height, .. } => {
-                    g.bars.push(Bar { id: p.id, lane: *lifeline, top: *top, bottom: top + height })
-                }
-                Shape::Message { source, target, y, end_y, gate_x, .. } => {
-                    let sort = p
-                        .element
-                        .and_then(|e| model.get(e))
-                        .and_then(|e| match e.kind() {
-                            ElementKind::Message(m) => Some(m.sort),
-                            _ => None,
-                        })
-                        .unwrap_or_default();
-                    g.messages.push(Msg {
-                        id: p.id,
-                        element: p.element,
-                        source: *source,
-                        target: *target,
-                        y: *y,
-                        end_y: *end_y,
-                        sort,
-                        gate: gate_x.is_some(),
-                    });
-                }
-                Shape::Fragment { bounds, separators, .. } => {
-                    if let Some(element) = p.element {
-                        g.frames.push(Frame {
-                            id: p.id,
-                            element,
-                            rect: *bounds,
-                            separators: separators.iter().map(|s| bounds.y + s).collect(),
-                        });
-                    }
-                }
-                Shape::Node { bounds, .. } if p.element == Some(diagram) => {
-                    g.diagram_frame = Some((p.id, *bounds));
-                }
-                Shape::Node { bounds, .. } => {
-                    let element = p.element.and_then(|e| model.get(e));
-                    match element.map(|e| e.kind()) {
-                        Some(ElementKind::InteractionUse(_)) => g.frames.push(Frame {
-                            id: p.id,
-                            element: p.element.expect("matched"),
-                            rect: *bounds,
-                            separators: Vec::new(),
-                        }),
-                        Some(
-                            ElementKind::StateInvariant(StateInvariantProps { lifeline })
-                            | ElementKind::Termination(TerminationProps { lifeline }),
-                        ) => {
-                            if let Some(lane) = lane_of(view, *lifeline) {
-                                g.marks.push(Mark {
-                                    id: p.id,
-                                    element: p.element.expect("matched"),
-                                    lane,
-                                    rect: *bounds,
-                                    termination: matches!(
-                                        element.map(|e| e.kind()),
-                                        Some(ElementKind::Termination(_))
-                                    ),
-                                });
-                            }
-                        }
-                        Some(
-                            ElementKind::DurationConstraint(_) | ElementKind::TimeConstraint(_),
-                        ) => {
-                            g.constraints.push(Constraint {
-                                id: p.id,
-                                element: p.element.expect("matched"),
-                                rect: *bounds,
-                                label: p.style.name_offset,
-                            });
-                        }
-                        _ => g.notes.push(*bounds),
-                    }
-                }
-                // Free texts, pictures and lines stay where they are, as in Astah.
-                Shape::Edge { .. }
-                | Shape::Arrow { .. }
-                | Shape::Text { .. }
-                | Shape::Image { .. }
-                | Shape::Topic { .. }
-                | Shape::TimingMessage { .. }
-                | Shape::TimingSpan { .. }
-                | Shape::TimingMark { .. }
-                | Shape::Line { .. } => {}
-            }
-        }
-        Ok(g)
-    }
-
-    fn lane(&self, id: Id) -> Option<&Lane> {
-        self.lanes.iter().find(|l| l.id == id)
-    }
-
-    /// The lifeline whose line runs at `x`: under its head, the nearest one.
-    fn lane_at(&self, x: f32) -> Option<&Lane> {
-        self.lanes
-            .iter()
-            .filter(|l| l.head.x - 0.5 <= x && x <= l.head.right() + 0.5)
-            .min_by(|a, b| (a.center() - x).abs().total_cmp(&(b.center() - x).abs()))
-    }
-
-    /// The cross that ends `lane` without a destroy message, if any.
-    fn termination(&self, lane: Id) -> Option<&Mark> {
-        self.marks.iter().find(|m| m.termination && m.lane == lane)
-    }
-
-    /// The state invariants on `lane`.
-    fn invariants(&self, lane: Id) -> impl Iterator<Item = &Mark> {
-        self.marks.iter().filter(move |m| !m.termination && m.lane == lane)
-    }
-
-    /// The message presentation showing the message `element`, if this diagram shows it.
-    fn message_of(&self, element: Id) -> Option<&Msg> {
-        self.messages.iter().find(|m| m.element == Some(element))
-    }
-
-    /// The innermost bar on `lane` at `y`.
-    fn bar_at(&self, lane: Id, y: f32) -> Option<Bar> {
-        self.bars
-            .iter()
-            .filter(|b| b.lane == lane && b.top - 0.5 <= y && y <= b.bottom + 0.5)
-            .min_by(|a, b| (a.bottom - a.top).total_cmp(&(b.bottom - b.top)))
-            .copied()
-    }
-
     /// The bar on `lane` that a message sent at `y` continues: one ending at most
     /// `CONTINUE_BAR` above, the lowest of them, unless a reply has ended it or it starts in
     /// an operand that `y` is not in.
@@ -373,7 +103,7 @@ impl Geometry {
     /// an operand of a combined fragment stays in it (see `fit_fragments`), so a message
     /// outside that operand does not continue it. One starting outside may run through.
     fn reaches(&self, lane: Id, top: f32, y: f32) -> bool {
-        let Some(x) = self.lane(lane).map(|l| l.center()) else { return true };
+        let Some(x) = self.center(lane) else { return true };
         self.frames.iter().all(|f| {
             let start = f.operand_at(x, top);
             start.is_none() || start == f.operand_at(x, y)
@@ -384,7 +114,7 @@ impl Geometry {
     /// `y`. A reply in another operand of a fragment that `y` lies in does not count: the
     /// operands of an `alt` are alternatives, and each may answer the call.
     fn replied(&self, bar: &Bar, y: f32) -> bool {
-        let x = self.lane(bar.lane).map_or(f32::MIN, |l| l.center());
+        let x = self.center(bar.lane).unwrap_or(f32::MIN);
         self.messages.iter().any(|m| {
             m.sort == MessageSort::Reply
                 && m.source == bar.lane
@@ -549,7 +279,7 @@ pub fn extent(model: &Model, diagram: Id, items: &[Id]) -> (f32, f32, Vec<Id>) {
             top = top.min(f.rect.y);
             bottom = bottom.max(f.rect.bottom());
             for lane in &g.lanes {
-                if f.rect.x <= lane.center() && lane.center() <= f.rect.right() {
+                if f.spans(lane.center()) {
                     touch(lane.id, &mut lanes);
                 }
             }
@@ -567,10 +297,9 @@ pub fn extent(model: &Model, diagram: Id, items: &[Id]) -> (f32, f32, Vec<Id>) {
 /// count.
 pub fn heads_bottom(model: &Model, diagram: Id, lifelines: &[Id], y: f32) -> Option<f32> {
     let g = Geometry::read(model, diagram).ok()?;
-    let view = model.view(diagram)?;
     g.lanes
         .iter()
-        .filter(|l| view.get(l.id).and_then(|p| p.element).is_some_and(|e| lifelines.contains(&e)))
+        .filter(|l| lifelines.contains(&l.lifeline))
         .map(Lane::line_top)
         .filter(|&top| top <= y + 0.5)
         .reduce(f32::max)
@@ -620,9 +349,8 @@ pub fn split_bars_below(
         };
         // What the bar holds down to the fragment's bottom, as `needed_in` counts it.
         let within = Bar { bottom, ..*bar };
-        let called = g.messages.iter().any(|m| m.starts(bar));
-        let least = bar.top + if called { RECEIVER_BAR } else { SENDER_BAR };
-        let need = needed_in(&g, within, None, least.min(bottom + BAR_MARGIN));
+        let least = least_bottom(&g, bar).min(bottom + BAR_MARGIN);
+        let need = needed_in(&g, within, &g.messages, least);
         splits.push((*bar, need, next));
     }
     for (bar, need, next) in splits {
@@ -860,14 +588,13 @@ pub fn add_message(
     };
     let reply_at = || reply_bar().map(|bar| bar.bottom);
     // A lost reply goes back out where the found message it answers came in.
-    let found_gate = |model: &Model| {
+    let found_gate = || {
         let bar = reply_bar()?;
-        let found =
-            g.messages.iter().find(|m| m.gate && m.sort != MessageSort::Reply && m.starts(&bar))?;
-        match model.view_of(diagram).ok()?.get(found.id)?.shape {
-            Shape::Message { gate_x, .. } => gate_x,
-            _ => None,
-        }
+        let found = g
+            .messages
+            .iter()
+            .find(|m| m.gated() && m.sort != MessageSort::Reply && m.starts(&bar))?;
+        found.gate_x
     };
     let mut presentation = Presentation::message(message, source, target, y);
     match (gate, sort) {
@@ -878,11 +605,8 @@ pub fn add_message(
             }
         }
         (MessageGate::Lost, _) => {
-            let (at, gate) = if sort == MessageSort::Reply {
-                (reply_at(), found_gate(tx.model()))
-            } else {
-                (None, None)
-            };
+            let (at, gate) =
+                if sort == MessageSort::Reply { (reply_at(), found_gate()) } else { (None, None) };
             if sort != MessageSort::Reply {
                 sender(tx, LOST_SENDER_BAR)?;
             }
@@ -910,7 +634,7 @@ pub fn add_message(
             // (Astah draws none there).
             let head =
                 Rect::new(to.head.x, y - to.head.height / 2.0, to.head.width, to.head.height);
-            let line_top = head.bottom() + if to.iconic { ICON_NAME } else { 0.0 };
+            let line_top = head.bottom() + to.below;
             let length = (to.bottom() - line_top).max(RECEIVER_BAR + BAR_MARGIN);
             tx.update_presentation(diagram, to.id, |p| {
                 if let Shape::Lifeline { head: h, length: l, .. } = &mut p.shape {
@@ -985,11 +709,9 @@ pub fn create_on_lifeline(
     name: &str,
 ) -> Result<(Id, Id)> {
     let model = tx.model();
-    let view = model.view_of(diagram)?;
     let g = Geometry::read(model, diagram)?;
     let lane = g.lane_at(at.x).ok_or(ModelError::Refused(Refusal::NotOnLifeline))?;
-    let lifeline =
-        view.get(lane.id).and_then(|p| p.element).ok_or(ModelError::NotFound(lane.id))?;
+    let lifeline = lane.lifeline;
     let interaction = model.element(diagram)?.owner().ok_or(ModelError::Root)?;
     let (kind, name) = if termination {
         (ElementKind::Termination(TerminationProps { lifeline }), "")
@@ -1080,7 +802,7 @@ pub fn add_constraint(tx: &mut Tx<'_>, diagram: Id, element: Id) -> Result<Id> {
     let bounds = match model.element(element)?.kind() {
         ElementKind::DurationConstraint(p) => {
             let (a, b) = (*shown(p.from)?, *shown(p.to)?);
-            let center = |lane: Id| g.lane(lane).map_or(0.0, |l| l.center());
+            let center = |lane: Id| g.center(lane).unwrap_or_default();
             let x = if a.source == a.target {
                 center(a.source) + crate::sequence::BAR / 2.0 + 20.0
             } else {
@@ -1112,7 +834,7 @@ fn time_bounds(g: &Geometry, m: &Msg) -> Rect {
 /// Roughly where a time constraint's line on `m` starts and ends: at the arrowhead and 30 on,
 /// away from the sender.
 fn time_tick(g: &Geometry, m: &Msg) -> (f32, f32) {
-    let center = |lane: Id| g.lane(lane).map_or(0.0, |l| l.center());
+    let center = |lane: Id| g.center(lane).unwrap_or_default();
     let (from, to) = (center(m.source), center(m.target));
     let dir = if m.source != m.target && to >= from { 1.0 } else { -1.0 };
     let tip = to - dir * crate::sequence::BAR / 2.0;
@@ -1211,12 +933,7 @@ pub fn cover(tx: &mut Tx<'_>, element: Id) -> Result<()> {
 
 /// Makes room for a new last operand in the frames of `fragment`.
 pub fn add_operand_space(tx: &mut Tx<'_>, fragment: Id) -> Result<()> {
-    let shown: Vec<(Id, Id)> = tx
-        .model()
-        .views()
-        .flat_map(|(diagram, view)| view.presentations_of(fragment).map(move |p| (diagram, p.id)))
-        .collect();
-    for (diagram, id) in shown {
+    for (diagram, id) in tx.model().shown_on(fragment) {
         // What follows the fragment goes down, so that the new operand does not take it in.
         let bottom = tx.model().view(diagram).and_then(|v| v.get(id)).and_then(|p| p.bounds());
         if let Some(bounds) = bottom {
@@ -1306,10 +1023,7 @@ pub fn delete_operand(tx: &mut Tx<'_>, operand: Id) -> Result<()> {
         return tx.delete(fragment);
     }
     let index = operands.iter().position(|&o| o == operand).unwrap_or(0);
-    let shown: Vec<(Id, Id)> = model
-        .views()
-        .flat_map(|(diagram, view)| view.presentations_of(fragment).map(move |p| (diagram, p.id)))
-        .collect();
+    let shown = model.shown_on(fragment);
     tx.delete(operand)?;
     for (diagram, id) in shown {
         tx.update_presentation(diagram, id, |p| {
@@ -1401,9 +1115,7 @@ pub fn follow_lifelines(tx: &mut Tx<'_>, before: &HashMap<(Id, Id), f32>) -> Res
                 continue;
             };
             let dx = head.center().x - old;
-            let on_frame =
-                frame.is_some_and(|f| (x - f.x).abs() < 1.5 || (x - f.right()).abs() < 1.5);
-            if dx.abs() > 0.01 && !on_frame {
+            if dx.abs() > 0.01 && !on_frame(frame, x) {
                 moved.push((diagram, p.id, x + dx));
             }
         }
@@ -1443,8 +1155,7 @@ pub fn set_lifeline_end(tx: &mut Tx<'_>, diagram: Id, presentation: Id, bottom: 
 pub fn reply_below_frames(tx: &mut Tx<'_>, diagram: Id, item: Id) -> Result<()> {
     let g = Geometry::read(tx.model(), diagram)?;
     let Some(m) = g.message_of(item) else { return Ok(()) };
-    let center = |lane: Id| g.lanes.iter().find(|l| l.id == lane).map(|l| l.center());
-    let (Some(a), Some(b)) = (center(m.source), center(m.target)) else { return Ok(()) };
+    let (Some(a), Some(b)) = (g.center(m.source), g.center(m.target)) else { return Ok(()) };
     let (left, right) = (a.min(b), a.max(b));
     let model = tx.model();
     let below = g
@@ -1523,9 +1234,7 @@ pub fn move_item(tx: &mut Tx<'_>, diagram: Id, element: Id, y: f32) -> Result<()
             }
         }
         for other in &g.messages {
-            let leaves =
-                other.source == bar.lane && bar.top - 0.5 <= other.y && other.y <= bar.bottom + 0.5;
-            if leaves && messages.insert(other.id) {
+            if bar.holds(other.source, other.y) && messages.insert(other.id) {
                 queue.extend(started(other));
             }
         }
@@ -1567,12 +1276,11 @@ pub fn move_item(tx: &mut Tx<'_>, diagram: Id, element: Id, y: f32) -> Result<()
     }
     for to in made {
         let bottom = to.bottom();
-        // An icon's name lies between its head and its line (`Lane::line_top`).
-        let name = if to.iconic { ICON_NAME } else { 0.0 };
+        // The name lies between its head and its line (`Lane::line_top`).
         tx.update_presentation(diagram, to.id, |p| {
             if let Shape::Lifeline { head, length, .. } = &mut p.shape {
                 head.y += dy;
-                *length = (bottom - head.bottom() - name).max(RECEIVER_BAR + BAR_MARGIN);
+                *length = (bottom - head.bottom() - to.below).max(RECEIVER_BAR + BAR_MARGIN);
             }
         })?;
     }
@@ -1675,24 +1383,33 @@ fn shrink_bar(tx: &mut Tx<'_>, diagram: Id, bar: Bar) -> Result<()> {
     if replied {
         return Ok(());
     }
-    // A bar a call starts is a receiver's; any other a sender's.
-    let called = g.messages.iter().any(|m| m.starts(&bar));
-    let least = bar.top + if called { RECEIVER_BAR } else { SENDER_BAR };
-    end_bar_at(tx, diagram, bar, needed_in(&g, bar, None, least))
+    end_bar_at(tx, diagram, bar, needed_in(&g, bar, &g.messages, least_bottom(&g, &bar)))
+}
+
+/// Where `bar` ends at the least: as long as a new bar, a receiver's if a call starts it, else a
+/// sender's.
+fn least_bottom(g: &Geometry, bar: &Bar) -> f32 {
+    let called = g.messages.iter().any(|m| m.starts(bar));
+    bar.top + if called { RECEIVER_BAR } else { SENDER_BAR }
 }
 
 /// How far down `bar` (as it was before an edit) must reach for what lies in it, at least to
-/// `least`: 20 below the last message (but `skip`) or bar inside.
-fn needed_in(g: &Geometry, bar: Bar, skip: Option<Id>, least: f32) -> f32 {
+/// `least`: 20 below the last of `messages` or bar inside.
+fn needed_in<'a>(
+    g: &Geometry,
+    bar: Bar,
+    messages: impl IntoIterator<Item = &'a Msg>,
+    least: f32,
+) -> f32 {
     let lane = bar.lane;
     let inside = |y: f32| bar.top + 0.5 < y && y <= bar.bottom + 0.5;
     let mut need = least;
-    for m in g.messages.iter().filter(|m| Some(m.id) != skip) {
+    for m in messages {
         if (m.source == lane && inside(m.y)) || (m.target == lane && inside(m.end())) {
             need = need.max(m.y.max(m.end()) + BAR_MARGIN);
         }
     }
-    for b in g.bars.iter().filter(|b| b.lane == lane && b.id != bar.id && inside(b.top)) {
+    for b in g.bars_on(lane).filter(|b| b.id != bar.id && inside(b.top)) {
         need = need.max(b.bottom + BAR_MARGIN);
     }
     need
@@ -1714,7 +1431,8 @@ fn end_at_reply(tx: &mut Tx<'_>, diagram: Id, bar: Bar, reply: Id) -> Result<()>
     if r.y <= bar.top + 0.5 || r.y >= bar.bottom - 0.01 {
         return Ok(());
     }
-    end_bar_at(tx, diagram, bar, needed_in(&g, bar, Some(reply), r.y))
+    let others = g.messages.iter().filter(|m| m.id != reply);
+    end_bar_at(tx, diagram, bar, needed_in(&g, bar, others, r.y))
 }
 
 /// Grows bars, lifelines and the diagram frame around their content and puts the
@@ -1863,20 +1581,17 @@ fn drop_orphans(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
 /// started it. A create message keeps the bar right below the head of the lifeline it made.
 fn drop_idle_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
     let g = Geometry::read(tx.model(), diagram)?;
-    let touches = |bar: &Bar, lane: Id, y: f32| {
-        lane == bar.lane && bar.top - 0.5 <= y && y <= bar.bottom + 0.5
-    };
     let constructs = |bar: &Bar, m: &Msg| {
         m.sort == MessageSort::Create
             && m.target == bar.lane
-            && g.lanes.iter().any(|l| l.id == bar.lane && (bar.top - l.line_top()).abs() < 0.5)
+            && g.lane(bar.lane).is_some_and(|l| (bar.top - l.line_top()).abs() < 0.5)
     };
     let idle: indexmap::IndexSet<Id> = g
         .bars
         .iter()
         .filter(|bar| {
             !g.messages.iter().any(|m| {
-                touches(bar, m.source, m.y) || touches(bar, m.target, m.end()) || constructs(bar, m)
+                bar.holds(m.source, m.y) || bar.holds(m.target, m.end()) || constructs(bar, m)
             })
         })
         .map(|bar| bar.id)
@@ -1959,9 +1674,6 @@ pub fn set_return_value(tx: &mut Tx<'_>, message: Id, value: &str) -> Result<()>
 /// in turn. Returns (bars, message presentations), each in drawing order.
 pub fn with_bar_messages(model: &Model, diagram: Id, bars: &[Id]) -> Result<(Vec<Id>, Vec<Id>)> {
     let g = Geometry::read(model, diagram)?;
-    let touches = |bar: &Bar, lane: Id, y: f32| {
-        lane == bar.lane && bar.top - 0.5 <= y && y <= bar.bottom + 0.5
-    };
     let mut gone_bars: indexmap::IndexSet<Id> =
         bars.iter().copied().filter(|&b| g.bars.iter().any(|bar| bar.id == b)).collect();
     let mut gone_messages: indexmap::IndexSet<Id> = indexmap::IndexSet::new();
@@ -1972,7 +1684,7 @@ pub fn with_bar_messages(model: &Model, diagram: Id, bars: &[Id]) -> Result<(Vec
             continue;
         };
         for m in &g.messages {
-            if !(touches(&bar, m.source, m.y) || touches(&bar, m.target, m.end())) {
+            if !(bar.holds(m.source, m.y) || bar.holds(m.target, m.end())) {
                 continue;
             }
             gone_messages.insert(m.id);
@@ -1996,12 +1708,8 @@ fn fit_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
     // Growing one bar can make room needed in a bar around it; a few rounds settle it.
     for _ in 0..16 {
         let g = Geometry::read(tx.model(), diagram)?;
-        // Bars and messages by lifeline, and messages by sender and receiver, so that each bar
-        // looks only at what happens on its own lifeline.
-        let mut bars_on: HashMap<Id, Vec<&Bar>> = HashMap::new();
-        for b in &g.bars {
-            bars_on.entry(b.lane).or_default().push(b);
-        }
+        // Messages by lifeline, and by sender and receiver, so that each bar looks only at what
+        // happens on its own lifeline.
         let mut messages_on: HashMap<Id, Vec<&Msg>> = HashMap::new();
         let mut between: HashMap<(Id, Id), Vec<&Msg>> = HashMap::new();
         for m in &g.messages {
@@ -2011,39 +1719,24 @@ fn fit_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
             }
             between.entry((m.source, m.target)).or_default().push(m);
         }
-        let bar_at = |lane: Id, y: f32| -> Option<Id> {
-            bars_on
-                .get(&lane)?
-                .iter()
-                .filter(|b| b.top - 0.5 <= y && y <= b.bottom + 0.5)
-                .min_by(|a, b| (a.bottom - a.top).total_cmp(&(b.bottom - b.top)))
-                .map(|b| b.id)
-        };
         let calls = |from: Id, to: Id| between.get(&(from, to)).into_iter().flatten().copied();
         let mut grown = Vec::new();
         for bar in &g.bars {
-            let inside = |y: f32| bar.top + 0.5 < y && y <= bar.bottom + 0.5;
-            let mut need = bar.bottom;
-            for b in bars_on[&bar.lane].iter().filter(|b| b.id != bar.id) {
-                if inside(b.top) {
-                    need = need.max(b.bottom + BAR_MARGIN);
-                }
-            }
-            for &m in messages_on.get(&bar.lane).into_iter().flatten() {
-                // A reply leaves its own bar at the end; anything else on the lifeline inside
-                // the bar needs room below.
-                let own_reply = m.sort == MessageSort::Reply
+            // Whether something on the bar's lifeline at `y` lies on this bar, not in one in it.
+            let on = |y: f32| g.bar_at(bar.lane, y).is_some_and(|b| b.id == bar.id);
+            // A reply leaves its own bar at the end; anything else on the lifeline inside the
+            // bar needs room below.
+            let own_reply = |m: &Msg| {
+                m.sort == MessageSort::Reply
                     && m.source == bar.lane
                     && (m.y - bar.bottom).abs() < 0.5
-                    && bar_at(bar.lane, m.y) == Some(bar.id);
-                if own_reply {
-                    continue;
-                }
-                if (m.source == bar.lane && inside(m.y))
-                    || (m.target == bar.lane && inside(m.end()))
-                {
-                    need = need.max(m.y.max(m.end()) + BAR_MARGIN);
-                }
+                    && on(m.y)
+            };
+            let others = || {
+                messages_on.get(&bar.lane).into_iter().flatten().copied().filter(|m| !own_reply(m))
+            };
+            let mut need = needed_in(&g, *bar, others(), bar.bottom);
+            for m in others() {
                 // A reply returns into the bar its call was sent from, however far below. A lost
                 // one returns nowhere.
                 if m.sort == MessageSort::Reply
@@ -2054,7 +1747,7 @@ fn fit_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
                     let call = calls(m.target, m.source)
                         .filter(|c| c.sort != MessageSort::Reply && c.y < m.y)
                         .max_by(|a, b| a.y.total_cmp(&b.y));
-                    if call.is_some_and(|c| bar_at(bar.lane, c.y) == Some(bar.id)) {
+                    if call.is_some_and(|c| on(c.y)) {
                         need = need.max(m.end() + BAR_MARGIN);
                     }
                 }
@@ -2063,7 +1756,7 @@ fn fit_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
                     let call = calls(m.target, m.source)
                         .filter(|c| c.sort != MessageSort::Reply && c.end() < m.y)
                         .max_by(|a, b| a.y.total_cmp(&b.y));
-                    if call.is_some_and(|c| bar_at(bar.lane, c.end()) == Some(bar.id)) {
+                    if call.is_some_and(|c| on(c.end())) {
                         need = need.max(m.y);
                     }
                 }
@@ -2072,9 +1765,8 @@ fn fit_bars(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
                 if m.sort == MessageSort::Synchronous
                     && m.source == bar.lane
                     && m.target != bar.lane
-                    && bar_at(bar.lane, m.y) == Some(bar.id)
-                    && let Some(called) =
-                        bars_on.get(&m.target).into_iter().flatten().find(|b| m.starts(b))
+                    && on(m.y)
+                    && let Some(called) = g.bars_on(m.target).find(|b| m.starts(b))
                 {
                     need = need.max(called.bottom);
                 }
@@ -2108,7 +1800,7 @@ fn fit_fragments(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
     // Inner fragments first, so that outer ones grow around them.
     for _ in 0..8 {
         let g = Geometry::read(tx.model(), diagram)?;
-        let center = |lane: Id| g.lane(lane).map_or(f32::MIN, |l| l.center());
+        let center = |lane: Id| g.center(lane).unwrap_or(f32::MIN);
         let mut grown = Vec::new();
         let mut moved = Vec::new();
         for f in &g.frames {
@@ -2120,27 +1812,28 @@ fn fit_fragments(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
             }
             let r = f.rect;
             let inside = |x: f32, y: f32| f.contains(x, y);
-            let bars = g.bars.iter().filter(|b| inside(center(b.lane), b.top)).map(|b| b.bottom);
-            // As in `sync_order`: a message is inside when both of its ends are, so one that
-            // crosses the frame's side does not grow the fragment it is not put into.
-            let messages = g
+            // What starts inside the frame. As in `sync_order`: a message is inside when both of
+            // its ends are, so one that crosses the frame's side does not grow the fragment it is
+            // not put into.
+            let bars_in: Vec<&Bar> =
+                g.bars.iter().filter(|b| inside(center(b.lane), b.top)).collect();
+            let messages_in: Vec<&Msg> = g
                 .messages
                 .iter()
                 .filter(|m| inside(center(m.source), m.y) && inside(center(m.target), m.y))
-                .map(|m| m.y.max(m.end()));
-            let frames = g
-                .frames
-                .iter()
-                .filter(|o| o.id != f.id && inside(o.rect.x, o.rect.y))
-                .map(|o| o.rect.bottom());
+                .collect();
+            let frames_in: Vec<&Frame> =
+                g.frames.iter().filter(|o| o.id != f.id && inside(o.rect.x, o.rect.y)).collect();
             let invariants = g
                 .marks
                 .iter()
                 .filter(|m| !m.termination && inside(center(m.lane), m.rect.y))
                 .map(|m| m.rect.bottom());
-            let need = bars
-                .chain(messages)
-                .chain(frames)
+            let need = bars_in
+                .iter()
+                .map(|b| b.bottom)
+                .chain(messages_in.iter().map(|m| m.y.max(m.end())))
+                .chain(frames_in.iter().map(|o| o.rect.bottom()))
                 .chain(invariants)
                 .fold(r.bottom(), |n, b| n.max(b + FRAGMENT_PADDING));
             // The last operand keeps room below its line, e.g. when the frame is made smaller.
@@ -2169,22 +1862,19 @@ fn fit_fragments(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
                 let above = if k == 0 { r.y } else { separators[k - 1] };
                 let below = separators.get(k + 1).copied().unwrap_or(r.bottom());
                 let s = separators[k];
-                let need = g
-                    .bars
+                let need = bars_in
                     .iter()
-                    .filter(|b| inside(center(b.lane), b.top) && above < b.top && b.top < s)
+                    .filter(|b| above < b.top && b.top < s)
                     .map(|b| b.bottom + FRAGMENT_PADDING)
                     .fold(s, f32::max);
                 if need <= s + 0.01 {
                     continue;
                 }
-                let next = g
-                    .messages
+                let next = messages_in
                     .iter()
-                    .filter(|m| inside(center(m.source), m.y) && inside(center(m.target), m.y))
                     .map(|m| m.y - NEXT / 2.0)
-                    .chain(g.bars.iter().filter(|b| inside(center(b.lane), b.top)).map(|b| b.top))
-                    .chain(g.frames.iter().filter(|o| inside(o.rect.x, o.rect.y)).map(|o| o.rect.y))
+                    .chain(bars_in.iter().map(|b| b.top))
+                    .chain(frames_in.iter().map(|o| o.rect.y))
                     .filter(|&y| y >= s)
                     .fold(below - NEXT / 2.0, f32::min);
                 if need <= next + 0.01 {
@@ -2247,11 +1937,7 @@ fn fit_lifelines(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
             .filter(|m| m.source == lane.id || m.target == lane.id)
             .map(|m| m.y.max(m.end()));
         // Lifelines run on below the frames drawn across them.
-        let frames = g
-            .frames
-            .iter()
-            .filter(|f| f.rect.x <= lane.center() && lane.center() <= f.rect.right())
-            .map(|f| f.rect.bottom());
+        let frames = g.frames.iter().filter(|f| f.spans(lane.center())).map(|f| f.rect.bottom());
         let invariants = g.invariants(lane.id).map(|m| m.rect.bottom());
         let last = bars.chain(messages).chain(frames).chain(invariants).reduce(f32::max);
         // A terminated lifeline ends at its cross, below what is on it.
@@ -2332,7 +2018,7 @@ fn sync_order(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
         return Ok(());
     }
     let g = Geometry::read(model, diagram)?;
-    let center = |lane: Id| g.lane(lane).map_or(0.0, |l| l.center());
+    let center = |lane: Id| g.center(lane).unwrap_or_default();
     /// An item with where it is drawn: its height and its horizontal extent; for frames,
     /// their own presentation.
     struct Item {
@@ -3852,13 +3538,22 @@ mod tests {
     #[test]
     fn a_create_message_moved_along_takes_its_head_along() {
         let (mut doc, d, a, b) = two_lifelines();
-        // Drawn as an icon, whose name lies between head and line: the line keeps its end.
-        doc.edit("icon", |tx| tx.update_presentation(d, b, |p| p.style.iconic = true)).unwrap();
-        let bottom = |doc: &Document| {
-            let view = doc.model().view(d).unwrap();
-            let Shape::Lifeline { head, length, .. } = view.get(b).unwrap().shape else { panic!() };
-            head.bottom() + super::ICON_NAME + length
-        };
+        // An actor drawn as an icon, whose name lies between head and line: the line keeps its
+        // end.
+        let lifeline = doc.model().view(d).unwrap().get(b).unwrap().element.unwrap();
+        doc.edit("icon", |tx| {
+            let root = tx.model().root();
+            let actor = tx.create(root, ElementData::new("Clerk", ElementKind::actor()))?;
+            tx.update(lifeline, |e| {
+                if let ElementKind::Lifeline(p) = &mut e.kind {
+                    p.represents = Some(actor);
+                }
+            })?;
+            tx.update_presentation(d, b, |p| p.style.iconic = true)
+        })
+        .unwrap();
+        let bottom = |doc: &Document| drawn_line(doc, d, b).1;
+        assert!(bottom(&doc) > lane_of(&doc, d, b).1, "the name lies above the line");
         let own = draw(&mut doc, d, EdgeTool::Message, a, a, 150.0);
         let create = draw(&mut doc, d, EdgeTool::CreateMessage, a, b, 180.0);
         let at = |doc: &Document| {
@@ -4055,6 +3750,95 @@ mod tests {
         let center = |p: Id| layout.lanes.iter().find(|l| l.presentation == p).unwrap().center;
         assert!(layout.gates.iter().any(|g| g.x < center(a) && g.y < 150.0));
         assert!(layout.gates.iter().any(|g| g.x > center(b) && g.y > 150.0));
+    }
+
+    /// The label of a found message placed by hand right of its lifeline stays on one line:
+    /// Astah breaks it only where it would run past the lifeline from the left.
+    #[test]
+    fn a_found_message_labelled_right_of_its_lifeline_keeps_its_words_on_one_line() {
+        let (mut doc, d, a, _) = two_lifelines();
+        let found = draw(&mut doc, d, EdgeTool::FoundMessage, a, a, 120.0);
+        let p = presentation_of(&doc, d, found);
+        let (center, _) = lane_of(&doc, d, a);
+        doc.edit("label", |tx| {
+            tx.update(found, |e| e.name = "send the order now".to_owned())?;
+            super::place_label(tx, d, p, Point::new(center + 30.0, 100.0))?;
+            super::tidy(tx, d)
+        })
+        .unwrap();
+        let scene = scene_of(&doc, d);
+        let edge = scene.edges.iter().find(|e| e.id == p).unwrap();
+        let texts: Vec<&str> = edge.labels.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        assert!(texts[0].contains("send the order now"), "{texts:?}");
+        // Left of it, a label too long to fit is still broken.
+        doc.edit("label", |tx| super::place_label(tx, d, p, Point::new(center - 40.0, 100.0)))
+            .unwrap();
+        let scene = scene_of(&doc, d);
+        let edge = scene.edges.iter().find(|e| e.id == p).unwrap();
+        assert!(edge.labels.len() > 1, "{:?}", edge.labels);
+    }
+
+    /// Names `lane`'s lifeline `name` and tidies the diagram, as renaming it does.
+    fn rename(doc: &mut Document, d: Id, lane: Id, name: &str) {
+        let lifeline = doc.model().view(d).unwrap().get(lane).unwrap().element.unwrap();
+        doc.edit("name", |tx| {
+            tx.update(lifeline, |e| e.name = name.to_owned())?;
+            super::tidy(tx, d)
+        })
+        .unwrap();
+    }
+
+    /// Where the line of `lane` is drawn, from and to.
+    fn drawn_line(doc: &Document, d: Id, lane: Id) -> (f32, f32) {
+        match scene_of(doc, d).node(lane).unwrap().figure {
+            Figure::Lifeline { line, .. } => line,
+            _ => panic!("not a lifeline"),
+        }
+    }
+
+    /// A box head grows by a line for each line of the name after the first, and its line starts
+    /// below them: messages stay below that, and the cross of a termination sits where the line
+    /// is drawn to end.
+    #[test]
+    fn a_lifeline_named_on_two_lines_is_edited_where_it_is_drawn() {
+        let (mut doc, d, a, b) = two_lifelines();
+        rename(&mut doc, d, b, "first\nsecond");
+        let (top, _) = drawn_line(&doc, d, b);
+        // Drawn into the head, a message goes below it.
+        let call = draw(&mut doc, d, EdgeTool::AsyncMessage, a, b, 0.0);
+        let Shape::Message { y, .. } = message(&doc, d, call) else { panic!() };
+        assert!(y >= top + super::MESSAGE_GAP - 0.01, "{y} in the head above {top}");
+        let (center, _) = lane_of(&doc, d, b);
+        let (_, cross) = on_lifeline(&mut doc, d, true, Point::new(center, 100.0));
+        let (_, end) = drawn_line(&doc, d, b);
+        assert!((bounds_of(&doc, d, cross).center().y - end).abs() < 0.01, "cross off {end}");
+        let before = doc.model().clone();
+        doc.edit("tidy", |tx| super::tidy(tx, d)).unwrap();
+        assert_eq!(*doc.model(), before);
+    }
+
+    /// A lifeline named on two lines that a message destroys ends in the cross at the end of the
+    /// bar the message starts, as on one line.
+    #[test]
+    fn a_lifeline_named_on_two_lines_ends_in_its_cross() {
+        let (mut doc, d, a, b) = two_lifelines();
+        rename(&mut doc, d, b, "first\nsecond");
+        draw(&mut doc, d, EdgeTool::DestroyMessage, a, b, 200.0);
+        let destroy_bar = shapes(&doc, d)
+            .into_iter()
+            .find_map(|s| match s {
+                Shape::Activation { lifeline, top, height, .. } if lifeline == b => {
+                    Some(top + height)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let (_, end) = drawn_line(&doc, d, b);
+        assert!((end - destroy_bar).abs() < 0.01, "line ends at {end}, the bar at {destroy_bar}");
+        let scene = scene_of(&doc, d);
+        let cross = scene.sequence.as_ref().unwrap().destructions[0];
+        assert!((cross.y - destroy_bar).abs() < 0.01, "{cross:?}");
     }
 
     #[test]
