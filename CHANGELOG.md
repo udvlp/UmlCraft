@@ -28,6 +28,17 @@ today.
   they hold mind map topics that branch off each other, off themselves or off a missing
   topic, or message arrows, timing messages and time constraints whose link or lane is
   missing. Before, such a file opened, and drawing its mind map hung UmlCraft.
+- **Pasted lines keep their look**: right-angled and curved lines, line colors and
+  constraints moved by hand come back as they were copied, not as straight default lines.
+  A shared generalization or realization tree stays shared where the pasted lines make a
+  tree of their own; where they would make a second tree at a node that has one already,
+  they are pasted as separate lines.
+- **Paste as reference** draws the copied lines to elements the diagram shows already, from
+  the node there; lines that are on the diagram already are not drawn twice.
+- **Paste as reference** puts lifelines only on the communication and timing diagrams of
+  their own interaction.
+- **Pasted containers stay behind** what they hold: a package or other container pasted
+  with the elements inside it is drawn behind them, whatever order they were selected in.
 
 ## 0.28.3 – 2026-12-09
 

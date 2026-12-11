@@ -15,11 +15,12 @@
 use std::collections::{HashMap, HashSet};
 
 use umlcraft_model::{
-    DiagramKind, EdgeLabels, ElementData, ElementKind, ErNotation, Id, Model, ModelError, Op,
-    Point, Presentation, Rect, Regions, Result, Shape, Tx,
+    DiagramKind, ElementData, ElementKind, ErNotation, Id, Model, ModelError, Op, Point,
+    Presentation, Rect, Regions, Result, Shape, SharedStyle, Tx, View,
 };
 
 use crate::palette::{can_show, owner_for};
+use crate::shared;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClipElement {
@@ -39,24 +40,15 @@ pub struct ClipNode {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ClipEdge {
-    /// The relationship, or `None` for a note anchor.
-    pub element: Option<Id>,
-    pub source: Id,
-    pub target: Id,
-    pub waypoints: Vec<Point>,
-    pub anchors: [Option<Point>; 2],
-    pub labels: EdgeLabels,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub struct Clip {
     /// Copied elements that are not owned by another copied element.
     pub roots: Vec<ClipElement>,
     /// Relationships whose ends are all copied, pasted after the roots.
     pub relationships: Vec<ClipElement>,
+    /// In the order the diagram draws them, so that a container stays behind what it holds.
     pub nodes: Vec<ClipNode>,
-    pub edges: Vec<ClipEdge>,
+    /// The lines between copied nodes, as drawn: relationships, and note anchors (no element).
+    pub edges: Vec<Presentation>,
     /// Free texts, pictures and lines, which show no element and are copied as they are.
     pub free: Vec<Presentation>,
     /// The notation of the ER diagram copied from.
@@ -161,16 +153,17 @@ pub fn copy(model: &Model, diagram: Id, selection: &[Id]) -> Option<Clip> {
         .collect();
     node_ids.extend(owned.iter().map(|n| n.presentation));
     nodes.extend(owned);
+    // Drawn in the order of the diagram, not of the selection: a package clicked after the
+    // class inside it stays behind it.
+    let order: HashMap<Id, usize> =
+        view.presentations().iter().enumerate().map(|(i, p)| (p.id, i)).collect();
+    nodes.sort_by_key(|n| order.get(&n.presentation).copied());
 
     let mut relationships = Vec::new();
     let mut taken = HashSet::new();
     let mut edges = Vec::new();
     for p in view.presentations() {
-        let Shape::Edge { source, target, waypoints, source_anchor, target_anchor, labels } =
-            &p.shape
-        else {
-            continue;
-        };
+        let Shape::Edge { source, target, .. } = &p.shape else { continue };
         if !node_ids.contains(source) || !node_ids.contains(target) {
             continue;
         }
@@ -196,14 +189,7 @@ pub fn copy(model: &Model, diagram: Id, selection: &[Id]) -> Option<Clip> {
                 relationships.extend(snapshot(model, element));
             }
         }
-        edges.push(ClipEdge {
-            element: p.element,
-            source: *source,
-            target: *target,
-            waypoints: waypoints.clone(),
-            anchors: [*source_anchor, *target_anchor],
-            labels: *labels,
-        });
+        edges.push(p.clone());
     }
     let notation = crate::er::is_er(model, diagram).then(|| crate::er::notation(model, diagram));
     Some(Clip { roots, relationships, nodes, edges, free, notation })
@@ -325,8 +311,13 @@ fn insert_postponed<'c>(tx: &mut Tx<'_>, map: &Copies, pending: &mut Pending<'c>
 
 /// Pastes `clip` into `diagram`, shifted by `offset`. Returns the new presentations.
 ///
-/// With `as_reference`, the original elements are shown again (those already on the diagram are
-/// skipped); otherwise they are duplicated into the diagram's namespace.
+/// With `as_reference`, the original elements are shown again: those already on the diagram are
+/// skipped, and the pasted lines to them end at the node shown there; lifelines show only on
+/// the diagrams of their interaction. Otherwise they are duplicated into the diagram's
+/// namespace.
+///
+/// Lines keep their style. A shared line becomes a separate one where it would make a second
+/// tree at its general node (`fits_shared`).
 ///
 /// Only elements the diagram can show are pasted. Sequence diagrams take only free texts and
 /// lines: their lifelines, bars, messages and fragments are laid out together and cannot be
@@ -347,8 +338,17 @@ pub fn paste(
     let mut element_map: HashMap<Id, Id> = HashMap::new();
 
     if as_reference {
+        // Lifelines belong to one interaction and show only on its diagrams, as in
+        // `palette::show_element`.
+        let one_interaction =
+            matches!(diagram_kind, DiagramKind::Communication | DiagramKind::Timing);
+        let model = tx.model();
         for node in &clip.nodes {
-            if tx.model().get(node.element).is_some_and(|e| shows(e.kind())) {
+            let Some(e) = model.get(node.element) else { continue };
+            let elsewhere = one_interaction
+                && !matches!(e.kind(), ElementKind::Comment(_))
+                && !model.is_ancestor(diagram_owner, node.element);
+            if shows(e.kind()) && !elsewhere {
                 element_map.insert(node.element, node.element);
             }
         }
@@ -405,17 +405,32 @@ pub fn paste(
         element_map = copies.map;
     }
 
+    // Pasted as reference: the elements the diagram shows already, and the first node of each,
+    // where the lines of the clip to a node skipped for that end.
+    let (shown_before, mut node_of): (HashSet<Id>, HashMap<Id, Id>) = match tx.model().view(diagram)
+    {
+        Some(view) if as_reference => {
+            let mut node_of = HashMap::new();
+            for p in view.presentations().iter().filter(|p| p.bounds().is_some()) {
+                if let Some(e) = p.element {
+                    node_of.entry(e).or_insert(p.id);
+                }
+            }
+            (view.presentations().iter().filter_map(|p| p.element).collect(), node_of)
+        }
+        _ => Default::default(),
+    };
     let mut presentation_map: HashMap<Id, Id> = HashMap::new();
     let mut created = Vec::new();
-    let mut shown: HashSet<Id> = match tx.model().view(diagram) {
-        Some(view) if as_reference => {
-            view.presentations().iter().filter_map(|p| p.element).collect()
-        }
-        _ => HashSet::new(),
-    };
     for node in &clip.nodes {
         let Some(&element) = element_map.get(&node.element) else { continue };
-        if !tx.model().contains(element) || (as_reference && !shown.insert(element)) {
+        if !tx.model().contains(element) {
+            continue;
+        }
+        if as_reference && (shown_before.contains(&element) || node_of.contains_key(&element)) {
+            if let Some(&shown) = node_of.get(&element) {
+                presentation_map.insert(node.presentation, shown);
+            }
             continue;
         }
         let mut presentation = umlcraft_model::Presentation::node(
@@ -428,11 +443,13 @@ pub fn paste(
         presentation.style = node.style.clone();
         let id = tx.add_presentation(diagram, presentation)?;
         presentation_map.insert(node.presentation, id);
+        node_of.entry(element).or_insert(id);
         created.push(id);
     }
     for edge in &clip.edges {
+        let Shape::Edge { source, target, .. } = &edge.shape else { continue };
         let (Some(&source), Some(&target)) =
-            (presentation_map.get(&edge.source), presentation_map.get(&edge.target))
+            (presentation_map.get(source), presentation_map.get(target))
         else {
             continue;
         };
@@ -443,11 +460,36 @@ pub fn paste(
             },
             None => None,
         };
-        let waypoints = edge.waypoints.iter().map(|w| w.offset(offset.x, offset.y)).collect();
-        let mut presentation = Presentation::edge(element, source, target, waypoints);
-        if let Shape::Edge { source_anchor, target_anchor, labels, .. } = &mut presentation.shape {
-            [*source_anchor, *target_anchor] = edge.anchors;
-            *labels = edge.labels;
+        let view = tx.model().view_of(diagram)?;
+        // A line between nodes that were there already may be there too.
+        let drawn = match element {
+            Some(e) => shown_before.contains(&e),
+            None => view.presentations().iter().any(|p| {
+                p.element.is_none()
+                    && p.endpoints()
+                        .is_some_and(|ends| ends == (source, target) || ends == (target, source))
+            }),
+        };
+        if as_reference && drawn {
+            continue;
+        }
+        let mut presentation = edge.clone();
+        presentation.id = Id::generate();
+        presentation.element = element;
+        if let Shape::Edge { source: s, target: t, waypoints, .. } = &mut presentation.shape {
+            (*s, *t) = (source, target);
+            waypoints.iter_mut().for_each(|w| *w = w.offset(offset.x, offset.y));
+        }
+        if !fits_shared(tx.model(), view, &presentation) {
+            // It would make a second tree at its general node: a separate line instead.
+            presentation.style.shared = SharedStyle::Separate;
+            presentation.style.shared_chosen = false;
+            if let Shape::Edge { waypoints, source_anchor, target_anchor, .. } =
+                &mut presentation.shape
+            {
+                waypoints.clear();
+                (*source_anchor, *target_anchor) = (None, None);
+            }
         }
         created.push(tx.add_presentation(diagram, presentation)?);
     }
@@ -461,6 +503,27 @@ pub fn paste(
         created = crate::er::fit_pasted(tx, diagram, created, clip.notation)?;
     }
     Ok(created)
+}
+
+/// Whether the line `edge`, about to be added to `view`, can keep its shared style: it can
+/// share ([`shared::can_share`]), and the shared lines that end at its general node are all of
+/// its kind of tree and its style, so that the node keeps one tree. Separate lines always fit.
+fn fits_shared(model: &Model, view: &View, edge: &Presentation) -> bool {
+    if edge.style.shared.is_separate() {
+        return true;
+    }
+    let (Some((general, _)), Some(tree)) =
+        (shared::ends(model, view, edge), shared::tree(model, edge))
+    else {
+        return false;
+    };
+    shared::can_share(model, view, edge)
+        && view
+            .presentations()
+            .iter()
+            .filter(|p| !p.style.shared.is_separate())
+            .filter(|p| shared::ends(model, view, p).is_some_and(|(g, _)| g == general))
+            .all(|p| shared::tree(model, p) == Some(tree) && p.style.shared == edge.style.shared)
 }
 
 /// What the copy of `relationship` connects, as copied: the ends its strong references name, or
@@ -566,6 +629,206 @@ mod tests {
         assert_eq!(created.len(), 1);
         assert_eq!(doc.model().shown_on(ids.customer).len(), 2);
         assert_eq!(doc.model().len(), elements_before, "no new model elements");
+    }
+
+    /// A new diagram of `kind` under `owner`.
+    fn new_diagram(doc: &mut umlcraft_model::Document, owner: Id, kind: DiagramKind) -> Id {
+        doc.edit("diagram", |tx| {
+            tx.create(owner, ElementData::new("New", ElementKind::diagram(kind)))
+        })
+        .unwrap()
+    }
+
+    /// Pasted as reference, a line to an element the diagram shows already ends at the node
+    /// shown there; what is all there already is not drawn twice.
+    #[test]
+    fn paste_as_reference_draws_lines_to_elements_shown_already() {
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let customer = doc.model().shown_on(ids.customer)[0].1;
+        let premium = doc.model().shown_on(ids.premium)[0].1;
+        let other = new_diagram(&mut doc, ids.domain, DiagramKind::Class);
+        let alone = copy(doc.model(), d, &[customer]).unwrap();
+        let shown =
+            doc.edit("ref", |tx| paste(tx, other, &alone, Point::default(), true)).unwrap()[0];
+        let clip = copy(doc.model(), d, &[customer, premium]).unwrap();
+        let created =
+            doc.edit("ref", |tx| paste(tx, other, &clip, Point::new(0.0, 300.0), true)).unwrap();
+        let model = doc.model();
+        model.check().unwrap();
+        assert_eq!(created.len(), 2, "PremiumCustomer and the generalization");
+        let line = model.view(other).unwrap().get(created[1]).unwrap();
+        assert_eq!(line.element, Some(ids.premium_generalization));
+        let ends = line.endpoints().unwrap();
+        assert!(ends == (created[0], shown) || ends == (shown, created[0]), "{ends:?}");
+        for target in [other, d] {
+            let created =
+                doc.edit("ref", |tx| paste(tx, target, &clip, Point::default(), true)).unwrap();
+            assert!(created.is_empty(), "no second line");
+        }
+    }
+
+    /// A right-angled, coloured line with a constraint moved by hand comes back alike.
+    #[test]
+    fn pasted_lines_keep_their_style() {
+        use umlcraft_model::{Color, LineShape};
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let edge = doc.model().shown_on(ids.premium_generalization)[0].1;
+        doc.edit("style", |tx| {
+            tx.update_presentation(d, edge, |p| {
+                p.style.line_shape = LineShape::RightAngle;
+                p.style.stroke = Some(Color::rgb(200, 0, 0));
+                p.style.constraint_offsets = vec![Some(Point::new(4.0, 5.0))];
+                p.style.auto_route = false;
+            })
+        })
+        .unwrap();
+        let style = doc.model().view(d).unwrap().get(edge).unwrap().style.clone();
+        let customer = doc.model().shown_on(ids.customer)[0].1;
+        let premium = doc.model().shown_on(ids.premium)[0].1;
+        let clip = copy(doc.model(), d, &[customer, premium]).unwrap();
+        let other = new_diagram(&mut doc, ids.domain, DiagramKind::Class);
+        for (target, as_reference) in [(d, false), (other, true)] {
+            let created = doc
+                .edit("paste", |tx| paste(tx, target, &clip, Point::new(0.0, 300.0), as_reference))
+                .unwrap();
+            let view = doc.model().view(target).unwrap();
+            let pasted = view.get(*created.last().unwrap()).unwrap();
+            assert!(pasted.is_edge());
+            assert_ne!(pasted.id, edge);
+            assert_eq!(pasted.style, style, "as reference: {as_reference}");
+        }
+    }
+
+    /// A shared line keeps its style where the pasted lines make a tree of their own, and
+    /// becomes a separate line where it would make a second tree at a node.
+    #[test]
+    fn pasted_shared_lines_stay_shared_only_in_one_tree() {
+        use umlcraft_model::SharedStyle;
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let edge = doc.model().shown_on(ids.premium_generalization)[0].1;
+        doc.edit("share", |tx| crate::shared::set_style(tx, d, edge, SharedStyle::Vertical))
+            .unwrap();
+        let source = doc.model().view(d).unwrap().get(edge).unwrap().clone();
+        let Shape::Edge { waypoints: source_waypoints, .. } = &source.shape else { panic!() };
+        assert!(!source_waypoints.is_empty());
+        let customer = doc.model().shown_on(ids.customer)[0].1;
+        let premium = doc.model().shown_on(ids.premium)[0].1;
+        let clip = copy(doc.model(), d, &[customer, premium]).unwrap();
+
+        // As copies: a tree of the copies.
+        let offset = Point::new(0.0, 300.0);
+        let created = doc.edit("paste", |tx| paste(tx, d, &clip, offset, false)).unwrap();
+        let view = doc.model().view(d).unwrap();
+        let pasted = view.get(created[2]).unwrap();
+        assert_eq!(pasted.style, source.style);
+        let Shape::Edge { waypoints, .. } = &pasted.shape else { panic!() };
+        let moved: Vec<Point> =
+            source_waypoints.iter().map(|w| w.offset(offset.x, offset.y)).collect();
+        assert_eq!(*waypoints, moved);
+
+        // As reference onto a diagram where Customer heads a horizontal tree already.
+        let other = new_diagram(&mut doc, ids.domain, DiagramKind::Class);
+        let line = doc
+            .edit("setup", |tx| {
+                let special =
+                    tx.create(ids.domain, ElementData::new("Special", ElementKind::class()))?;
+                let kind = ElementKind::generalization(special, ids.customer);
+                tx.create(ids.domain, ElementData::new("", kind))?;
+                let show = crate::palette::show_element;
+                show(tx, other, ids.customer, Point::new(0.0, 0.0))?;
+                show(tx, other, special, Point::new(300.0, 200.0))?;
+                let view = tx.model().view_of(other)?;
+                let line = view.presentations().iter().find(|p| p.is_edge()).unwrap().id;
+                crate::shared::set_style(tx, other, line, SharedStyle::Horizontal)?;
+                Ok(line)
+            })
+            .unwrap();
+        let created = doc.edit("ref", |tx| paste(tx, other, &clip, offset, true)).unwrap();
+        let model = doc.model();
+        let view = model.view(other).unwrap();
+        assert_eq!(view.get(line).unwrap().style.shared, SharedStyle::Horizontal);
+        let pasted = view.get(*created.last().unwrap()).unwrap();
+        assert_eq!(pasted.element, Some(ids.premium_generalization));
+        assert_eq!(pasted.style.shared, SharedStyle::Separate);
+        let Shape::Edge { waypoints, .. } = &pasted.shape else { panic!() };
+        assert!(waypoints.is_empty(), "no common line left: {waypoints:?}");
+    }
+
+    /// Lifelines belong to one interaction: pasted as reference, they show only on its
+    /// communication and timing diagrams.
+    #[test]
+    fn lifelines_paste_as_reference_only_into_their_interaction() {
+        let (mut doc, ids) = order_system();
+        let model = doc.model();
+        let timing = model
+            .elements()
+            .find(|e| e.kind().as_diagram() == Some(DiagramKind::Timing))
+            .unwrap()
+            .id();
+        let life = model.get(timing).unwrap().owner().unwrap();
+        let place_order = model.get(ids.sequence_diagram).unwrap().owner().unwrap();
+        let lanes: Vec<Id> = model
+            .view(timing)
+            .unwrap()
+            .presentations()
+            .iter()
+            .filter(|p| matches!(p.shape, Shape::Node { .. }))
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(lanes.len(), 2);
+        let clip = copy(model, timing, &lanes).unwrap();
+        for kind in [DiagramKind::Communication, DiagramKind::Timing] {
+            let foreign = new_diagram(&mut doc, place_order, kind);
+            let created =
+                doc.edit("ref", |tx| paste(tx, foreign, &clip, Point::default(), true)).unwrap();
+            assert!(created.is_empty(), "{kind:?} of another interaction");
+            let own = new_diagram(&mut doc, life, kind);
+            let created =
+                doc.edit("ref", |tx| paste(tx, own, &clip, Point::default(), true)).unwrap();
+            assert_eq!(created.len(), 2, "{kind:?} of their interaction");
+        }
+    }
+
+    /// A package clicked after the class it is drawn around is pasted behind it, as it was.
+    #[test]
+    fn pasted_containers_stay_behind_their_contents() {
+        let (mut doc, ids) = order_system();
+        let d = ids.class_diagram;
+        let customer = doc.model().shown_on(ids.customer)[0].1;
+        let b = doc.model().view(d).unwrap().get(customer).unwrap().bounds().unwrap();
+        let around = Rect::new(b.x - 40.0, b.y - 40.0, b.width + 80.0, b.height + 80.0);
+        let package = doc
+            .edit("package", |tx| {
+                let p = tx.create(ids.domain, ElementData::new("Billing", ElementKind::Package))?;
+                let presentation = Presentation::node(Some(p), around);
+                let id = presentation.id;
+                tx.apply(Op::InsertPresentation { diagram: d, index: 0, presentation })?;
+                Ok(id)
+            })
+            .unwrap();
+        let clip = copy(doc.model(), d, &[customer, package]).unwrap();
+        for as_reference in [false, true] {
+            let target = new_diagram(&mut doc, ids.domain, DiagramKind::Class);
+            let created = doc
+                .edit("paste", |tx| paste(tx, target, &clip, Point::default(), as_reference))
+                .unwrap();
+            let model = doc.model();
+            let view = model.view(target).unwrap();
+            let index = |package: bool| {
+                view.presentations()
+                    .iter()
+                    .filter(|p| created.contains(&p.id))
+                    .position(|p| {
+                        let kind = model.get(p.element.unwrap()).unwrap().kind();
+                        matches!(kind, ElementKind::Package) == package
+                    })
+                    .unwrap()
+            };
+            assert!(index(true) < index(false), "as reference: {as_reference}");
+        }
     }
 
     #[test]
