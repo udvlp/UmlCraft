@@ -256,8 +256,8 @@ pub struct OperationSpec {
 
 /// Byte index of the first `sep` outside of `<>`, `()`, `[]` and quoted strings (`"a,b"`,
 /// `','`). A `:` that is part of `::` does not count. A `<` opens a bracket only right after a
-/// name (`List<`), so a comparison like `x < y` in a default does not; a `>` closes only an open
-/// `<`.
+/// name and when type arguments follow up to its `>` ([`type_arguments_follow`]), so a
+/// comparison like `x < y` or `x<y` in a default does not; a `>` closes only an open `<`.
 fn find_top(s: &str, sep: char) -> Option<usize> {
     let bytes = s.as_bytes();
     let mut depth = 0i32;
@@ -278,7 +278,11 @@ fn find_top(s: &str, sep: char) -> Option<usize> {
         }
         match c {
             '"' | '\'' => quote = Some(c),
-            '<' if before.is_some_and(|b| b.is_alphanumeric() || b == '_') => angles += 1,
+            '<' if before.is_some_and(|b| b.is_alphanumeric() || b == '_')
+                && type_arguments_follow(&s[i..]) =>
+            {
+                angles += 1
+            }
             '>' if angles > 0 => angles -= 1,
             '(' | '[' => depth += 1,
             ')' | ']' => depth -= 1,
@@ -293,6 +297,32 @@ fn find_top(s: &str, sep: char) -> Option<usize> {
         }
     }
     None
+}
+
+/// Whether `s`, which starts with `<`, reads as type arguments up to the `>` that closes it:
+/// names, `::`, commas, spaces, the modifiers of [`parse_type_expr`], nested `<>` and the
+/// parentheses of a function type (`function<void(int)>`). A `:` alone or a `=` ends them, so
+/// in `x<y, b : List<T>` the first `<` is a comparison.
+fn type_arguments_follow(s: &str) -> bool {
+    let mut depth = 0;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' => depth += 1,
+            '>' => {
+                depth -= 1;
+                if depth == 0 {
+                    return true;
+                }
+            }
+            ':' if chars.peek() == Some(&':') => {
+                chars.next();
+            }
+            c if c.is_alphanumeric() || c.is_whitespace() || "_,.?[]*&()".contains(c) => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Byte index of the `)` closing the `(` at byte index `open`, quoted strings left aside.
@@ -439,35 +469,42 @@ pub fn parse_attribute(text: &str) -> Result<AttributeSpec, Refusal> {
     let mut head = head.trim();
     let mut multiplicity = None;
     // `name : Foo [0..*]` has a multiplicity; in `name : Foo[]` the brackets are part of the
-    // type (an array).
+    // type (an array). Empty brackets are an array also after a space (`Foo []`), and `arr[]`
+    // without a type is a C array named so.
     if head.ends_with(']')
         && let Some(open) = head.rfind('[')
         && (find_top(head, ':').is_none() || head[..open].ends_with(char::is_whitespace))
-        // `arr[]` without a type is a C array named so, not a multiplicity.
-        && !(find_top(head, ':').is_none() && head[open + 1..head.len() - 1].trim().is_empty())
+        && !head[open + 1..head.len() - 1].trim().is_empty()
     {
         let m = &head[open + 1..head.len() - 1];
         multiplicity = Some(m.parse().map_err(|_| Refusal::MemberMultiplicity(m.to_owned()))?);
         head = head[..open].trim_end();
     }
     let (name, type_text) = split_top(head, ':');
+    // `Foo []` as `Foo[]`.
+    let type_text = non_empty(type_text).map(|t| match t.strip_suffix("[]") {
+        Some(base) => format!("{}[]", base.trim_end()),
+        None => t,
+    });
     Ok(AttributeSpec {
         visibility,
         derived,
         name: check_name(name, text)?,
-        type_text: non_empty(type_text),
+        type_text,
         multiplicity,
         default: non_empty(default),
     })
 }
 
 fn parse_parameter(text: &str) -> Result<ParameterSpec, Refusal> {
-    let text = text.trim();
+    // The end is trimmed below: a space after a direction keyword counts.
+    let text = text.trim_start();
     // `in`, `out` and `inout` are a direction only when a name follows; in `in : InputStream`
     // or `out = 1` the word is the parameter's name (Java's `InputStream in`). A parameter
     // without a name is written with two spaces before its type (`out  : int`,
-    // `parameter_text`), which keeps the word a direction.
-    let (direction, rest) = [
+    // `parameter_text`) and without a type with the space after the keyword (`out `), which
+    // keeps the word a direction.
+    let (direction, rest, unnamed) = [
         ("inout ", ParameterDirection::InOut),
         ("out ", ParameterDirection::Out),
         ("in ", ParameterDirection::In),
@@ -476,14 +513,15 @@ fn parse_parameter(text: &str) -> Result<ParameterSpec, Refusal> {
     .find_map(|(prefix, d)| {
         let rest = text.strip_prefix(prefix)?;
         let next = rest.trim_start();
-        let unnamed = rest.starts_with(char::is_whitespace) && next.starts_with(':');
-        (unnamed || !next.is_empty() && !next.starts_with([':', '='])).then_some((d, rest))
+        let unnamed =
+            next.is_empty() || rest.starts_with(char::is_whitespace) && next.starts_with(':');
+        (unnamed || !next.starts_with([':', '='])).then_some((d, rest, unnamed))
     })
-    .unwrap_or((ParameterDirection::In, text));
+    .unwrap_or((ParameterDirection::In, text.trim_end(), false));
     let (head, default) = split_top(rest, '=');
     let (name, type_text) = split_top(head, ':');
     // C++ declares parameters by type alone: `f(: int)`.
-    let name = if name.trim().is_empty() && type_text.is_some() {
+    let name = if name.trim().is_empty() && (unnamed || type_text.is_some()) {
         String::new()
     } else {
         check_name(name, text)?
@@ -750,6 +788,11 @@ pub fn apply_member_text(tx: &mut Tx<'_>, id: Id, text: &str) -> Result<()> {
             // The operation's own template parameters, matched by position, come first so that
             // the types below can refer to them.
             let templates = template_parameters(tx.model(), id);
+            // New ones go after the last existing one, wherever it is among the children.
+            let mut at = templates
+                .last()
+                .and_then(|&t| tx.model().children(id).iter().position(|&c| c == t))
+                .map_or(0, |i| i + 1);
             for (i, written) in spec.template_parameters.iter().enumerate() {
                 // `Ts...` is the variadic parameter `Ts`.
                 let (name, variadic) = match written.strip_suffix("...") {
@@ -767,7 +810,8 @@ pub fn apply_member_text(tx: &mut Tx<'_>, id: Id, text: &str) -> Result<()> {
                         let props =
                             TemplateParameterProps { is_variadic: variadic, ..Default::default() };
                         let kind = ElementKind::TemplateParameter(props);
-                        tx.create_at(id, i, ElementData::new(name, kind))?;
+                        tx.create_at(id, at, ElementData::new(name, kind))?;
+                        at += 1;
                     }
                 }
             }
@@ -1389,6 +1433,107 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An out parameter without name and type is shown as `out ` and reads back as one.
+    #[test]
+    fn unnamed_untyped_directions_roundtrip() {
+        let mut doc = Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let op = doc
+            .edit("setup", |tx| {
+                let c = tx.create(root, ElementData::new("C", ElementKind::class()))?;
+                tx.create(c, ElementData::new("f", ElementKind::operation(None)))
+            })
+            .unwrap();
+        use ParameterDirection::{In, InOut, Out};
+        for direction in [Out, InOut, In] {
+            doc.edit("make", |tx| {
+                for &p in tx.model().children(op).to_vec().iter() {
+                    tx.delete(p)?;
+                }
+                let props = ParameterProps { direction, ..Default::default() };
+                tx.create(op, ElementData::new("", ElementKind::Parameter(props)))?;
+                Ok(())
+            })
+            .unwrap();
+            let directions = if direction == In {
+                ParameterDirections::All
+            } else {
+                ParameterDirections::Explicit
+            };
+            let style = Style { parameter_directions: directions, ..Style::default() };
+            let shown = member_body(doc.model(), op, &style);
+            let parsed = parse_operation(&shown).unwrap();
+            assert_eq!(parsed.parameters.len(), 1, "{shown}");
+            assert_eq!(parsed.parameters[0].direction, direction, "{shown}");
+            assert_eq!(parsed.parameters[0].name, "", "{shown}");
+        }
+        // Without the space the word is the parameter's name, as before.
+        let parsed = parse_operation("f(out)").unwrap();
+        assert_eq!(
+            (parsed.parameters[0].direction, parsed.parameters[0].name.as_str()),
+            (In, "out")
+        );
+    }
+
+    /// A `<` in a default value that closes no type argument list does not hide the commas
+    /// after it.
+    #[test]
+    fn comparisons_in_defaults_keep_the_parameters_apart() {
+        let o = parse_operation("f(a : bool = x<y, b : int)").unwrap();
+        let names: Vec<&str> = o.parameters.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["a", "b"]);
+        assert_eq!(o.parameters[0].default.as_deref(), Some("x<y"));
+        let o = parse_operation("f(a : bool = x<y, b : List<int>)").unwrap();
+        assert_eq!(o.parameters.len(), 2);
+        assert_eq!(o.parameters[1].type_text.as_deref(), Some("List<int>"));
+        // Type arguments still keep their commas.
+        let o =
+            parse_operation("f(m : Map<K, List<V>> = new HashMap<K, List<V>>(), n : int)").unwrap();
+        assert_eq!(o.parameters.len(), 2);
+        assert_eq!(o.parameters[0].type_text.as_deref(), Some("Map<K, List<V>>"));
+        assert_eq!(o.parameters[0].default.as_deref(), Some("new HashMap<K, List<V>>()"));
+        let o = parse_operation("f(g : std::function<void(int, int)>, n : int)").unwrap();
+        assert_eq!(o.parameters.len(), 2);
+    }
+
+    /// Empty brackets after a space are an array, as without the space.
+    #[test]
+    fn empty_brackets_after_a_space_are_an_array() {
+        let a = parse_attribute("a : T []").unwrap();
+        assert_eq!((a.type_text.as_deref(), a.multiplicity), (Some("T[]"), None));
+        let a = parse_attribute("- a : int [] = {}").unwrap();
+        assert_eq!((a.type_text.as_deref(), a.default.as_deref()), (Some("int[]"), Some("{}")));
+        let a = parse_attribute("a : T [0..*]").unwrap();
+        assert_eq!(a.type_text.as_deref(), Some("T"));
+        assert!(a.multiplicity.is_some());
+    }
+
+    /// New template parameters of an operation go after its existing ones, wherever those are
+    /// among its children.
+    #[test]
+    fn new_template_parameters_follow_the_existing_ones() {
+        let mut doc = Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let op = doc
+            .edit("setup", |tx| {
+                let c = tx.create(root, ElementData::new("C", ElementKind::class()))?;
+                let op = tx.create(c, ElementData::new("f", ElementKind::operation(None)))?;
+                let props = ParameterProps::default();
+                tx.create(op, ElementData::new("a", ElementKind::Parameter(props)))?;
+                let kind = ElementKind::TemplateParameter(TemplateParameterProps::default());
+                tx.create(op, ElementData::new("T", kind))?;
+                Ok(op)
+            })
+            .unwrap();
+        doc.edit("edit", |tx| apply_member_text(tx, op, "+ f<T, U, V>(a)")).unwrap();
+        let names: Vec<String> = template_parameters(doc.model(), op)
+            .into_iter()
+            .map(|t| doc.model().get(t).unwrap().name().to_owned())
+            .collect();
+        assert_eq!(names, ["T", "U", "V"]);
+        assert_eq!(member_text(doc.model(), op), "+ f<T, U, V>(a)");
     }
 
     #[test]

@@ -1402,6 +1402,13 @@ impl Line {
         Self { text: text_lines(text).join("\n"), ..Self::new("", size, role, element) }
     }
 
+    /// A name's lines ([`text_lines`]) in `size`, bold or not.
+    fn name(text: &str, size: f32, bold: bool, element: Option<Id>) -> Vec<Line> {
+        let mut line = Self::broken(text, size, RowRole::Name, element);
+        line.bold = bold;
+        line.split()
+    }
+
     /// This line in this style, one per line of its text ([`text_lines`]).
     fn split(self) -> Vec<Line> {
         self.text
@@ -2157,8 +2164,8 @@ fn layout_text(
     let size = style.font_size.unwrap_or(FONT_SIZE);
     let height = line_height(size);
     let top = bounds.y + FIRST_BASELINE - crate::draw::baseline(size);
-    let rows: Vec<Row> = text
-        .split('\n')
+    let rows: Vec<Row> = text_lines(text)
+        .into_iter()
         .enumerate()
         .map(|(i, text)| {
             let line = Line::new(text, size, RowRole::Name, None);
@@ -2184,11 +2191,7 @@ fn layout_element(
 ) -> (Rect, Figure, Vec<Row>) {
     let id = e.id();
     // The name, one line per line it is written on.
-    let name_lines = |size: f32, bold: bool| {
-        let mut line = Line::broken(e.name(), size, RowRole::Name, Some(id));
-        line.bold = bold;
-        line.split()
-    };
+    let name_lines = |size: f32, bold: bool| Line::name(e.name(), size, bold, Some(id));
     // Lines further down than the first one.
     let more = |lines: &[Line]| lines.len().saturating_sub(1) as f32;
     match e.kind() {
@@ -2304,7 +2307,7 @@ fn layout_element(
             // Its name goes outside the border it sits on (`place_port_names`); until then,
             // above its right side.
             let text = format!("{}{}", e.name(), typed_suffix(model, &p.type_ref, p.multiplicity));
-            let lines = Line::broken(&text, 12.0, RowRole::Name, Some(id)).split();
+            let lines = Line::name(&text, 12.0, false, Some(id));
             let (w, h) = (widest(&lines, measure), line_height(12.0));
             let r = Rect::new(bounds.x, bounds.y, PORT_SIZE, PORT_SIZE);
             let at = match style.name_offset {
@@ -2378,11 +2381,7 @@ fn layout_element(
             (r, Figure::Partition { header: r.y + PARTITION_HEADER }, rows)
         }
         ElementKind::Comment(p) => {
-            let lines: Vec<Line> = p
-                .body
-                .split('\n')
-                .map(|l| Line::new(l.trim_end_matches('\r'), 12.0, RowRole::Name, Some(id)))
-                .collect();
+            let lines = Line::broken(&p.body, 12.0, RowRole::Name, Some(id)).split();
             // Astah starts the text 2 from the top left corner and wraps it at the right edge;
             // the note only grows wider for a word that does not fit.
             let h = line_height(12.0);
@@ -2435,7 +2434,7 @@ fn layout_flow(
     let line = |text: String| Line::new(text, FONT_SIZE, RowRole::Name, Some(e.id()));
     let TextPlace::Inside { fx, .. } = flow::text_place(shape) else {
         let r = at_least(bounds, min.width, min.height);
-        let lines = Line::broken(e.name(), FONT_SIZE, RowRole::Name, Some(e.id())).split();
+        let lines = Line::name(e.name(), FONT_SIZE, false, Some(e.id()));
         let top = r.bottom() + flow::BELOW_BASELINE - crate::draw::baseline(FONT_SIZE);
         return (r, Figure::Flow(shape), name_below(lines, r.center().x, top, r.width, measure));
     };
@@ -2537,7 +2536,7 @@ fn layout_activity_node(
         }
         // Astah: a circle around the name, as wide as the name's box divided by 0.7.
         ActivityNodeKind::Connector => {
-            let lines = Line::broken(e.name(), FONT_SIZE, RowRole::Name, Some(id)).split();
+            let lines = Line::name(e.name(), FONT_SIZE, false, Some(id));
             let w = lines
                 .iter()
                 .map(|l| measure.astah_width(&l.text, FONT_SIZE, false))
@@ -2848,6 +2847,12 @@ const CUBE_DEPTH: f32 = 4.0;
 /// above and below the content of each compartment.
 const BOX_PAD_X: f32 = 10.0;
 const BOX_PAD_Y: f32 = 4.0;
+
+/// The height of a compartment holding `lines`, with [`BOX_PAD_Y`] above and below them.
+fn block_height(lines: &[Line]) -> f32 {
+    2.0 * BOX_PAD_Y + lines.iter().map(|l| line_height(l.size)).sum::<f32>()
+}
+
 /// The smallest box Astah draws for these.
 const BOX_MIN_WIDTH: f32 = 40.0;
 const BOX_MIN_HEIGHT: f32 = 30.0;
@@ -2885,25 +2890,20 @@ fn layout_box(
     measure: &dyn TextMeasure,
 ) -> (Rect, Figure, Vec<Row>) {
     let id = e.id();
-    let classifier = instance_of.flatten().and_then(|c| model.get(c));
-    let own = (!style.hide_stereotypes).then_some(&e.data().stereotypes);
-    let base = classifier.map(|c| &c.data().stereotypes).filter(|_| !style.hide_stereotypes);
-    let mut lines = stereotype_lines([own, base].into_iter().flatten(), FONT_SIZE, id, measure);
-    let mut name = match instance_of {
-        Some(classifier) => {
-            let (text, _) = instance_text(model, e, classifier, style);
-            let mut line = Line::broken(&text, FONT_SIZE, RowRole::Name, Some(id));
-            line.underline = true;
-            line
-        }
+    let mut lines = match instance_of {
+        Some(classifier) => instance_header(model, e, classifier, style, measure).0,
         None => {
-            let mut line = Line::broken(e.name(), FONT_SIZE, RowRole::Name, Some(id));
-            line.bold = matches!(figure, ElementKind::Node(_));
-            line
+            let own = (!style.hide_stereotypes).then_some(&e.data().stereotypes);
+            let mut lines = stereotype_lines(own, FONT_SIZE, id, measure);
+            let bold = matches!(figure, ElementKind::Node(_));
+            lines.extend(Line::name(e.name(), FONT_SIZE, bold, Some(id)));
+            lines
         }
     };
-    name.italic = matches!(figure, ElementKind::Component(p) if p.is_abstract);
-    lines.extend(name.split());
+    let italic = matches!(figure, ElementKind::Component(p) if p.is_abstract);
+    for line in lines.iter_mut().filter(|l| l.role == RowRole::Name) {
+        line.italic = italic;
+    }
 
     let (depth, icon_room) = match figure {
         ElementKind::Node(_) => (CUBE_DEPTH, 0.0),
@@ -2959,6 +2959,29 @@ fn instance_text(
     }
 }
 
+/// An instance's header: its own stereotypes, then its classifier's, as Astah shows them, and
+/// its [`instance_text`] underlined. Also whether that starts with the colon.
+fn instance_header(
+    model: &Model,
+    e: &Element,
+    classifier: Option<Id>,
+    style: &Style,
+    measure: &dyn TextMeasure,
+) -> (Vec<Line>, bool) {
+    let id = e.id();
+    let own = (!style.hide_stereotypes).then_some(&e.data().stereotypes);
+    let base = classifier
+        .and_then(|c| model.get(c))
+        .map(|c| &c.data().stereotypes)
+        .filter(|_| !style.hide_stereotypes);
+    let mut header = stereotype_lines([own, base].into_iter().flatten(), FONT_SIZE, id, measure);
+    let (text, colon_first) = instance_text(model, e, classifier, style);
+    let mut name = Line::broken(&text, FONT_SIZE, RowRole::Name, Some(id));
+    name.underline = true;
+    header.extend(name.split());
+    (header, colon_first)
+}
+
 /// An object as Astah draws it: a box like a class's, with `name : Class` underlined in the
 /// header and one compartment of slots (`total = 42`) below, 8 px high when empty, unless the
 /// style hides it.
@@ -2971,31 +2994,19 @@ fn layout_object(
     measure: &dyn TextMeasure,
 ) -> (Rect, Figure, Vec<Row>) {
     const PAD_X: f32 = BOX_PAD_X;
-    const PAD_Y: f32 = BOX_PAD_Y;
     let id = e.id();
-    // Its own stereotypes, then its class's, as Astah shows them.
-    let own = (!style.hide_stereotypes).then_some(&e.data().stereotypes);
-    let base = classifier
-        .and_then(|c| model.get(c))
-        .map(|c| &c.data().stereotypes)
-        .filter(|_| !style.hide_stereotypes);
-    let mut header = stereotype_lines([own, base].into_iter().flatten(), FONT_SIZE, id, measure);
-    let (text, colon_first) = instance_text(model, e, classifier, style);
-    let mut name = Line::broken(&text, FONT_SIZE, RowRole::Name, Some(id));
-    name.underline = true;
-    let names = name.split();
+    let (header, colon_first) = instance_header(model, e, classifier, style, measure);
     // Without a name Astah centers " : Class" but draws it from the colon on: the text sits
     // as far left as the missing space is wide.
-    let shift = if colon_first {
-        let astah = |l: &Line, text: &str| {
-            l.width_of(text, measure, false).max(l.width_of(text, measure, true))
-        };
-        let first = &names[0];
-        astah(first, &format!(" {}", first.text)) - astah(first, &first.text)
-    } else {
-        0.0
+    let shift = match header.iter().find(|l| l.role == RowRole::Name) {
+        Some(first) if colon_first => {
+            let astah = |text: &str| {
+                first.width_of(text, measure, false).max(first.width_of(text, measure, true))
+            };
+            astah(&format!(" {}", first.text)) - astah(&first.text)
+        }
+        _ => 0.0,
     };
-    header.extend(names);
     let slots: Vec<Line> = crate::object::slots(model, id)
         .into_iter()
         .filter(|(_, value)| {
@@ -3007,10 +3018,8 @@ fn layout_object(
         })
         .collect();
 
-    let block =
-        |lines: &[Line]| 2.0 * PAD_Y + lines.iter().map(|l| line_height(l.size)).sum::<f32>();
-    let slots_h = if style.hide_attributes { 0.0 } else { block(&slots) };
-    let content_h = block(&header) + slots_h;
+    let slots_h = if style.hide_attributes { 0.0 } else { block_height(&slots) };
+    let content_h = block_height(&header) + slots_h;
     // Sized automatically, Astah makes the box as wide as its widest text as it measures it
     // (Java's whole-pixel width or the exact one, whichever is larger), around its center.
     let r = if style.auto_size {
@@ -3120,7 +3129,7 @@ fn layout_state(
             })
             .flatten(),
     );
-    let name = Line::broken(e.name(), FONT_SIZE, RowRole::Name, Some(id)).split();
+    let name = Line::name(e.name(), FONT_SIZE, false, Some(id));
     let h = line_height(FONT_SIZE);
     if props.submachine.is_some() {
         return layout_submachine_state(model, props, name, activities, bounds, measure);
@@ -3377,8 +3386,7 @@ fn layout_er(
         ElementKind::ErIsA(_) if e.name().trim().is_empty() => IS_A,
         _ => e.name(),
     };
-    let paragraphs: Vec<Line> =
-        name.split('\n').map(|n| Line::new(n, size, RowRole::Name, Some(e.id()))).collect();
+    let paragraphs = Line::name(name, size, false, Some(e.id()));
     let widest_word = paragraphs.iter().map(|l| l.widest_word(measure)).fold(0.0, f32::max);
     let room = (bounds.width * share - pad).max(widest_word);
     let names: Vec<Line> = paragraphs.into_iter().flat_map(|l| l.wrapped(room, measure)).collect();
@@ -3562,29 +3570,30 @@ fn layout_er_table(
         (false, ErDisplay::Keys) => Vec::new(),
         (false, ErDisplay::Attributes) => vec![(Compartment::ErColumns, attributes.clone())],
     };
-    let props = |a: &Element| match a.kind() {
-        ElementKind::ErAttribute(p) => Some(p.clone()),
-        _ => None,
-    };
-    let foreign = |a: &Element| props(a).is_some_and(|p| p.foreign_key.is_some());
+    let foreign =
+        |a: &Element| matches!(a.kind(), ElementKind::ErAttribute(p) if p.foreign_key.is_some());
     // Only IDEF1X shows the types; each is resolved through its domain once.
     let all = compartments.iter().flat_map(|(_, rows)| rows.iter());
-    let kinds: HashMap<Id, String> = if listing.idef1x {
+    let types: HashMap<Id, String> = if listing.idef1x {
         all.clone()
             .map(|(a, _)| {
-                (a.id(), props(a).map(|p| er_type(&er_resolved(model, a, p))).unwrap_or_default())
+                let text = match a.kind() {
+                    ElementKind::ErAttribute(p) => er_type(&er_resolved(model, a, p.clone())),
+                    _ => String::new(),
+                };
+                (a.id(), text)
             })
             .collect()
     } else {
         HashMap::new()
     };
-    let kind_text = |a: &Element| kinds.get(&a.id()).map_or("", String::as_str);
+    let type_text = |a: &Element| types.get(&a.id()).map_or("", String::as_str);
     let name_w = all
         .clone()
         .map(|(a, indent)| indent + measure.width(er_name(a, listing.physical), size, false))
         .fold(0.0, f32::max);
     let type_w = if listing.idef1x {
-        all.clone().map(|(a, _)| measure.width(kind_text(a), size, false)).fold(0.0, f32::max)
+        all.clone().map(|(a, _)| measure.width(type_text(a), size, false)).fold(0.0, f32::max)
     } else {
         0.0
     };
@@ -3599,9 +3608,7 @@ fn layout_er_table(
     } else {
         PAD_X + name_w + PAD_X
     };
-    let mut name = Line::broken(er_name(e, listing.physical), size, RowRole::Name, Some(e.id()));
-    name.bold = true;
-    let names = name.split();
+    let names = Line::name(er_name(e, listing.physical), size, true, Some(e.id()));
     let block = |n: usize| 2.0 * PAD_Y + n as f32 * h;
     let content_h = if compartments.is_empty() {
         block(names.len())
@@ -3641,9 +3648,9 @@ fn layout_er_table(
             let mut row = cell(name, PAD_X + indent, RowRole::Member);
             row.rect.width = (r.width - 2.0 * PAD_X - indent).max(row.rect.width);
             rows.push(row);
-            let kind = kind_text(a);
-            if listing.idef1x && !kind.is_empty() {
-                rows.push(cell(kind, type_x, RowRole::Stereotype));
+            let datatype = type_text(a);
+            if listing.idef1x && !datatype.is_empty() {
+                rows.push(cell(datatype, type_x, RowRole::Stereotype));
             }
             if foreign(a) {
                 rows.push(cell(ER_FOREIGN_KEY, fk_x, RowRole::Stereotype));
@@ -3769,15 +3776,7 @@ fn layout_use_case(
     let width = |line: &Line| line.width(measure).max(line.width_of(&line.text, measure, true));
 
     let h = line_height(FONT_SIZE);
-    let paragraphs: Vec<Line> = e
-        .name()
-        .split('\n')
-        .map(|n| {
-            let mut line = Line::new(n, FONT_SIZE, RowRole::Name, Some(id));
-            line.bold = true;
-            line
-        })
-        .collect();
+    let paragraphs = Line::name(e.name(), FONT_SIZE, true, Some(id));
     let points: Vec<Line> = if extension_points.is_empty() {
         Vec::new()
     } else {
@@ -4043,7 +4042,7 @@ fn layout_structured(
     name.bold = true;
     name.italic = matches!(e.kind(), ElementKind::Class(p) if p.is_abstract);
     header.extend(name.split());
-    let header_h = 2.0 * BOX_PAD_Y + header.iter().map(|l| line_height(l.size)).sum::<f32>();
+    let header_h = block_height(&header);
     let width = (widest(&header, measure) + 2.0 * BOX_PAD_X).max(MIN_CLASSIFIER_WIDTH);
     let r = at_least(bounds, width, header_h + 20.0);
     let (rows, _) = place_compartments(r, header, Vec::new(), None);
@@ -4172,7 +4171,6 @@ fn layout_classifier(
 ) -> (Rect, Figure, Vec<Row>) {
     // An empty compartment is 2 × `BOX_PAD_Y` high.
     const PAD_X: f32 = BOX_PAD_X;
-    const PAD_Y: f32 = BOX_PAD_Y;
     let id = e.id();
     let kind = e.kind();
     let size = style.font_size.unwrap_or(FONT_SIZE);
@@ -4299,10 +4297,8 @@ fn layout_classifier(
     };
     let width =
         compartments.iter().flatten().map(|l| l.width(measure) + 2.0 * PAD_X).fold(width, f32::max);
-    let block =
-        |lines: &[Line]| 2.0 * PAD_Y + lines.iter().map(|l| line_height(l.size)).sum::<f32>();
-    let header_h = block(&header);
-    let content_h = header_h + compartments.iter().map(|c| block(c)).sum::<f32>();
+    let header_h = block_height(&header);
+    let content_h = header_h + compartments.iter().map(|c| block_height(c)).sum::<f32>();
     let extra = if compartments.is_empty() { 0.0 } else { AUTO_SIZE_EXTRA_HEIGHT };
     let fitted_h = (content_h + extra).max(MIN_CLASSIFIER_HEIGHT);
     // A box sized automatically whose stored height is that of its content keeps its stored
@@ -4384,9 +4380,7 @@ fn layout_requirement(
         stereotypes.extend(e.data().stereotypes.iter().filter(|s| *s != keyword).cloned());
     }
     let mut header = stereotype_lines([&stereotypes], size, id, measure);
-    let mut name = Line::broken(e.name(), size, RowRole::Name, Some(id));
-    name.bold = true;
-    header.extend(name.split());
+    header.extend(Line::name(e.name(), size, true, Some(id)));
     let needs =
         header.iter().map(|l| l.astah_width_of(&l.text, measure)).fold(0.0, f32::max) + 20.0;
     // Astah gives a test case whole pixels, a requirement the exact width.
@@ -4406,9 +4400,8 @@ fn layout_requirement(
             );
         }
     }
-    let header_h = 2.0 * BOX_PAD_Y + header.iter().map(|l| line_height(l.size)).sum::<f32>();
-    let details_h = (2.0 * BOX_PAD_Y + details.iter().map(|l| line_height(l.size)).sum::<f32>())
-        .max(REQUIREMENT_MIN_COMPARTMENT);
+    let header_h = block_height(&header);
+    let details_h = block_height(&details).max(REQUIREMENT_MIN_COMPARTMENT);
     let content_h = header_h + details_h;
     let height = if fit { content_h } else { content_h.max(bounds.height) };
     let r = Rect::new(bounds.x, bounds.y, width, height);
@@ -4423,8 +4416,7 @@ fn layout_requirement(
 fn break_lines(text: &str, max: f32, size: f32, measure: &dyn TextMeasure) -> Vec<String> {
     let width = |s: &str| measure.width(s.trim_end(), size, false);
     let mut lines = Vec::new();
-    for paragraph in text.split('\n') {
-        let paragraph = single_line(paragraph.strip_suffix('\r').unwrap_or(paragraph));
+    for paragraph in text_lines(text) {
         // Pieces ending after a space or a hyphen.
         let mut pieces: Vec<String> = Vec::new();
         let mut piece = String::new();
@@ -5004,15 +4996,7 @@ fn qualifier_box(
     let widths: Vec<f32> = texts.iter().map(|t| measure.width(t, FONT_SIZE, false)).collect();
     let width = widths.iter().copied().fold(0.0, f32::max) + 2.0 * PAD;
     let height = (texts.len() as f32 * step - 4.0).max(MIN_HEIGHT);
-    // The side `tip` is closest to.
-    let sides = [
-        (tip.x - node.x).abs(),
-        (node.right() - tip.x).abs(),
-        (tip.y - node.y).abs(),
-        (node.bottom() - tip.y).abs(),
-    ];
-    let side = (0..4).min_by(|&a, &b| sides[a].total_cmp(&sides[b])).unwrap_or(0);
-    let rect = match side {
+    let rect = match crate::labels::nearest_side(node, tip) {
         0 => Rect::new(node.x - width, tip.y - height / 2.0, width, height),
         1 => Rect::new(node.right(), tip.y - height / 2.0, width, height),
         2 => Rect::new(tip.x - width / 2.0, node.y - height, width, height),
@@ -5151,16 +5135,14 @@ fn keyword_label(
     let anchor = match placed {
         Some(offset) => center.offset(offset.x, offset.y),
         None => {
-            let (half_w, half_h) = (label_width(&text, measure) / 2.0, LABEL_HEIGHT / 2.0);
             // The line's normal, pointing up or to the right.
             let (dx, dy) = (b.x - a.x, b.y - a.y);
             let length = dx.hypot(dy);
-            let (nx, ny) = if length > 0.0 { (dy / length, -dx / length) } else { (0.0, -1.0) };
-            let (nx, ny) =
-                if nx - ny > 0.0 || (nx - ny == 0.0 && ny < 0.0) { (nx, ny) } else { (-nx, -ny) };
+            let dir = if length > 0.0 { (dx / length, dy / length) } else { (1.0, 0.0) };
+            let normal = crate::labels::up_or_right(dir);
             // The label's middle as far out along the normal as the label reaches back.
-            let distance = 4.0 * nx.abs() + half_w * nx.abs() + half_h * ny.abs();
-            center.offset(nx * distance - half_w, ny * distance - half_h)
+            let size = (label_width(&text, measure), LABEL_HEIGHT);
+            crate::labels::beside(center, normal, 4.0 * normal.0.abs(), size)
         }
     };
     EdgeLabel { keyword: true, ..EdgeLabel::new(text, anchor, LabelAlign::Left) }
@@ -5203,10 +5185,21 @@ pub fn distance_to_segment(p: Point, a: Point, b: Point) -> f32 {
 }
 
 /// Topmost node or edge under `p` (logical coordinates), with `tolerance` for thin lines.
-/// Lines are drawn above all nodes, so they are hit first.
+/// Lines are drawn above the nodes but those [in front of them](crate::draw::in_front_of_lines),
+/// so they are hit before the others.
 pub fn hit_test(scene: &Scene, p: Point, tolerance: f32) -> Option<Id> {
-    edge_at(scene, p, tolerance)
-        .or_else(|| scene.nodes.iter().rev().find(|n| n.hit(p, tolerance)).map(|n| n.id))
+    let node_at = |in_front: bool| {
+        scene
+            .nodes
+            .iter()
+            .rev()
+            .filter(|n| crate::draw::in_front_of_lines(n) == in_front)
+            .find(|n| n.hit(p, tolerance))
+            .map(|n| n.id)
+    };
+    // In the order they are drawn, from the front: nodes drawn after the lines, the lines,
+    // the other nodes.
+    node_at(true).or_else(|| edge_at(scene, p, tolerance)).or_else(|| node_at(false))
 }
 
 /// Topmost edge under `p`: its line within `tolerance`, or one of its qualifier boxes.
@@ -7865,6 +7858,100 @@ mod tests {
     }
 
     /// A name without a line break draws as it did before line breaks were kept.
+    /// Texts written with Windows line breaks are laid out as with `\n` alone: the `\r` adds
+    /// no space that would widen the lines and the box.
+    #[test]
+    fn crlf_lays_out_like_lf() {
+        let style = Style::default();
+        let bounds = Rect::new(10.0, 10.0, 20.0, 20.0);
+        let lf = layout_text("Web\nserver", &style, bounds, &ApproxMeasure);
+        let crlf = layout_text("Web\r\nserver", &style, bounds, &ApproxMeasure);
+        assert_eq!(crlf.0, lf.0);
+        assert_eq!(crlf.2, lf.2);
+
+        let mut doc = umlcraft_model::Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let kinds = [
+            ElementKind::UseCase(Default::default()),
+            ElementKind::ErEntity(Default::default()),
+            ElementKind::ErAttribute(Default::default()),
+        ];
+        for kind in kinds {
+            let [a, b] = doc
+                .edit("make", |tx| {
+                    let a = tx.create(root, ElementData::new("Place\norder", kind.clone()))?;
+                    let b = tx.create(root, ElementData::new("Place\r\norder", kind.clone()))?;
+                    Ok([a, b])
+                })
+                .unwrap();
+            let model = doc.model();
+            let layout = |id: Id| {
+                let e = model.get(id).unwrap();
+                let (rect, _, rows) = layout_element(
+                    model,
+                    e,
+                    &style,
+                    None,
+                    Rect::new(0.0, 0.0, 10.0, 10.0),
+                    None,
+                    &ApproxMeasure,
+                );
+                (rect, rows.into_iter().map(|r| (r.text, r.rect)).collect::<Vec<_>>())
+            };
+            assert_eq!(layout(b), layout(a), "{:?}", model.get(a).unwrap().kind());
+        }
+    }
+
+    /// A state invariant is drawn in front of the messages: a click on it selects it, not a
+    /// message that passes beneath.
+    #[test]
+    fn a_state_invariant_is_hit_before_the_message_beneath() {
+        use crate::palette::{EdgeTool, NodeTool, connect_message, create_node};
+        let (mut doc, ids) = order_system();
+        let interaction = doc.model().get(ids.sequence_diagram).unwrap().owner().unwrap();
+        let d = doc
+            .edit("diagram", |tx| {
+                let kind = ElementKind::diagram(DiagramKind::Sequence);
+                tx.create(interaction, ElementData::new("d", kind))
+            })
+            .unwrap();
+        let mut lanes = Vec::new();
+        for x in [40.0, 240.0, 440.0] {
+            let at = Point::new(x, 40.0);
+            let lane = doc
+                .edit("lifeline", |tx| create_node(tx, d, NodeTool::Lifeline, at, "l"))
+                .unwrap()
+                .1;
+            lanes.push(lane);
+        }
+        let slot = crate::sequence::Slot { y: 200.0, owner: interaction, index: 0 };
+        let message = doc
+            .edit("message", |tx| {
+                connect_message(tx, d, EdgeTool::AsyncMessage, lanes[0], lanes[2], Some(slot))
+            })
+            .unwrap();
+        let scene = build(doc.model(), d, &Preview::default(), &ApproxMeasure);
+        let middle = scene.node(lanes[1]).unwrap().rect.center().x;
+        let y = scene.edge(message).unwrap().points[0].y;
+        let (_, invariant) = doc
+            .edit("invariant", |tx| {
+                let at = Point::new(middle, y - 10.0);
+                crate::sequence_edit::create_on_lifeline(tx, d, false, at, "x > 0")
+            })
+            .unwrap();
+        doc.edit("tidy", |tx| crate::sequence_edit::tidy(tx, d)).unwrap();
+        let scene = build(doc.model(), d, &Preview::default(), &ApproxMeasure);
+        let rect = scene.node(invariant).unwrap().rect;
+        let path = scene.edge(message).unwrap().path();
+        let y = path[0].y;
+        // Tidying leaves the message beneath the invariant.
+        assert!(rect.y < y && y < rect.bottom(), "{rect:?} at {y}");
+        let p = Point::new(rect.center().x, y);
+        assert_eq!(hit_test(&scene, p, 4.0), Some(invariant));
+        // Beside the invariant the message is hit.
+        assert_eq!(hit_test(&scene, Point::new(rect.x - 20.0, y), 4.0), Some(message));
+    }
+
     #[test]
     fn text_lines_split_only_at_line_breaks() {
         assert_eq!(text_lines("Web server"), ["Web server"]);

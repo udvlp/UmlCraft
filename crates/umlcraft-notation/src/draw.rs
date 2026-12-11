@@ -84,26 +84,14 @@ fn line(points: Vec<Point>, style: LineStyle) -> Primitive {
 }
 
 fn frame(rect: Rect, fill: Paint) -> Primitive {
-    Primitive::Frame {
-        rect,
-        width: 1.0,
-        radius: 0.0,
-        fill,
-        border: Paint::Line,
-        style: LineStyle::Solid,
-    }
+    frame_with(rect, 1.0, fill, LineStyle::Solid)
 }
 
-/// Astah draws components and artifacts with 2 px lines.
-fn thick_frame(rect: Rect) -> Primitive {
-    Primitive::Frame {
-        rect,
-        width: 2.0,
-        radius: 0.0,
-        fill: Paint::Fill,
-        border: Paint::Line,
-        style: LineStyle::Solid,
-    }
+/// A box with square corners filled with `fill`, its border `width` wide in `style`; without a
+/// border at width 0.
+pub(crate) fn frame_with(rect: Rect, width: f32, fill: Paint, style: LineStyle) -> Primitive {
+    let border = if width > 0.0 { Paint::Line } else { Paint::None };
+    Primitive::Frame { rect, width, radius: 0.0, fill, border, style }
 }
 
 /// A filled box with a solid border of `width` and corners of `radius`, as far as the box's
@@ -117,6 +105,11 @@ fn rounded(rect: Rect, width: f32, radius: f32) -> Primitive {
         border: Paint::Line,
         style: LineStyle::Solid,
     }
+}
+
+/// Astah draws components and artifacts with 2 px lines.
+fn thick_frame(rect: Rect) -> Primitive {
+    rounded(rect, 2.0, 0.0)
 }
 
 /// The circle that marks a folded mind map topic, in its branch's color.
@@ -273,14 +266,8 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             );
             // The template box lies over the corner, filled like the box, with a 1 px dotted
             // border.
-            result.extend(template.map(|rect| Primitive::Frame {
-                rect,
-                width: 1.0,
-                radius: 0.0,
-                fill: Paint::Fill,
-                border: Paint::Line,
-                style: LineStyle::Dotted,
-            }));
+            result
+                .extend(template.map(|rect| frame_with(rect, 1.0, Paint::Fill, LineStyle::Dotted)));
             result
         }
         // Like a classifier: a 2 px border, the line below the name 1 px.
@@ -423,17 +410,7 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
         // Astah: a 2 px frame and lines between the lanes, ticks of 1 px across the bottom.
         Figure::TimingFrame { tab, lanes, ticks } => {
             let half = crate::timing::TICK_HALF;
-            let mut result = vec![
-                Primitive::Frame {
-                    rect: r,
-                    width: 2.0,
-                    radius: 0.0,
-                    fill: Paint::None,
-                    border: Paint::Line,
-                    style: solid,
-                },
-                tab_line(*tab, 1.0),
-            ];
+            let mut result = vec![frame_with(r, 2.0, Paint::None, solid), tab_line(*tab, 1.0)];
             result.extend(
                 lanes.iter().map(|&y| {
                     thick(vec![Point::new(r.x + 1.0, y), Point::new(r.right() - 1.0, y)])
@@ -538,26 +515,8 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
                 line(vec![c.offset(-dx, dy), c.offset(dx, -dy)], solid),
             ]
         }
-        Figure::Diamond => {
-            let c = r.center();
-            vec![Primitive::Polygon {
-                points: vec![
-                    Point::new(c.x, r.y),
-                    Point::new(r.right(), c.y),
-                    Point::new(c.x, r.bottom()),
-                    Point::new(r.x, c.y),
-                ],
-                fill: Paint::Fill,
-            }]
-        }
-        Figure::Bar => vec![Primitive::Frame {
-            rect: r,
-            width: 1.0,
-            radius: 0.0,
-            fill: Paint::Line,
-            border: Paint::Line,
-            style: solid,
-        }],
+        Figure::Diamond => vec![Primitive::Polygon { points: rhombus(r), fill: Paint::Fill }],
+        Figure::Bar => vec![frame_with(r, 1.0, Paint::Line, solid)],
         Figure::Rectangle => vec![frame(r, Paint::Fill)],
         // The central and floating topics: a box with rounded corners, filled, its border
         // 2 px. Other topics: a line under the text, 2 px for main topics, and their branch.
@@ -729,14 +688,9 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             result
         }
         // Astah: a bar 3 high across the top, filled and outlined 2 px; the name is below it.
-        Figure::Stub => vec![Primitive::Frame {
-            rect: Rect::new(r.x, r.y, r.width, 3.0),
-            width: 2.0,
-            radius: 0.0,
-            fill: Paint::Line,
-            border: Paint::Line,
-            style: solid,
-        }],
+        Figure::Stub => {
+            vec![frame_with(Rect::new(r.x, r.y, r.width, 3.0), 2.0, Paint::Line, solid)]
+        }
         Figure::Component { icon } => {
             // UML's component icon: a box with two small tabs sticking out 2 on its left.
             let body = Rect::new(icon.x + 2.0, icon.y, icon.width - 2.0, icon.height);
@@ -806,14 +760,7 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             line(vec![Point::new(r.x, *header), Point::new(r.right(), *header)], solid),
         ],
         // A free text has no outline; one given a fill color stands on it.
-        Figure::Text if node.fill.is_some() => vec![Primitive::Frame {
-            rect: r,
-            width: 0.0,
-            radius: 0.0,
-            fill: Paint::Fill,
-            border: Paint::None,
-            style: solid,
-        }],
+        Figure::Text if node.fill.is_some() => vec![frame_with(r, 0.0, Paint::Fill, solid)],
         // A picture is drawn by the canvas and the SVG export themselves.
         Figure::Text | Figure::Image { .. } => Vec::new(),
         Figure::ErEntity { weak, associative } => {
@@ -1051,26 +998,27 @@ pub fn markers(edge: &EdgeShape) -> Vec<Primitive> {
 /// The markers at the ends of an edge, drawn in its line color. On curves they point along the
 /// curve's end, which runs toward the neighboring control point.
 pub fn end_markers(edge: &EdgeShape) -> Vec<Primitive> {
-    let pts = &edge.points;
-    let n = pts.len();
-    let mut result = marker(pts[n - 1], pts[n - 2], edge.target_marker);
-    result.extend(marker(pts[0], pts[1], edge.source_marker));
-    result
+    ends(edge).flat_map(|(tip, from, m)| marker(tip, from, m)).collect()
 }
 
 /// What the markers at the ends of an edge cover, one rectangle for each end that has one.
 pub(crate) fn end_marker_bounds(edge: &EdgeShape) -> Vec<Rect> {
-    let pts = &edge.points;
-    let n = pts.len();
-    if n < 2 {
-        return Vec::new();
-    }
-    [(pts[n - 1], pts[n - 2], edge.target_marker), (pts[0], pts[1], edge.source_marker)]
-        .into_iter()
+    ends(edge)
         .filter_map(|(tip, from, m)| {
             marker(tip, from, m).iter().filter_map(Primitive::bounds).reduce(|a, b| a.union(&b))
         })
         .collect()
+}
+
+/// The ends of an edge, target first: the tip, the point before it and the marker there. None
+/// for an edge of fewer than two points.
+fn ends(edge: &EdgeShape) -> impl Iterator<Item = (Point, Point, EndMarker)> {
+    let pts = &edge.points;
+    let n = pts.len();
+    let ends = (n >= 2).then(|| {
+        [(pts[n - 1], pts[n - 2], edge.target_marker), (pts[0], pts[1], edge.source_marker)]
+    });
+    ends.into_iter().flatten()
 }
 
 /// The triangle that shows which way an association's name reads. Astah draws it black
@@ -1095,18 +1043,10 @@ fn marker(tip: Point, from: Point, marker: EndMarker) -> Vec<Primitive> {
     match marker {
         EndMarker::None => Vec::new(),
         EndMarker::OpenArrow => vec![line(vec![at(back, side), tip, at(back, -side)], solid)],
-        EndMarker::FilledArrow => {
-            // Synchronous messages: a solid triangle 11 deep and 13 wide.
-            vec![Primitive::Polygon {
-                points: vec![tip, at(11.0, 6.5), at(11.0, -6.5)],
-                fill: Paint::Line,
-            }]
-        }
-        EndMarker::HollowTriangle => {
-            vec![Primitive::Polygon {
-                points: vec![tip, at(11.0, 6.5), at(11.0, -6.5)],
-                fill: Paint::Fill,
-            }]
+        EndMarker::FilledArrow | EndMarker::HollowTriangle => {
+            // A triangle 11 deep and 13 wide, solid for synchronous messages.
+            let fill = if marker == EndMarker::FilledArrow { Paint::Line } else { Paint::Fill };
+            vec![Primitive::Polygon { points: vec![tip, at(11.0, 6.5), at(11.0, -6.5)], fill }]
         }
         EndMarker::Cross => {
             // 19 px from the end, arms of 5 px at 45° to the line.
@@ -1276,14 +1216,7 @@ pub fn backdrop(area: Rect, width: f32, size: f32, align: LabelAlign) -> Primiti
     let base = area.y + baseline(size);
     let top = base - 0.8 * size;
     let rect = Rect::new(x - 1.0, top, width + 2.0, base + 0.25 * size - top);
-    Primitive::Frame {
-        rect,
-        width: 0.0,
-        radius: 0.0,
-        fill: Paint::Background,
-        border: Paint::None,
-        style: LineStyle::Solid,
-    }
+    frame_with(rect, 0.0, Paint::Background, LineStyle::Solid)
 }
 
 /// Whether `node` is drawn after the lines and their labels: a state invariant, which Astah

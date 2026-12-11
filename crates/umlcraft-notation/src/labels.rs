@@ -524,7 +524,7 @@ fn end_spots(
 }
 
 /// Which side of `r` the point `p` on its border lies on: left, right, top or bottom, as 0 to 3.
-fn nearest_side(r: Rect, p: Point) -> usize {
+pub(crate) fn nearest_side(r: Rect, p: Point) -> usize {
     let off =
         [(p.x - r.x).abs(), (p.x - r.right()).abs(), (p.y - r.y).abs(), (p.y - r.bottom()).abs()];
     (0..4).min_by(|&a, &b| off[a].total_cmp(&off[b])).unwrap_or(0)
@@ -594,13 +594,13 @@ fn at_length(path: &[Point], length: f32) -> Option<(Point, (f32, f32))> {
 }
 
 /// The normal of direction `dir` that points up or to the right.
-fn up_or_right((dx, dy): (f32, f32)) -> (f32, f32) {
+pub(crate) fn up_or_right((dx, dy): (f32, f32)) -> (f32, f32) {
     let (nx, ny) = (dy, -dx);
     if nx - ny > 0.0 || (nx - ny == 0.0 && ny < 0.0) { (nx, ny) } else { (-nx, -ny) }
 }
 
 /// The top left corner of a box of `size` beside `p`, `gap` away from it toward `normal`.
-fn beside(p: Point, (nx, ny): (f32, f32), gap: f32, (w, h): (f32, f32)) -> Point {
+pub(crate) fn beside(p: Point, (nx, ny): (f32, f32), gap: f32, (w, h): (f32, f32)) -> Point {
     let (half_w, half_h) = (w / 2.0, h / 2.0);
     let distance = gap + half_w * nx.abs() + half_h * ny.abs();
     Point::new(p.x + nx * distance - half_w, p.y + ny * distance - half_h)

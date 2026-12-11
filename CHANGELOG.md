@@ -66,6 +66,20 @@ today.
   divided the way chosen next time. Before, it kept the direction of its first division.
 - **State machine diagrams**: a state moved into another one shown twice on the diagram is
   drawn in front of both, so neither hides it.
+- **Texts with Windows line breaks** (pasted, or from imported files) in free texts, use
+  case names and ER entities, attributes and relationships are as wide as with plain line
+  breaks. Before, every line got a space at its end, and boxes sized to their text grew.
+- **Sequence diagrams**: a click on a state invariant selects it, also where a message
+  passes beneath it.
+- **Timing diagrams**: a lifeline dragged from the model tree shows only on the timing
+  diagrams of its own interaction, as on sequence and communication diagrams.
+- **Operations typed in place**: an `out` or `inout` parameter without name and type
+  (`f(out )`) keeps its direction when the operation is edited again; a default with a
+  comparison (`f(a : bool = x<y, b : int)`) no longer swallows the parameters after it;
+  new template parameters (`f<T, U>(a)`) are added after the existing ones, in the order
+  typed.
+- **Attributes typed in place**: `a : T []`, with a space before the brackets, is an array
+  of `T`, as `a : T[]` is. Before, it was refused.
 
 ## 0.28.3 – 2026-12-09
 

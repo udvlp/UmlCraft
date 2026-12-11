@@ -1311,10 +1311,12 @@ pub fn show_element(tx: &mut Tx<'_>, diagram: Id, element: Id, origin: Point) ->
     if !can_show(diagram_kind, &kind) {
         return cannot_show();
     }
-    // Lifelines and fragments belong to one interaction and show only on its diagram.
+    // Lifelines and fragments belong to one interaction and show only on its diagrams.
     let interaction = model.element(diagram)?.owner();
-    if matches!(diagram_kind, DiagramKind::Sequence | DiagramKind::Communication)
-        && !matches!(kind, ElementKind::Comment(_))
+    if matches!(
+        diagram_kind,
+        DiagramKind::Sequence | DiagramKind::Communication | DiagramKind::Timing
+    ) && !matches!(kind, ElementKind::Comment(_))
         && !interaction.is_some_and(|i| model.is_ancestor(i, element))
     {
         return Err(ModelError::Refused(umlcraft_model::Refusal::OtherInteraction));
@@ -1611,17 +1613,18 @@ pub fn owner_for(model: &Model, start: Id, kind: &ElementKind) -> Option<Id> {
 
 /// `base` followed by the smallest number ≥ 1 not yet used by a sibling under `owner`.
 pub fn unique_name(model: &Model, owner: Id, base: &str) -> String {
-    let taken = |name: &str| !model.children_named(owner, name).is_empty();
-    (1..).map(|n| format!("{base}{n}")).find(|name| !taken(name)).expect("names are unbounded")
+    first_free(model, owner, (1..).map(|n| format!("{base}{n}")))
 }
 
 /// `base`, or `base2`, `base3` … if a sibling under `owner` is called so.
 pub(crate) fn numbered_name(model: &Model, owner: Id, base: &str) -> String {
-    let taken = |name: &str| !model.children_named(owner, name).is_empty();
-    if !taken(base) {
-        return base.to_owned();
-    }
-    (2..).map(|n| format!("{base}{n}")).find(|name| !taken(name)).expect("names are unbounded")
+    let numbered = (2..).map(|n| format!("{base}{n}"));
+    first_free(model, owner, std::iter::once(base.to_owned()).chain(numbered))
+}
+
+/// The first of the endless `names` that no child of `owner` has.
+fn first_free(model: &Model, owner: Id, mut names: impl Iterator<Item = String>) -> String {
+    names.find(|name| model.children_named(owner, name).is_empty()).expect("names are unbounded")
 }
 
 /// Creates a new element for `tool` and shows it on `diagram` at `origin`.
@@ -2016,14 +2019,15 @@ fn may_become(model: &Model, source: Id, target: Id, tool: EdgeTool) -> bool {
         && tool.accepts(s.kind(), t.kind(), source == target)
 }
 
-/// Owner and index for something new in the sequence diagram's interaction: `slot`, or else
-/// after everything.
-fn slot_or_end(model: &Model, diagram: Id, slot: Option<Slot>) -> Result<(Id, usize)> {
+/// Owner, index and height for something new in the sequence diagram's interaction: `slot`,
+/// or else after everything and below it.
+fn slot_or_end(model: &Model, diagram: Id, slot: Option<Slot>) -> Result<(Id, usize, f32)> {
     match slot {
-        Some(slot) => Ok((slot.owner, slot.index)),
+        Some(slot) => Ok((slot.owner, slot.index, slot.y)),
         None => {
             let interaction = model.element(diagram)?.owner().ok_or(ModelError::Root)?;
-            Ok((interaction, model.children(interaction).len()))
+            let y = sequence_edit::next_y(model, diagram);
+            Ok((interaction, model.children(interaction).len(), y))
         }
     }
 }
@@ -2074,8 +2078,7 @@ pub fn connect_message_toward(
         .element_kind(s, t)
         .filter(|_| tool.accepts(sk, tk, s == t))
         .ok_or_else(|| cannot_connect(tool, sk, tk))?;
-    let y = slot.map_or_else(|| sequence_edit::next_y(model, diagram), |s| s.y);
-    let (owner, index) = slot_or_end(model, diagram, slot)?;
+    let (owner, index, y) = slot_or_end(model, diagram, slot)?;
     // Added below everything: sent from the call the sender is busy with, if any.
     let sends = !matches!(tool, EdgeTool::Reply | EdgeTool::FoundMessage);
     if slot.is_none() && sends {
@@ -2110,8 +2113,7 @@ fn gate_message(
     if let ElementKind::Message(p) = &mut kind {
         p.gate = gate;
     }
-    let y = slot.map_or_else(|| sequence_edit::next_y(model, diagram), |s| s.y);
-    let (owner, index) = slot_or_end(model, diagram, slot)?;
+    let (owner, index, y) = slot_or_end(model, diagram, slot)?;
     if slot.is_none() && gate == MessageGate::Lost && sort != MessageSort::Reply {
         sequence_edit::continue_open_bar(tx, diagram, lane, y)?;
     }
@@ -2159,11 +2161,10 @@ pub fn create_fragment(
     covered: Vec<Id>,
     origin: Option<Point>,
 ) -> Result<(Id, Id)> {
-    let (owner, index) = slot_or_end(tx.model(), diagram, slot)?;
+    let (owner, index, below) = slot_or_end(tx.model(), diagram, slot)?;
     let y = match (slot, origin) {
-        (Some(slot), _) => slot.y,
         (None, Some(origin)) => origin.y,
-        (None, None) => sequence_edit::next_y(tx.model(), diagram),
+        _ => below,
     };
     let kind = if tool == NodeTool::InteractionUse {
         ElementKind::InteractionUse(InteractionUseProps {
@@ -2912,6 +2913,47 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    /// A lifeline shows only on the diagrams of its own interaction, timing diagrams included.
+    #[test]
+    fn lifelines_show_only_on_diagrams_of_their_interaction() {
+        let (mut doc, ids) = order_system();
+        let model = doc.model();
+        let timing = model
+            .elements()
+            .find(|e| e.kind().as_diagram() == Some(DiagramKind::Timing))
+            .unwrap()
+            .id();
+        let life = model.get(timing).unwrap().owner().unwrap();
+        let lifeline = model
+            .children(life)
+            .iter()
+            .copied()
+            .find(|&c| matches!(model.get(c).unwrap().kind(), ElementKind::Lifeline(_)))
+            .unwrap();
+        let place_order = model.get(ids.sequence_diagram).unwrap().owner().unwrap();
+        for kind in [DiagramKind::Sequence, DiagramKind::Communication, DiagramKind::Timing] {
+            let diagram = |doc: &mut umlcraft_model::Document, owner: Id| {
+                doc.edit("diagram", |tx| {
+                    tx.create(owner, ElementData::new("d", ElementKind::diagram(kind)))
+                })
+                .unwrap()
+            };
+            let foreign = diagram(&mut doc, place_order);
+            let shown =
+                doc.edit("show", |tx| show_element(tx, foreign, lifeline, Point::default()));
+            assert!(
+                matches!(
+                    shown,
+                    Err(ModelError::Refused(umlcraft_model::Refusal::OtherInteraction))
+                ),
+                "{kind:?}: {shown:?}"
+            );
+            let own = diagram(&mut doc, life);
+            doc.edit("show", |tx| show_element(tx, own, lifeline, Point::default()))
+                .unwrap_or_else(|e| panic!("{kind:?}: {e:?}"));
+        }
     }
 
     #[test]

@@ -47,14 +47,7 @@ pub fn render_scaled(scene: &Scene, measure: &dyn TextMeasure, units: f32) -> St
         w = num(area.width * units),
         h = num(area.height * units),
     );
-    svg.primitive(&Primitive::Frame {
-        rect: area,
-        width: 0.0,
-        radius: 0.0,
-        fill: Paint::Background,
-        border: Paint::None,
-        style: LineStyle::Solid,
-    });
+    svg.primitive(&draw::frame_with(area, 0.0, Paint::Background, LineStyle::Solid));
     let node_shape = |svg: &mut Svg, node: &scene::NodeShape| {
         svg.fill = node.fill;
         svg.line = node.stroke;
