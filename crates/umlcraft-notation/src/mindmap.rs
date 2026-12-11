@@ -11,7 +11,7 @@
 //! the topic they branch off by a curve (a band tapering from 5 to 2 px for main topics).
 //! Measured on `Sample.asta`'s "Process & Artifact" mind map.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use umlcraft_model::{
     Color, DiagramKind, Id, Model, Op, Point, Presentation, Rect, Result, Shape, Size, Style, Tx,
@@ -176,7 +176,8 @@ impl Tree {
     /// The main topic `id` belongs to (itself, if it is one).
     pub fn main_of(&self, id: Id) -> Option<Id> {
         let mut at = id;
-        loop {
+        // Topics branching off each other (from a file past the model's check) lead to none.
+        for _ in 0..=self.topics.len() {
             let t = self.get(at)?;
             let parent = self.get(t.parent?)?;
             if parent.is_top() {
@@ -184,6 +185,7 @@ impl Tree {
             }
             at = parent.id;
         }
+        None
     }
 
     /// Whether `id` stands on the left of its central or floating topic.
@@ -240,9 +242,13 @@ impl Tree {
     /// The topic and everything below it, depth first.
     pub fn subtree(&self, id: Id) -> Vec<Id> {
         let mut out = vec![id];
+        // Each once, should topics branch off each other.
+        let mut seen = HashSet::from([id]);
         let mut i = 0;
         while i < out.len() {
-            out.extend(self.children(out[i]).iter().copied());
+            let fresh: Vec<Id> =
+                self.children(out[i]).iter().copied().filter(|&c| seen.insert(c)).collect();
+            out.extend(fresh);
             i += 1;
         }
         out
@@ -1029,5 +1035,44 @@ mod tests {
         doc.edit("delete", |tx| tx.remove_presentation(diagram, a)).unwrap();
         let tree = Tree::of(doc.model().view(diagram).unwrap());
         assert_eq!(tree.topics().len(), 1);
+    }
+
+    /// A topic of `id` branching off `parent`, as a file past the model's checks could hold it.
+    fn loose(id: Id, parent: Option<Id>) -> Topic {
+        Topic {
+            id,
+            bounds: Rect::new(0.0, 0.0, 40.0, 20.0),
+            text: String::new(),
+            parent,
+            floating: false,
+            left: false,
+            folded: false,
+            boundary: false,
+            style: Style::default(),
+        }
+    }
+
+    #[test]
+    fn walks_up_and_down_stop_on_topics_branching_off_each_other() {
+        let [central, a, b, s] = [(); 4].map(|_| Id::generate());
+        let tree = Tree::new(vec![
+            loose(central, None),
+            loose(a, Some(b)),
+            loose(b, Some(a)),
+            loose(s, Some(s)),
+        ]);
+        let (done, wait) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mains = [a, b, s].map(|id| tree.main_of(id));
+            let colors = [a, s].map(|id| tree.branch_color(id));
+            let left = tree.is_left(a);
+            let subtrees = [a, s].map(|id| tree.subtree(id).len());
+            let _ = done.send((mains, colors, left, subtrees));
+        });
+        let (mains, _, left, subtrees) =
+            wait.recv_timeout(std::time::Duration::from_secs(10)).expect("a walk hangs");
+        assert_eq!(mains, [None; 3]);
+        assert!(!left);
+        assert_eq!(subtrees, [2, 1]);
     }
 }

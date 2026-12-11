@@ -21,6 +21,13 @@ today.
 - **Properties after a language switch**: every list (sort, navigability, aggregation,
   notations, ER keys, cardinalities and actions, …) shows the new language, not only those
   of the element selected at the switch.
+- **Communication diagrams**: deleting a link, or removing it from the diagram, takes the
+  message arrows along it too, and undo brings both back. Before, the arrows stayed in the
+  project, drawn nowhere.
+- **Damaged project files** (from a merge or a hand edit) are refused with an error when
+  they hold mind map topics that branch off each other, off themselves or off a missing
+  topic, or message arrows, timing messages and time constraints whose link or lane is
+  missing. Before, such a file opened, and drawing its mind map hung UmlCraft.
 
 ## 0.28.3 – 2026-12-09
 

@@ -905,3 +905,82 @@ fn an_edit_made_on_a_copy_applies_to_the_original() {
     assert_eq!(*doc.model(), expected);
     doc.model().check().unwrap();
 }
+
+/// A communication diagram with two lifeline boxes, the link between them and a message's
+/// arrow along the link: (document, diagram, link element, link edge, arrow).
+fn link_with_arrow() -> (Document, Id, Id, Id, Id) {
+    use umlcraft_model::{LifelineProps, MessageSort, Presentation, Shape, Style};
+    let mut doc = Document::new(Model::new("m"));
+    let root = doc.model().root();
+    let ids = doc
+        .edit("setup", |tx| {
+            let i = tx.create(root, ElementData::new("i", ElementKind::Interaction))?;
+            let lifeline = ElementKind::Lifeline(LifelineProps::default());
+            let a = tx.create(i, ElementData::new("a", lifeline.clone()))?;
+            let b = tx.create(i, ElementData::new("b", lifeline))?;
+            let d = tx.create(
+                i,
+                ElementData::new("d", ElementKind::diagram(DiagramKind::Communication)),
+            )?;
+            let na = tx.add_node(d, Some(a), Rect::new(0.0, 0.0, 50.0, 30.0))?;
+            let nb = tx.add_node(d, Some(b), Rect::new(200.0, 0.0, 50.0, 30.0))?;
+            let link = tx.create(i, ElementData::new("", ElementKind::link(a, b)))?;
+            let edge = tx.add_edge(d, Some(link), na, nb, Vec::new())?;
+            let message = tx.create(
+                i,
+                ElementData::new("m", ElementKind::message(MessageSort::Synchronous, a, b)),
+            )?;
+            let arrow = tx.add_presentation(
+                d,
+                Presentation {
+                    id: Id::generate(),
+                    element: Some(message),
+                    shape: Shape::Arrow {
+                        link: edge,
+                        ratio: 0.5,
+                        backward: false,
+                        labels: Default::default(),
+                    },
+                    style: Style::default(),
+                },
+            )?;
+            Ok((d, link, edge, arrow))
+        })
+        .unwrap();
+    let (d, link, edge, arrow) = ids;
+    (doc, d, link, edge, arrow)
+}
+
+#[test]
+fn a_message_arrow_goes_with_its_link() {
+    // Deleting the link element takes its edge and the arrow along it off the diagram.
+    let (mut doc, d, link, edge, arrow) = link_with_arrow();
+    let before = doc.model().clone();
+    doc.edit("delete link", |tx| tx.delete(link)).unwrap();
+    let view = doc.model().view(d).unwrap();
+    assert!(view.get(edge).is_none());
+    assert!(view.get(arrow).is_none(), "the arrow outlived its link");
+    doc.model().check().unwrap();
+    assert!(doc.undo());
+    assert_eq!(*doc.model(), before);
+    let view = doc.model().view(d).unwrap();
+    assert!(view.get(edge).is_some() && view.get(arrow).is_some());
+
+    // So does removing the link from the diagram.
+    doc.edit("remove link", |tx| tx.remove_presentation(d, edge)).unwrap();
+    let view = doc.model().view(d).unwrap();
+    assert!(view.get(edge).is_none() && view.get(arrow).is_none());
+    assert!(doc.undo());
+    assert_eq!(*doc.model(), before);
+
+    // Removing the link alone is refused while the arrow hangs on it.
+    let mut model = doc.model().clone();
+    let refused = model.apply(Op::RemovePresentation { diagram: d, id: edge });
+    assert_eq!(refused, Err(ModelError::EdgesAttached(edge)));
+    let refused = model.apply(Op::RemovePresentations { diagram: d, ids: vec![edge] });
+    assert_eq!(refused, Err(ModelError::EdgesAttached(edge)));
+    assert_eq!(model, before);
+    let attached: Vec<Id> =
+        doc.model().view(d).unwrap().edges_attached_to(edge).map(|p| p.id).collect();
+    assert_eq!(attached, [arrow]);
+}

@@ -518,26 +518,25 @@ impl Model {
 
     fn check_presentation(&self, view: &View, presentation: &Presentation) -> Result<()> {
         self.check_presentation_alone(view, presentation)?;
-        if let Some((source, target)) = presentation.endpoints() {
-            // Edges may end on edges (note anchors on lines), but not around in a circle: the
-            // edges could not be removed one after the other.
-            let mut stack = vec![source, target];
-            let mut seen = HashSet::new();
-            while let Some(end) = stack.pop() {
-                if end == presentation.id {
-                    return Err(ModelError::EdgeCycle(presentation.id));
-                }
-                if seen.insert(end)
-                    && let Some((s, t)) = view.get(end).and_then(Presentation::endpoints)
-                {
-                    stack.extend([s, t]);
-                }
+        // Edges may end on edges (note anchors on lines), and topics branch off topics, but
+        // not around in a circle: they could not be removed one after the other.
+        let mut stack: Vec<Id> = View::holders(presentation).into_iter().flatten().collect();
+        let mut seen = HashSet::new();
+        while let Some(holder) = stack.pop() {
+            if holder == presentation.id {
+                return Err(hold_cycle(presentation));
+            }
+            if seen.insert(holder)
+                && let Some(p) = view.get(holder)
+            {
+                stack.extend(View::holders(p).into_iter().flatten());
             }
         }
         Ok(())
     }
 
-    /// What [`Self::check_presentation`] checks but cycles of edges ending on edges.
+    /// What [`Self::check_presentation`] checks but cycles of presentations hanging on each
+    /// other.
     fn check_presentation_alone(&self, view: &View, presentation: &Presentation) -> Result<()> {
         if !presentation.is_finite() {
             return Err(ModelError::NotFinite(presentation.id));
@@ -548,26 +547,24 @@ impl Model {
         {
             return Err(invalid(element));
         }
-        if let Some((source, target)) = presentation.endpoints() {
-            for end in [source, target] {
-                if end == presentation.id || view.get(end).is_none() {
-                    return Err(invalid(end));
-                }
+        // What a presentation hangs on is another presentation of the same view, of the shape
+        // it needs: messages and activations are on lifelines, an arrow runs along a link,
+        // a topic branches off a topic, timing messages and time constraints are on lanes.
+        // Edges may end on any presentation.
+        let fits: fn(&Shape) -> bool = match presentation.shape {
+            Shape::Activation { .. } | Shape::Message { .. } => {
+                |s| matches!(s, Shape::Lifeline { .. })
             }
-        }
-        let is_lifeline =
-            |id| view.get(id).is_some_and(|l| matches!(l.shape, Shape::Lifeline { .. }));
-        if let Shape::Activation { lifeline, .. } = presentation.shape
-            && !is_lifeline(lifeline)
-        {
-            return Err(invalid(lifeline));
-        }
-        // Messages connect lifelines.
-        if let Shape::Message { source, target, .. } = presentation.shape {
-            for end in [source, target] {
-                if !is_lifeline(end) {
-                    return Err(invalid(end));
-                }
+            Shape::Arrow { .. } => |s| matches!(s, Shape::Edge { .. }),
+            Shape::Topic { .. } => |s| matches!(s, Shape::Topic { .. }),
+            Shape::TimingMessage { .. } | Shape::TimingMark { .. } => {
+                |s| matches!(s, Shape::Node { .. })
+            }
+            _ => |_| true,
+        };
+        for holder in View::holders(presentation).into_iter().flatten() {
+            if holder == presentation.id || !view.get(holder).is_some_and(|h| fits(&h.shape)) {
+                return Err(invalid(holder));
             }
         }
         Ok(())
@@ -679,12 +676,7 @@ impl Model {
     /// References must point to existing elements of a suitable metaclass, and generalizations
     /// must not form cycles.
     fn check_references(&self, id: Id, kind: &ElementKind) -> Result<()> {
-        check_type_depth(id, kind)?;
-        for (target, role) in kind.references() {
-            if !self.get(target).is_some_and(|t| role.accepts(&t.data.kind)) {
-                return Err(ModelError::InvalidReference { from: id, to: target });
-            }
-        }
+        self.check_targets(id, kind)?;
         self.check_strong_cycle(id, kind)?;
         if let Some(g) = kind.as_generalization() {
             // Adding specific → general closes a cycle if general already reaches specific.
@@ -704,6 +696,18 @@ impl Model {
                             .map(|g| g.general),
                     );
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Types of `kind` stay within their depth, and its references point to existing elements
+    /// of a suitable metaclass.
+    fn check_targets(&self, id: Id, kind: &ElementKind) -> Result<()> {
+        check_type_depth(id, kind)?;
+        for (target, role) in kind.references() {
+            if !self.get(target).is_some_and(|t| role.accepts(&t.data.kind)) {
+                return Err(ModelError::InvalidReference { from: id, to: target });
             }
         }
         Ok(())
@@ -784,12 +788,7 @@ impl Model {
             return invalid("some elements are not reachable from the root".into());
         }
         for e in self.elements.values() {
-            check_type_depth(e.id, &e.data.kind)?;
-            for (target, role) in e.data.kind.references() {
-                if !self.get(target).is_some_and(|t| role.accepts(&t.data.kind)) {
-                    return Err(ModelError::InvalidReference { from: e.id, to: target });
-                }
-            }
+            self.check_targets(e.id, &e.data.kind)?;
         }
         // What `check_strong_cycle` refuses for one element, for all at once.
         let strong =
@@ -829,13 +828,12 @@ impl Model {
                 }
                 self.check_presentation_alone(view, p)?;
             }
-            let ends = |id: Id| -> Vec<Id> {
+            let holders = |id: Id| -> Vec<Id> {
                 view.get(id)
-                    .and_then(Presentation::endpoints)
-                    .map_or(Vec::new(), |(s, t)| vec![s, t])
+                    .map_or(Vec::new(), |p| View::holders(p).into_iter().flatten().collect())
             };
-            if let Some(id) = find_cycle(view.presentations().iter().map(|p| p.id), ends) {
-                return Err(ModelError::EdgeCycle(id));
+            if let Some(id) = find_cycle(view.presentations().iter().map(|p| p.id), holders) {
+                return Err(hold_cycle(view.get(id).expect("checked above")));
             }
         }
         Ok(())
@@ -902,6 +900,18 @@ impl Model {
 /// A node on a cycle of the graph whose edges `next` gives, looked for from each of `nodes`.
 /// Each node is visited once, without recursion, so that long chains in a damaged file cost
 /// linear time and no stack.
+/// The error for `presentation` hanging on itself through others: an edge ending on itself
+/// through edges, a topic branching off itself through topics.
+fn hold_cycle(presentation: &Presentation) -> ModelError {
+    match presentation.shape {
+        Shape::Topic { .. } => ModelError::Invalid(format!(
+            "topic {} would branch off itself through other topics",
+            presentation.id
+        )),
+        _ => ModelError::EdgeCycle(presentation.id),
+    }
+}
+
 fn find_cycle(nodes: impl IntoIterator<Item = Id>, next: impl Fn(Id) -> Vec<Id>) -> Option<Id> {
     // false: on the path being followed; true: done, on no cycle.
     let mut state: HashMap<Id, bool> = HashMap::new();
@@ -948,4 +958,164 @@ fn check_type_depth(id: Id, kind: &ElementKind) -> Result<()> {
         return Err(ModelError::StructogramTooDeep(id));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diagram::Style;
+    use crate::document::Document;
+    use crate::geometry::{Point, Rect};
+
+    fn presentation(shape: Shape) -> Presentation {
+        Presentation { id: Id::generate(), element: None, shape, style: Style::default() }
+    }
+
+    fn topic(parent: Option<Id>) -> Presentation {
+        presentation(Shape::Topic {
+            bounds: Rect::new(0.0, 0.0, 40.0, 20.0),
+            text: "t".into(),
+            parent,
+            floating: false,
+            left: false,
+            folded: false,
+            boundary: false,
+        })
+    }
+
+    fn node() -> Presentation {
+        Presentation::node(None, Rect::new(0.0, 0.0, 40.0, 20.0))
+    }
+
+    fn arrow(link: Id) -> Presentation {
+        presentation(Shape::Arrow { link, ratio: 0.5, backward: false, labels: Default::default() })
+    }
+
+    fn timing_message(source: Id, target: Id) -> Presentation {
+        presentation(Shape::TimingMessage {
+            source,
+            target,
+            send: 1.0,
+            receive: 2.0,
+            labels: Default::default(),
+        })
+    }
+
+    fn timing_mark(lane: Id) -> Presentation {
+        presentation(Shape::TimingMark { lane, at: 1.0, offset: Point::new(10.0, -10.0) })
+    }
+
+    /// A model with one empty diagram.
+    fn empty() -> (Model, Id) {
+        let mut doc = Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let d = doc
+            .edit("d", |tx| {
+                tx.create(root, ElementData::new("d", ElementKind::diagram(DiagramKind::MindMap)))
+            })
+            .unwrap();
+        (doc.model().clone(), d)
+    }
+
+    /// Loads a model whose one diagram holds `presentations`, as from a file: past the checks
+    /// that adding them one by one makes.
+    fn load(presentations: Vec<Presentation>) -> Result<Model> {
+        let (model, d) = empty();
+        let mut records = model.to_records();
+        records.views.insert(d, presentations);
+        Model::from_records(records)
+    }
+
+    #[test]
+    fn references_inside_shapes_must_name_the_right_presentation() {
+        let (a, b) = (node(), node());
+        let central = topic(None);
+        let main = topic(Some(central.id));
+        let edge = Presentation::edge(None, a.id, b.id, Vec::new());
+        let good = vec![
+            a.clone(),
+            b.clone(),
+            central.clone(),
+            main.clone(),
+            edge.clone(),
+            arrow(edge.id),
+            timing_message(a.id, b.id),
+            timing_message(a.id, a.id),
+            timing_mark(b.id),
+        ];
+        load(good.clone()).unwrap();
+
+        let missing = Id::generate();
+        let lone_topic = topic(Some(missing));
+        let wrong = [
+            // A topic whose parent is missing, a node, or itself.
+            lone_topic,
+            topic(Some(a.id)),
+            {
+                let mut t = topic(None);
+                t.shape = topic(Some(t.id)).shape;
+                t
+            },
+            // An arrow along no line, or along a node.
+            arrow(missing),
+            arrow(a.id),
+            // Timing messages and marks on what is no lane.
+            timing_message(a.id, missing),
+            timing_message(central.id, b.id),
+            timing_mark(missing),
+            timing_mark(edge.id),
+        ];
+        for bad in wrong {
+            let shape = format!("{:?}", bad.shape);
+            let mut all = good.clone();
+            all.push(bad);
+            assert!(load(all).is_err(), "loaded {shape}");
+        }
+    }
+
+    #[test]
+    fn topics_branching_off_each_other_are_refused() {
+        let (mut first, mut second) = (topic(None), topic(None));
+        first.shape = topic(Some(second.id)).shape;
+        second.shape = topic(Some(first.id)).shape;
+        let central = topic(None);
+        let below = topic(Some(first.id));
+        assert!(load(vec![central, first, second, below]).is_err());
+
+        // An arrow on a line that ends on the arrow.
+        let a = node();
+        let mut edge = Presentation::edge(None, a.id, a.id, Vec::new());
+        let on_edge = arrow(edge.id);
+        edge.shape = Presentation::edge(None, a.id, on_edge.id, Vec::new()).shape;
+        assert!(load(vec![a, edge, on_edge]).is_err());
+    }
+
+    #[test]
+    fn edits_cannot_make_a_topic_branch_off_itself_or_below_itself() {
+        let (mut model, d) = empty();
+        let central = topic(None);
+        let main = topic(Some(central.id));
+        let sub = topic(Some(main.id));
+        for (index, p) in [central.clone(), main.clone(), sub.clone()].into_iter().enumerate() {
+            model.apply(Op::InsertPresentation { diagram: d, index, presentation: p }).unwrap();
+        }
+        let before = model.clone();
+        let mut itself = topic(None);
+        itself.shape = topic(Some(itself.id)).shape;
+        let inserted =
+            model.apply(Op::InsertPresentation { diagram: d, index: 3, presentation: itself });
+        assert!(inserted.is_err());
+        let mut moved = main.clone();
+        moved.shape = topic(Some(sub.id)).shape;
+        let updated = model.apply(Op::UpdatePresentation { diagram: d, presentation: moved });
+        assert!(updated.is_err());
+        let orphan = model.apply(Op::InsertPresentation {
+            diagram: d,
+            index: 3,
+            presentation: topic(Some(Id::generate())),
+        });
+        assert!(orphan.is_err());
+        assert_eq!(model, before);
+        model.check().unwrap();
+    }
 }

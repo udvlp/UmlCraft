@@ -254,17 +254,10 @@ impl Presentation {
         }
     }
 
-    /// Whether this edge, message or activation hangs on `presentation` and goes with it.
+    /// Whether this edge, message, activation, arrow, topic or timing mark hangs on
+    /// `presentation` and goes with it (see [`View::holders`]).
     pub fn is_attached_to(&self, presentation: Id) -> bool {
-        match self.shape {
-            Shape::Activation { lifeline, .. } => lifeline == presentation,
-            Shape::Arrow { link, .. } => link == presentation,
-            Shape::TimingMessage { source, target, .. } => {
-                source == presentation || target == presentation
-            }
-            Shape::TimingMark { lane, .. } => lane == presentation,
-            _ => self.endpoints().is_some_and(|(s, t)| s == presentation || t == presentation),
-        }
+        View::holders(self).contains(&Some(presentation))
     }
 
     /// Whether every coordinate, size and font size is a finite number. JSON has no NaN or
@@ -798,10 +791,14 @@ impl View {
         view
     }
 
-    /// What `presentation` hangs on: an edge's or message's ends, an activation's lifeline.
+    /// What `presentation` hangs on and goes with: an edge's or message's ends, an
+    /// activation's lifeline, an arrow's link, a topic's parent, a timing message's or time
+    /// constraint's lanes.
     pub(crate) fn holders(presentation: &Presentation) -> [Option<Id>; 2] {
         match presentation.shape {
             Shape::Activation { lifeline, .. } => [Some(lifeline), None],
+            // A communication diagram's message arrow goes with the link it runs along.
+            Shape::Arrow { link, .. } => [Some(link), None],
             // A topic goes with the topic it branches off.
             Shape::Topic { parent, .. } => [parent, None],
             // A timing diagram's message and time constraint go with their lanes.
@@ -928,7 +925,8 @@ impl View {
         }
     }
 
-    /// Edges whose source or target is `presentation`.
+    /// What hangs on `presentation` (see [`Presentation::is_attached_to`]): edges whose
+    /// source or target it is, and the like.
     pub fn edges_attached_to(&self, presentation: Id) -> impl Iterator<Item = &Presentation> {
         self.presentations.iter().filter(move |p| p.is_attached_to(presentation))
     }
