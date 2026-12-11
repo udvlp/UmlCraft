@@ -2324,7 +2324,7 @@ const ACTOR_NAME_ROOM: f32 = 20.0;
 /// state shrunk over a substate keeps it) makes the drawn containment point back up the model's
 /// one; in each cycle the first link taken from the drawing rather than the model (`from_model`)
 /// is dropped, or the link that closes the cycle if all come from the model.
-fn break_cycles(parent: &mut [Option<usize>], from_model: &[bool]) {
+pub(crate) fn break_cycles(parent: &mut [Option<usize>], from_model: &[bool]) {
     for start in 0..parent.len() {
         let mut chain = vec![start];
         let mut i = start;

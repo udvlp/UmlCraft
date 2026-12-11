@@ -3,6 +3,13 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Tidy up** no longer hangs when two packages, components or other containers are drawn
+  on the same bounds, or when a substate is drawn around its own state. Containers on the
+  same bounds count as neighbors and are moved apart; a substate stays in its state, which
+  grows around it.
+
 ## 0.28.3 – 2026-12-09
 
 - **Zoom in with Ctrl and the plus key** on keyboards where plus has a key of its own

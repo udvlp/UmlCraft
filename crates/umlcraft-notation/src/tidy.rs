@@ -130,6 +130,48 @@ struct Alignment {
     phase: Vec<f32>,
 }
 
+impl Alignment {
+    /// For `n` boxes, with no variables yet.
+    fn new(n: usize) -> Self {
+        Self {
+            var: vec![0; n],
+            offset: vec![0.0; n],
+            desired: Vec::new(),
+            weight: Vec::new(),
+            members: Vec::new(),
+            phase: Vec::new(),
+        }
+    }
+
+    /// Gives box `i` a variable of its own, wanted at `start` (on the grid with `snap`, unless
+    /// the box is fixed).
+    fn alone(&mut self, i: usize, b: &TidyBox, start: f32, snap: bool) {
+        self.var[i] = self.desired.len();
+        self.offset[i] = 0.0;
+        let phase = if b.whole_steps { start.rem_euclid(GRID) } else { 0.0 };
+        self.desired.push(if snap && !b.fixed { snap_at(start, phase) } else { start });
+        self.weight.push(if b.fixed { FIXED } else { 1.0 });
+        self.members.push(vec![i]);
+        self.phase.push(phase);
+    }
+
+    /// Where `boxes` lie with `self` along x and `ys` along y.
+    fn rects(&self, ys: &Alignment, boxes: &[TidyBox]) -> Vec<Rect> {
+        boxes
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                Rect::new(
+                    self.desired[self.var[i]] + self.offset[i],
+                    ys.desired[ys.var[i]] + ys.offset[i],
+                    b.rect.width,
+                    b.rect.height,
+                )
+            })
+            .collect()
+    }
+}
+
 /// `v` on the grid shifted by `phase`.
 fn snap_at(v: f32, phase: f32) -> f32 {
     phase + snap(v - phase)
@@ -259,14 +301,7 @@ fn align(boxes: &[TidyBox], links: &[(usize, usize)], axis: Axis) -> Alignment {
         }
     }
 
-    let mut result = Alignment {
-        var: vec![0; n],
-        offset: vec![0.0; n],
-        desired: Vec::new(),
-        weight: Vec::new(),
-        members: Vec::new(),
-        phase: Vec::new(),
-    };
+    let mut result = Alignment::new(n);
     for (members, anchor, _) in groups.iter().filter(|g| !g.0.is_empty()) {
         let v = result.desired.len();
         let fixed = members.iter().find(|&&m| boxes[m].fixed);
@@ -300,18 +335,9 @@ fn align(boxes: &[TidyBox], links: &[(usize, usize)], axis: Axis) -> Alignment {
         result.phase.push(phase);
     }
     for (i, b) in boxes.iter().enumerate() {
-        if group_of[i].is_some_and(|g| !groups[g].0.is_empty()) {
-            continue;
+        if !group_of[i].is_some_and(|g| !groups[g].0.is_empty()) {
+            result.alone(i, b, interval(&b.rect, axis).0, true);
         }
-        let v = result.desired.len();
-        result.var[i] = v;
-        result.offset[i] = 0.0;
-        let start = interval(&b.rect, axis).0;
-        let phase = if b.whole_steps { start.rem_euclid(GRID) } else { 0.0 };
-        result.desired.push(if b.fixed { start } else { snap_at(start, phase) });
-        result.weight.push(if b.fixed { FIXED } else { 1.0 });
-        result.members.push(vec![i]);
-        result.phase.push(phase);
     }
     result
 }
@@ -527,21 +553,9 @@ fn tidy_once(boxes: &[TidyBox], links: &[(usize, usize)]) -> Vec<Point> {
 
 /// Each of `boxes` on its own along `axis`, lined up with nothing, at its place in `rects`.
 fn free(boxes: &[TidyBox], rects: &[Rect], axis: Axis) -> Alignment {
-    let n = boxes.len();
-    let mut a = Alignment {
-        var: (0..n).collect(),
-        offset: vec![0.0; n],
-        desired: Vec::new(),
-        weight: Vec::new(),
-        members: (0..n).map(|i| vec![i]).collect(),
-        phase: Vec::new(),
-    };
-    for (r, b) in rects.iter().zip(boxes) {
-        let start = interval(r, axis).0;
-        let phase = if b.whole_steps { start.rem_euclid(GRID) } else { 0.0 };
-        a.desired.push(start);
-        a.weight.push(if b.fixed { FIXED } else { 1.0 });
-        a.phase.push(phase);
+    let mut a = Alignment::new(boxes.len());
+    for (i, (r, b)) in rects.iter().zip(boxes).enumerate() {
+        a.alone(i, b, interval(r, axis).0, false);
     }
     a
 }
@@ -579,16 +593,7 @@ fn crowded(rects: &[Rect]) -> bool {
 /// [`ROUNDS`] are up), and returns where the boxes are then.
 fn remove_overlaps(boxes: &[TidyBox], xs: &mut Alignment, ys: &mut Alignment) -> Vec<Rect> {
     let n = boxes.len();
-    let mut rects: Vec<Rect> = (0..n)
-        .map(|i| {
-            Rect::new(
-                xs.desired[xs.var[i]] + xs.offset[i],
-                ys.desired[ys.var[i]] + ys.offset[i],
-                boxes[i].rect.width,
-                boxes[i].rect.height,
-            )
-        })
-        .collect();
+    let mut rects = xs.rects(ys, boxes);
     for _ in 0..ROUNDS {
         // Pairs too close: each is pulled apart along the axis that needs less movement, or
         // along the one they are not lined up on.
@@ -622,16 +627,7 @@ fn remove_overlaps(boxes: &[TidyBox], xs: &mut Alignment, ys: &mut Alignment) ->
         let y = solve(boxes, ys, Axis::Y, &along_y);
         xs.desired = x;
         ys.desired = y;
-        rects = (0..n)
-            .map(|i| {
-                Rect::new(
-                    xs.desired[xs.var[i]] + xs.offset[i],
-                    ys.desired[ys.var[i]] + ys.offset[i],
-                    boxes[i].rect.width,
-                    boxes[i].rect.height,
-                )
-            })
-            .collect();
+        rects = xs.rects(ys, boxes);
         if !crowded {
             break;
         }
@@ -711,19 +707,32 @@ pub fn tidy(
         nodes.push(Node { id: n.id, rect: n.rect, parent: None, container, fixed: lane, lane });
     }
     let index: HashMap<Id, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    // Each node's container: the smallest one that holds it.
+    // Each node's container: the smallest one that holds it, and whether that comes from the
+    // model (a substate in its state) rather than from the drawing. Two containers drawn on the
+    // same bounds hold each other, so neither counts as holding the other.
+    let mut from_model = vec![false; nodes.len()];
     for c in 0..nodes.len() {
         if !nodes[c].container {
             continue;
         }
+        let state = scene
+            .node(nodes[c].id)
+            .filter(|n| matches!(n.figure, Figure::State { .. }))
+            .and_then(|n| n.element);
         for id in scene::with_contents(model, &scene, &[nodes[c].id]) {
             let Some(&i) = index.get(&id) else { continue };
             if i == c {
                 continue;
             }
+            let element = scene.node(id).and_then(|n| n.element);
+            let substate = state.zip(element).is_some_and(|(s, e)| model.is_ancestor(s, e));
+            if !substate && nodes[i].rect == nodes[c].rect {
+                continue;
+            }
             let area = |k: usize| nodes[k].rect.width * nodes[k].rect.height;
             if nodes[i].parent.is_none_or(|p| area(c) < area(p)) {
                 nodes[i].parent = Some(c);
+                from_model[i] = substate;
             }
         }
     }
@@ -746,7 +755,15 @@ pub fn tidy(
             && nodes[i].parent.is_none_or(|p| area(&nodes[c].rect) < area(&nodes[p].rect))
         {
             nodes[i].parent = Some(c);
+            from_model[i] = false;
         }
+    }
+    // A substate drawn around its own state is held by the state in the model and holds it in
+    // the drawing: the drawn container gives way, so that every walk up the containers ends.
+    let mut parent: Vec<Option<usize>> = nodes.iter().map(|n| n.parent).collect();
+    crate::layout::break_cycles(&mut parent, &from_model);
+    for (n, p) in nodes.iter_mut().zip(parent) {
+        n.parent = p;
     }
     // A state with regions keeps what its regions hold where it is: moving a vertex across a
     // separator would move it into another region.
@@ -812,9 +829,6 @@ pub fn tidy(
         while let Some(p) = nodes[i].parent {
             d += 1;
             i = p;
-            if d > nodes.len() {
-                break;
-            }
         }
         d
     };
@@ -1174,5 +1188,89 @@ mod tests {
             let at = tidy_boxes(&boxes, &links);
             assert_eq!(overlaps(&at, &boxes), None, "case {case}: {boxes:?} {links:?} -> {at:?}");
         }
+    }
+
+    /// Runs `f` on a thread of its own and returns its result, failing if it takes longer than
+    /// a few seconds: a test of something that used to hang must not hang the test run.
+    fn in_time<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let (send, receive) = channel();
+        std::thread::spawn(move || send.send(f()));
+        match receive.recv_timeout(std::time::Duration::from_secs(30)) {
+            Ok(result) => result,
+            Err(RecvTimeoutError::Timeout) => panic!("did not return within 30 s"),
+            Err(RecvTimeoutError::Disconnected) => panic!("panicked"),
+        }
+    }
+
+    /// Where `element` is drawn on `diagram`.
+    fn drawn(model: &umlcraft_model::Model, diagram: Id, element: Id) -> Rect {
+        let scene = scene::build_geometry(model, diagram, &scene::ApproxMeasure);
+        scene.nodes.iter().find(|n| n.element == Some(element)).unwrap().rect
+    }
+
+    #[test]
+    fn two_containers_drawn_on_the_same_bounds_do_not_hang() {
+        use umlcraft_model::{Document, ElementData, ElementKind, Model};
+        let (model, d, p, q, a) = in_time(|| {
+            let measure = scene::ApproxMeasure;
+            let mut doc = Document::new(Model::new("m"));
+            let root = doc.model().root();
+            let (d, p, q, a) = crate::edit::apply(&mut doc, "nodes", &measure, |tx| {
+                let d = crate::edit::create_diagram(tx, root, DiagramKind::Class, "Classes")?;
+                let p = tx.create(root, ElementData::new("P", ElementKind::Package))?;
+                let q = tx.create(root, ElementData::new("Q", ElementKind::Package))?;
+                let a =
+                    tx.create(p, ElementData::new("A", ElementKind::Class(Default::default())))?;
+                let bounds = Rect::new(100.0, 100.0, 300.0, 200.0);
+                tx.add_node(d, Some(p), bounds)?;
+                tx.add_node(d, Some(q), bounds)?;
+                tx.add_node(d, Some(a), Rect::new(150.0, 170.0, 100.0, 50.0))?;
+                Ok((d, p, q, a))
+            })
+            .unwrap();
+            crate::edit::apply(&mut doc, "tidy", &measure, |tx| tidy(tx, d, None, &measure))
+                .unwrap();
+            (doc.model().clone(), d, p, q, a)
+        });
+        model.check().unwrap();
+        let (p, q, a) = (drawn(&model, d, p), drawn(&model, d, q), drawn(&model, d, a));
+        // Neither holds the other: they are moved apart, and the class stays in its package.
+        assert!(!p.intersects(&q), "{p:?} {q:?}");
+        assert!(p.contains_rect(&a), "{a:?} outside {p:?}");
+    }
+
+    #[test]
+    fn a_substate_drawn_around_its_own_state_does_not_hang() {
+        use umlcraft_model::{Document, ElementData, ElementKind, Model};
+        let (model, d, outer, inner) = in_time(|| {
+            let measure = scene::ApproxMeasure;
+            let mut doc = Document::new(Model::new("m"));
+            let root = doc.model().root();
+            let (d, outer, inner) = crate::edit::apply(&mut doc, "nodes", &measure, |tx| {
+                let d = crate::edit::create_diagram(tx, root, DiagramKind::StateMachine, "States")?;
+                let machine = tx.model().get(d).unwrap().owner().unwrap();
+                let state = |name| ElementData::new(name, ElementKind::State(Default::default()));
+                let outer = tx.create(machine, state("Open"))?;
+                let inner = tx.create(outer, state("Paid"))?;
+                // The substate is drawn around the state it belongs to.
+                tx.add_node(d, Some(outer), Rect::new(200.0, 200.0, 120.0, 60.0))?;
+                tx.add_node(d, Some(inner), Rect::new(150.0, 150.0, 300.0, 200.0))?;
+                // Two states beside them that overlap, so that Tidy moves something.
+                let closed = tx.create(machine, state("Closed"))?;
+                let done = tx.create(machine, state("Done"))?;
+                tx.add_node(d, Some(closed), Rect::new(600.0, 150.0, 100.0, 50.0))?;
+                tx.add_node(d, Some(done), Rect::new(620.0, 160.0, 100.0, 50.0))?;
+                Ok((d, outer, inner))
+            })
+            .unwrap();
+            crate::edit::apply(&mut doc, "tidy", &measure, |tx| tidy(tx, d, None, &measure))
+                .unwrap();
+            (doc.model().clone(), d, outer, inner)
+        });
+        model.check().unwrap();
+        // The substate keeps its state as container, which grows around it.
+        let (outer, inner) = (drawn(&model, d, outer), drawn(&model, d, inner));
+        assert!(outer.contains_rect(&inner), "{inner:?} outside {outer:?}");
     }
 }
