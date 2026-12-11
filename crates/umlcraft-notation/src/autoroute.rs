@@ -669,7 +669,8 @@ fn route_around(
             for pair in vertices.windows(2) {
                 used.lines[grid.stretch(pair[0], pair[1])] += 1;
             }
-            let points = lengthen_ends(unjog(points, boxes, request), boxes, request, dividers);
+            let points =
+                lengthen_ends(unjog(points, boxes, request, dividers), boxes, request, dividers);
             for (end, zone) in rooms.get(i).map(|r| r.zones(&points)).unwrap_or_default() {
                 let b = if end == 0 { request.source } else { request.target };
                 used.mark(&grid, zone, Some(b));
@@ -858,7 +859,7 @@ fn fits(
             return true;
         }
         let r = if own { *r } else { r.inflate(MARGIN / 2.0 - 1.0) };
-        new.iter().all(|&(a, b)| !segment_hits(a, b, r))
+        new.iter().all(|&(a, b)| !orthogonal_hits(a, b, r))
     });
     if !clear {
         return false;
@@ -883,7 +884,7 @@ fn fits(
         let through = keep
             .soft
             .iter()
-            .map(|r| segments.iter().filter(|&&(a, b)| segment_hits(a, b, *r)).count())
+            .map(|r| segments.iter().filter(|&&(a, b)| orthogonal_hits(a, b, *r)).count())
             .sum::<usize>();
         (crossings, beside, through)
     };
@@ -1010,7 +1011,9 @@ fn uncross(
                     let clear = boxes.iter().enumerate().all(|(b, r)| {
                         b == request.source
                             || b == request.target
-                            || q[..q.len().min(3)].windows(2).all(|w| !segment_hits(w[0], w[1], *r))
+                            || q[..q.len().min(3)]
+                                .windows(2)
+                                .all(|w| !orthogonal_hits(w[0], w[1], *r))
                     });
                     clear.then_some(q)
                 };
@@ -1540,8 +1543,13 @@ const JOG: f32 = 40.0;
 
 /// A Z-shaped route with a short middle stretch, between boxes that face each other with an
 /// overlap, made a straight line where one fits through the overlap, halfway between the boxes'
-/// middles where it can.
-fn unjog(points: Vec<Point>, boxes: &[Rect], request: Request) -> Vec<Point> {
+/// middles where it can, and not at the height of a compartment separator of either box.
+fn unjog(
+    points: Vec<Point>,
+    boxes: &[Rect],
+    request: Request,
+    dividers: &[(usize, f32)],
+) -> Vec<Point> {
     let [a, b, c, d] = points[..] else { return points };
     let vertical = (a.x - b.x).abs() < SAME && (c.x - d.x).abs() < SAME;
     let horizontal = (a.y - b.y).abs() < SAME && (c.y - d.y).abs() < SAME;
@@ -1559,6 +1567,12 @@ fn unjog(points: Vec<Point>, boxes: &[Rect], request: Request) -> Vec<Point> {
         return points;
     }
     let at = at.clamp(lo, hi);
+    let on_divider = |&(b, y): &(usize, f32)| {
+        (b == request.source || b == request.target) && (at - y).abs() < DIVIDER_ROOM - SAME
+    };
+    if horizontal && dividers.iter().any(on_divider) {
+        return points;
+    }
     let (from, to) = if vertical {
         (Point::new(at, a.y), Point::new(at, d.y))
     } else {
@@ -1570,7 +1584,7 @@ fn unjog(points: Vec<Point>, boxes: &[Rect], request: Request) -> Vec<Point> {
             || i == request.target
             || r.contains_rect(&source)
             || r.contains_rect(&target)
-            || !segment_hits(from, to, r.inflate(MARGIN / 2.0 - 1.0))
+            || !orthogonal_hits(from, to, r.inflate(MARGIN / 2.0 - 1.0))
     });
     if free { vec![from, to] } else { points }
 }
@@ -1662,7 +1676,7 @@ fn lengthen_end(
             return true;
         }
         let r = if own { *r } else { r.inflate(MARGIN / 2.0 - 1.0) };
-        !moved[n.saturating_sub(4)..].windows(2).any(|w| segment_hits(w[0], w[1], r))
+        !moved[n.saturating_sub(4)..].windows(2).any(|w| orthogonal_hits(w[0], w[1], r))
     });
     if free { moved } else { points }
 }
@@ -2145,6 +2159,11 @@ pub fn route_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usize> 
             routed.push(edge);
         }
     }
+    // Nothing to route (shared trees, note anchors, self-loops): lines that stay swap ports
+    // only with one routed now.
+    if requests.is_empty() {
+        return Ok(0);
+    }
     // On activity diagrams lines keep off the texts outside nodes (pin names, object node
     // properties).
     let texts: Vec<Rect> =
@@ -2435,7 +2454,7 @@ pub fn stale(tx: &Tx<'_>, diagram: Id, before: &Snapshot) -> Vec<Id> {
                 let crossed = changed.iter().any(|(c, r)| {
                     c != source && c != target && {
                         let r = r.inflate(MARGIN / 2.0);
-                        path.windows(2).any(|w| segment_hits(w[0], w[1], r))
+                        path.windows(2).any(|w| orthogonal_hits(w[0], w[1], r))
                     }
                 });
                 // A node that moved away from beside a bent line or from the margin of one of
@@ -2450,7 +2469,7 @@ pub fn stale(tx: &Tx<'_>, diagram: Id, before: &Snapshot) -> Vec<Id> {
                             && c != target
                             && before.nodes.get(c).is_some_and(|old| {
                                 let old = old.inflate(MARGIN);
-                                path.windows(2).any(|w| segment_hits(w[0], w[1], old))
+                                path.windows(2).any(|w| orthogonal_hits(w[0], w[1], old))
                                     || ends.iter().any(|e| e.intersects(&old))
                             })
                     })
@@ -2563,7 +2582,7 @@ fn follow_loops(tx: &mut Tx<'_>, diagram: Id, before: &Snapshot) -> Result<()> {
 }
 
 /// Whether the horizontal or vertical segment from `a` to `b` runs through `r`.
-pub(crate) fn segment_hits(a: Point, b: Point, r: Rect) -> bool {
+pub(crate) fn orthogonal_hits(a: Point, b: Point, r: Rect) -> bool {
     let (x0, x1) = (a.x.min(b.x), a.x.max(b.x));
     let (y0, y1) = (a.y.min(b.y), a.y.max(b.y));
     x0 < r.right() && x1 > r.x && y0 < r.bottom() && y1 > r.y
@@ -2625,7 +2644,7 @@ mod tests {
         points.windows(2).all(|w| {
             let square = (w[0].x - w[1].x).abs() < SAME || (w[0].y - w[1].y).abs() < SAME;
             let free = boxes.iter().enumerate().all(|(i, r)| {
-                ends.contains(&i) || !segment_hits(w[0], w[1], r.inflate(MARGIN / 2.0 - 1.0))
+                ends.contains(&i) || !orthogonal_hits(w[0], w[1], r.inflate(MARGIN / 2.0 - 1.0))
             });
             square && free
         })
@@ -2638,7 +2657,8 @@ mod tests {
         let requests = [Request { source: 0, target: 1, facing: false, markers: [false; 2] }];
         let lp = crate::scene::self_loop(boxes[0]);
         let area = Rect::from_corners(Point::new(80.0, -30.0), Point::new(130.0, 20.0));
-        let crosses = |points: &[Point]| points.windows(2).any(|w| segment_hits(w[0], w[1], area));
+        let crosses =
+            |points: &[Point]| points.windows(2).any(|w| orthogonal_hits(w[0], w[1], area));
         let straight = route(&boxes, &requests);
         assert!(crosses(straight[0].as_ref().expect("routed")));
         let around = route_around(
@@ -2693,7 +2713,7 @@ mod tests {
         let requests = [Request { source: 0, target: 1, facing: false, markers: [false; 2] }];
         // A long label right on the straight way between the boxes.
         let label = Rect::new(150.0, 23.0, 200.0, 15.0);
-        let hits = |points: &[Point]| points.windows(2).any(|w| segment_hits(w[0], w[1], label));
+        let hits = |points: &[Point]| points.windows(2).any(|w| orthogonal_hits(w[0], w[1], label));
         let straight = route(&boxes, &requests);
         assert!(hits(straight[0].as_ref().expect("routed")));
         let labels = [label];
@@ -2766,6 +2786,24 @@ mod tests {
         for p in points {
             assert!(dividers.iter().all(|&(_, y)| (p.y - y).abs() >= DIVIDER_ROOM - SAME), "{p:?}");
         }
+    }
+
+    #[test]
+    fn a_straightened_line_keeps_clear_of_compartment_separators() {
+        // A Z-shaped route (its straight ports taken), where the middle between the boxes'
+        // middles is the source's separator at 40.
+        let boxes = [Rect::new(0.0, 0.0, 100.0, 100.0), Rect::new(300.0, 0.0, 100.0, 60.0)];
+        let request = Request { source: 0, target: 1, facing: false, markers: [false; 2] };
+        let z = vec![
+            Point::new(100.0, 20.0),
+            Point::new(200.0, 20.0),
+            Point::new(200.0, 50.0),
+            Point::new(300.0, 50.0),
+        ];
+        let straight = unjog(z.clone(), &boxes, request, &[]);
+        assert_eq!(straight, [Point::new(100.0, 40.0), Point::new(300.0, 40.0)]);
+        let points = unjog(z, &boxes, request, &[(0, 40.0)]);
+        assert!(points.iter().all(|p| (p.y - 40.0).abs() >= DIVIDER_ROOM - SAME), "{points:?}");
     }
 
     #[test]
@@ -3030,6 +3068,6 @@ mod tests {
         let to = Rect::new(240.0, y - 20.0, 60.0, 40.0);
         crate::edit::apply(&mut doc, "move", &measure, |tx| tx.set_bounds(d, c, to)).unwrap();
         let path = drawn(doc.model(), d, line);
-        assert!(path.windows(2).all(|w| !segment_hits(w[0], w[1], to)), "{path:?}");
+        assert!(path.windows(2).all(|w| !orthogonal_hits(w[0], w[1], to)), "{path:?}");
     }
 }

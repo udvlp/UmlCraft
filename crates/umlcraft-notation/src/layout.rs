@@ -25,7 +25,7 @@ use umlcraft_model::{
 };
 
 use crate::scene::{self, TextMeasure};
-use crate::stress;
+use crate::stress::{self, DisjointSet};
 use crate::tidy::{self, TidyBox};
 
 /// Which way the layers run: generals above specifics, or to their left.
@@ -147,34 +147,13 @@ fn in_parts(
     direction: Direction,
     lay_out_part: &PartLayout<'_>,
 ) -> Vec<Point> {
-    let n = sizes.len();
     // Parts that nothing connects, each laid out on its own.
-    let mut part = (0..n).collect::<Vec<_>>();
-    fn find(part: &mut [usize], i: usize) -> usize {
-        let mut root = i;
-        while part[root] != root {
-            root = part[root];
-        }
-        part[i] = root;
-        root
-    }
+    let mut sets = DisjointSet::new(sizes.len());
     for (u, l) in edges.iter().map(|e| (e.upper, e.lower)).chain(weak.iter().copied()) {
-        let (a, b) = (find(&mut part, u), find(&mut part, l));
-        if a != b {
-            part[a.max(b)] = a.min(b);
-        }
+        sets.union(u, l);
     }
-    let mut parts: Vec<Vec<usize>> = Vec::new();
-    let mut part_of: HashMap<usize, usize> = HashMap::new();
-    for i in 0..n {
-        let root = find(&mut part, i);
-        let index = *part_of.entry(root).or_insert_with(|| {
-            parts.push(Vec::new());
-            parts.len() - 1
-        });
-        parts[index].push(i);
-    }
-    let mut placed: Vec<(Vec<usize>, Vec<Point>, Size)> = parts
+    let placed: Vec<(Vec<usize>, Vec<Point>, Size)> = sets
+        .sets()
         .into_iter()
         .map(|nodes| {
             let local: HashMap<usize, usize> =
@@ -199,39 +178,57 @@ fn in_parts(
             (nodes, points, size)
         })
         .collect();
-    // Larger parts first, lone nodes last in the order of the nodes; ties in that order too.
-    placed.sort_by(|a, b| {
-        let area = |s: &Size| s.width * s.height;
-        let lone = (a.0.len() == 1, b.0.len() == 1);
-        let larger = if lone == (true, true) {
-            std::cmp::Ordering::Equal
-        } else {
-            area(&b.2).total_cmp(&area(&a.2))
-        };
-        lone.0.cmp(&lone.1).then(larger).then(a.0[0].cmp(&b.0[0]))
-    });
-    let total: f32 = placed.iter().map(|p| (p.2.width + PART_GAP) * (p.2.height + PART_GAP)).sum();
-    let widest = placed.iter().map(|p| p.2.width).fold(0.0, f32::max);
     // Laid out to the right, the parts follow each other in one row, top-aligned, as the
     // objects of an object diagram stand side by side; downwards they fill rows of a
     // roughly square block.
-    let row_width = match direction {
+    let factor = match direction {
         Direction::Right => f32::INFINITY,
-        Direction::Down => widest.max(total.sqrt() * 1.4),
+        Direction::Down => 1.4,
     };
-    let mut result = vec![Point::new(0.0, 0.0); n];
-    let (mut x, mut y, mut row_height) = (0.0_f32, 0.0_f32, 0.0_f32);
-    for (nodes, points, size) in placed {
-        if x > 0.0 && x + size.width > row_width {
-            (x, y, row_height) = (0.0, y + row_height + PART_GAP, 0.0);
-        }
+    let sized: Vec<(&[usize], Size)> = placed.iter().map(|p| (&p.0[..], p.2)).collect();
+    let mut result = vec![Point::new(0.0, 0.0); sizes.len()];
+    for ((nodes, points, _), at) in placed.iter().zip(pack_rows(&sized, factor)) {
         for (&g, p) in nodes.iter().zip(points) {
-            result[g] = p.offset(x, y);
+            result[g] = p.offset(at.x, at.y);
         }
-        x += size.width + PART_GAP;
-        row_height = row_height.max(size.height);
     }
     result
+}
+
+/// Where each of `parts` (its nodes in ascending order, its size) goes when they are packed
+/// in rows, [`PART_GAP`] apart: larger parts first, lone nodes last in the order of the nodes,
+/// ties in that order too. A row is as wide as the widest part or `factor` times the side of
+/// a square of the parts' total area with their gaps, whichever is more.
+pub(crate) fn pack_rows(parts: &[(&[usize], Size)], factor: f32) -> Vec<Point> {
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by(|&a, &b| {
+        let ((a, sa), (b, sb)) = (parts[a], parts[b]);
+        let area = |s: Size| s.width * s.height;
+        let lone = (a.len() == 1, b.len() == 1);
+        let larger = if lone == (true, true) {
+            std::cmp::Ordering::Equal
+        } else {
+            area(sb).total_cmp(&area(sa))
+        };
+        lone.0.cmp(&lone.1).then(larger).then(a[0].cmp(&b[0]))
+    });
+    let size = |k: usize| parts[k].1;
+    let total: f32 =
+        order.iter().map(|&k| (size(k).width + PART_GAP) * (size(k).height + PART_GAP)).sum();
+    let widest = order.iter().map(|&k| size(k).width).fold(0.0, f32::max);
+    let row_width = widest.max(total.sqrt() * factor);
+    let mut at = vec![Point::new(0.0, 0.0); parts.len()];
+    let (mut x, mut y, mut row_height) = (0.0_f32, 0.0_f32, 0.0_f32);
+    for k in order {
+        let s = size(k);
+        if x > 0.0 && x + s.width > row_width {
+            (x, y, row_height) = (0.0, y + row_height + PART_GAP, 0.0);
+        }
+        at[k] = Point::new(x, y);
+        x += s.width + PART_GAP;
+        row_height = row_height.max(s.height);
+    }
+    at
 }
 
 /// Hands the labels of `lines` back to the layout: names, roles, multiplicities, keywords and
@@ -740,18 +737,11 @@ fn stressed_part(
 /// For each of `n` boxes the line `alignments` put it in along `axis`: boxes in one line get the
 /// same number.
 fn lines_of(n: usize, axis: stress::Axis, alignments: &[stress::Alignment]) -> Vec<usize> {
-    let mut group: Vec<usize> = (0..n).collect();
-    fn find(g: &[usize], mut i: usize) -> usize {
-        while g[i] != i {
-            i = g[i];
-        }
-        i
-    }
+    let mut sets = DisjointSet::new(n);
     for l in alignments.iter().filter(|l| l.axis == axis) {
-        let (ra, rb) = (find(&group, l.a), find(&group, l.b));
-        group[ra.max(rb)] = ra.min(rb);
+        sets.union(l.a, l.b);
     }
-    (0..n).map(|i| find(&group, i)).collect()
+    (0..n).map(|i| sets.find(i)).collect()
 }
 
 /// Gaps wider than this across a whole layout, where no box stands, are closed down to it.
@@ -761,37 +751,38 @@ const WIDEST_EMPTY: f32 = PEER_GAP;
 /// [`WIDEST_EMPTY`] from one side of the layout to the other, all beyond it move closer by
 /// whole steps of the grid. Order and room between boxes stay.
 fn compact(corners: &mut [Point], sizes: &[Size], across: bool) {
-    let span = |i: usize| {
-        if across {
-            (corners[i].x, corners[i].x + sizes[i].width)
-        } else {
-            (corners[i].y, corners[i].y + sizes[i].height)
-        }
-    };
-    let mut order: Vec<usize> = (0..corners.len()).collect();
-    order.sort_by(|&a, &b| span(a).0.total_cmp(&span(b).0).then(a.cmp(&b)));
-    // Each gap: where it ends, and by how much what starts there moves back.
-    let mut cuts: Vec<(f32, f32)> = Vec::new();
-    let mut reach = f32::NEG_INFINITY;
-    for &i in &order {
-        let (start, end) = span(i);
-        if reach > f32::NEG_INFINITY && start - reach > WIDEST_EMPTY {
-            let by = ((start - reach - WIDEST_EMPTY) / tidy::GRID).floor() * tidy::GRID;
-            if by > 0.0 {
-                cuts.push((start, by));
-            }
-        }
-        reach = reach.max(end);
-    }
-    for p in corners.iter_mut() {
-        let at = if across { p.x } else { p.y };
-        let by: f32 = cuts.iter().filter(|c| at >= c.0 - 0.01).map(|c| c.1).sum();
+    let spans: Vec<(f32, f32)> = corners
+        .iter()
+        .zip(sizes)
+        .map(|(p, s)| if across { (p.x, p.x + s.width) } else { (p.y, p.y + s.height) })
+        .collect();
+    for (p, by) in corners.iter_mut().zip(close_bands(&spans, WIDEST_EMPTY, Some(tidy::GRID))) {
         if across {
             p.x -= by;
         } else {
             p.y -= by;
         }
     }
+}
+
+/// How far back each of `spans` (where a box starts and ends along one axis) moves so that no
+/// empty band across all of them is wider than `widest`: what lies beyond one moves closer,
+/// everything keeping its order. With a `step`, a band narrows by whole steps only.
+pub(crate) fn close_bands(spans: &[(f32, f32)], widest: f32, step: Option<f32>) -> Vec<f32> {
+    let mut order: Vec<usize> = (0..spans.len()).collect();
+    order.sort_by(|&a, &b| spans[a].0.total_cmp(&spans[b].0).then(a.cmp(&b)));
+    let mut moves = vec![0.0f32; spans.len()];
+    let (mut shift, mut reach) = (0.0f32, f32::NEG_INFINITY);
+    for i in order {
+        let (start, end) = spans[i];
+        if reach > f32::NEG_INFINITY && start - reach > widest {
+            let by = start - reach - widest;
+            shift += step.map_or(by, |s| (by / s).floor() * s);
+        }
+        moves[i] = shift;
+        reach = reach.max(end);
+    }
+    moves
 }
 
 /// The diagram kinds [`arrange`] lays out by stress ([`stressed`]) rather than in layers:
@@ -1013,12 +1004,8 @@ where
         let threads: Vec<_> = ways
             .iter()
             .map(|&way| {
-                let relay = Relay {
-                    asks: asks.clone(),
-                    answers: mpsc::channel(),
-                    display,
-                    known: RefCell::new(HashMap::new()),
-                };
+                let relay =
+                    Relay { asks: asks.clone(), display, known: RefCell::new(HashMap::new()) };
                 let model = model.clone();
                 let f = &f;
                 s.spawn(move || {
@@ -1055,10 +1042,10 @@ struct Question {
 }
 
 /// Measures text on another thread by asking the thread that holds the real measure, and
-/// remembers each answer.
+/// remembers each answer. Each question brings its own channel for the answer, so a question
+/// dropped unanswered (the asked thread unwinding) wakes the thread that waits for it.
 struct Relay {
     asks: mpsc::Sender<Question>,
-    answers: (mpsc::Sender<f32>, mpsc::Receiver<f32>),
     display: scene::Display,
     known: RefCell<HashMap<(String, u32, bool, bool), f32>>,
 }
@@ -1069,10 +1056,10 @@ impl Relay {
         if let Some(&width) = self.known.borrow().get(&key) {
             return width;
         }
-        let answer = self.answers.0.clone();
+        let (answer, answered) = mpsc::channel();
         let question = Question { text: text.to_owned(), size, bold, rounded, answer };
         let width = match self.asks.send(question) {
-            Ok(()) => self.answers.1.recv().unwrap_or(0.0),
+            Ok(()) => answered.recv().unwrap_or(0.0),
             Err(_) => 0.0,
         };
         self.known.borrow_mut().insert(key, width);
@@ -1270,10 +1257,195 @@ fn arrange_grown(
     let model = tx.model();
     let view = model.view_of(diagram)?;
 
-    let mut nodes: Vec<Node> = Vec::new();
     // Pins go along with their action and activity parameters stay on the frame, so lines to
     // them count as lines to the action or not at all.
     let borne = crate::composite::borne_nodes(model, diagram);
+    let nodes = collect_nodes(model, view, diagram, kind, direction, measure, grow, &borne);
+    let index: HashMap<Id, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let parent = containers(model, kind, &nodes);
+    // Each node and the containers around it, inside out.
+    let chain: Vec<Vec<usize>> = (0..nodes.len()).map(|i| ancestors(&parent, i)).collect();
+    let actor = |i: usize| {
+        let element = nodes[i].element.and_then(|e| model.get(e));
+        element.is_some_and(|e| matches!(e.kind(), ElementKind::Actor(_)))
+    };
+
+    // What to lay out: the scope's nodes that nothing else in it holds, and what they hold.
+    let roots: Vec<usize> = match scope {
+        None => (0..nodes.len()).filter(|&i| parent[i].is_none()).collect(),
+        Some(ids) => {
+            let picked: HashSet<usize> =
+                ids.iter().filter_map(|id| index.get(id).copied()).collect();
+            picked
+                .iter()
+                .copied()
+                .filter(|&i| !chain[i][1..].iter().any(|a| picked.contains(a)))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        }
+    };
+    if roots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let in_scope: HashSet<usize> =
+        (0..nodes.len()).filter(|&i| chain[i].iter().any(|a| roots.contains(a))).collect();
+    let edges = gather_edges(model, view, kind, engine, &nodes, &index, &borne, &in_scope);
+
+    // Activities: the flows give the rows, partitions stay columns side by side and each node
+    // stays in its own.
+    let lanes = if kind.is_activity() && scope.is_none() {
+        Some(lay_out_lanes(&nodes, &parent, &edges.lines)?)
+    } else {
+        None
+    };
+
+    let mut new_regions: Vec<(usize, Regions)> = Vec::new();
+    // Whether the actors were put beside the system boundary, their lines to run straight.
+    let mut straight = false;
+    let mut moved: Vec<(usize, Rect)> = if let Some(lanes) = lanes {
+        lanes
+    } else {
+        let level = Level { chain: &chain, edges: &edges, engine, direction };
+        let (size, offset, regions) =
+            lay_out_containers(model, kind, &nodes, &parent, &in_scope, &level, &actor);
+        new_regions = regions;
+        let mut top: Vec<usize> = roots;
+        top.sort();
+        // With a scope, the roots may sit at different levels; they are laid out among themselves.
+        let points = level.lay_out(&top, &size);
+
+        // Where the result goes: where the laid out nodes were.
+        let before = top
+            .iter()
+            .map(|&i| nodes[i].bounds)
+            .reduce(|a, b| a.union(&b))
+            .expect("roots are not empty");
+        let origin = before.origin();
+        let mut bounds: HashMap<usize, Rect> = HashMap::new();
+        for (&root, p) in top.iter().zip(&points) {
+            let cell = Rect::from_origin_size(p.offset(origin.x, origin.y), size[root]);
+            bounds.insert(root, nodes[root].inner(cell));
+        }
+        // Then what each container holds, outside in.
+        let mut pending: Vec<usize> = top.clone();
+        while let Some(c) = pending.pop() {
+            let at = bounds[&c].origin();
+            for i in (0..nodes.len()).filter(|&i| parent[i] == Some(c)) {
+                let cell = Rect::from_origin_size(at.offset(offset[i].x, offset[i].y), size[i]);
+                bounds.insert(i, nodes[i].inner(cell));
+                pending.push(i);
+            }
+        }
+        if by_stress(kind) {
+            face_outside(&parent, &chain, &edges.lines, direction, &mut bounds);
+        }
+        // Actors stand left and right of a system boundary, level with the use cases they take
+        // part in; without one they go level with them in the columns they were laid out in.
+        if kind == DiagramKind::UseCase {
+            straight = actors_beside_boundary(
+                &top,
+                &actor,
+                &|i| nodes[i].container,
+                &|i, width| {
+                    let half = width.max(nodes[i].name_width + 8.0) / 2.0;
+                    (half + nodes[i].margin[0], half + nodes[i].margin[2])
+                },
+                &edges.lines,
+                &edges.generals,
+                &mut bounds,
+            );
+        }
+        if kind == DiagramKind::UseCase && !straight {
+            let mut wanted: Vec<(usize, f32)> = top
+                .iter()
+                .copied()
+                .filter(|&i| actor(i))
+                .filter_map(|a| {
+                    let ys: Vec<f32> = edges
+                        .lines
+                        .iter()
+                        .filter_map(|&(s, t, _, _)| match (s == a, t == a) {
+                            (true, _) => Some(t),
+                            (_, true) => Some(s),
+                            _ => None,
+                        })
+                        .filter(|&o| !actor(o))
+                        .filter_map(|o| bounds.get(&o).map(|r| r.center().y))
+                        .collect();
+                    (!ys.is_empty()).then(|| (a, ys.iter().sum::<f32>() / ys.len() as f32))
+                })
+                .collect();
+            wanted.sort_by(|a, b| {
+                bounds[&a.0].x.total_cmp(&bounds[&b.0].x).then(a.1.total_cmp(&b.1))
+            });
+            let mut column: Option<(f32, f32)> = None;
+            for (a, y) in wanted {
+                let r = bounds[&a];
+                let below = match column {
+                    Some((x, bottom)) if (x - r.x).abs() < 0.5 => bottom + ACTOR_GAP,
+                    _ => f32::NEG_INFINITY,
+                };
+                let top = (y - r.height / 2.0).max(below);
+                bounds.insert(a, Rect::new(r.x, top, r.width, r.height));
+                column = Some((r.x, top + r.height));
+            }
+        }
+        let after = top.iter().map(|i| bounds[i]).reduce(|a, b| a.union(&b)).expect("not empty");
+        let mut moved: Vec<(usize, Rect)> = bounds.into_iter().collect();
+        if scope.is_some() {
+            make_room_for_scope(&nodes, &parent, &chain, &in_scope, before, after, &mut moved);
+        }
+        moved
+    };
+    moved.sort_by_key(|(i, _)| *i);
+    let ids: Vec<Id> = nodes.iter().map(|n| n.id).collect();
+    let bars: Vec<Id> = nodes.iter().filter(|n| n.bar).map(|n| n.id).collect();
+    let old: Vec<Rect> = nodes.iter().map(|n| n.bounds).collect();
+    let mut changed = Vec::new();
+    for (i, rect) in moved {
+        if rect != old[i] {
+            tx.set_bounds(diagram, ids[i], rect)?;
+            changed.push(ids[i]);
+        }
+    }
+    // Pins go along with their action, those alone on a side at its bottom again.
+    if kind.is_activity() {
+        let was: HashMap<Id, Rect> = ids.iter().copied().zip(old.iter().copied()).collect();
+        carry_pins(tx, diagram, &was)?;
+        pins_to_bottom(tx, diagram, Some(&changed))?;
+    }
+    // Orthogonal states keep where the lines between their regions go.
+    for (i, regions) in new_regions {
+        tx.update_presentation(diagram, ids[i], |p| {
+            if let Shape::Node { regions: r, .. } = &mut p.shape {
+                *r = Some(regions);
+            }
+        })?;
+    }
+    // The frame goes around what was arranged; arranging a selection only widens it.
+    if let Some(frame) = fit_frame(tx, diagram, &nodes, scope.is_some())? {
+        changed.push(frame);
+    }
+    reroute(tx, diagram, scope, &changed, straight, &bars, direction)?;
+    Ok(changed)
+}
+
+/// The nodes of `diagram` that [`arrange_grown`] lays out, each with its size and the room
+/// around it for what is drawn outside it, those in `grow` that much higher: not the frame,
+/// nor the nodes `borne` by others.
+#[allow(clippy::too_many_arguments)]
+fn collect_nodes(
+    model: &Model,
+    view: &View,
+    diagram: Id,
+    kind: DiagramKind,
+    direction: Direction,
+    measure: &dyn TextMeasure,
+    grow: &HashMap<Id, f32>,
+    borne: &HashMap<Id, Option<Id>>,
+) -> Vec<Node> {
+    let mut nodes: Vec<Node> = Vec::new();
     // On activity diagrams the pins of an action and the texts outside nodes (pin names, the
     // properties below an object node) are laid out with their node, so that nothing else
     // lands on them.
@@ -1339,9 +1511,13 @@ fn arrange_grown(
             margin,
         });
     }
-    let index: HashMap<Id, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
-    // Each node's container: on state machine diagrams the nearest state it belongs to that
-    // is drawn, wherever it is drawn; otherwise the smallest container drawn around it.
+    nodes
+}
+
+/// Each node's container: on state machine diagrams the nearest state it belongs to that is
+/// drawn, wherever it is drawn; otherwise the smallest container drawn around it. Cycles are
+/// broken ([`break_cycles`]).
+fn containers(model: &Model, kind: DiagramKind, nodes: &[Node]) -> Vec<Option<usize>> {
     let by_element: HashMap<Id, usize> =
         nodes.iter().enumerate().filter_map(|(i, n)| Some((n.element?, i))).collect();
     let owning_state = |i: usize| {
@@ -1375,38 +1551,47 @@ fn arrange_grown(
         })
         .unzip();
     break_cycles(&mut parent, &from_model);
-    let actor = |i: usize| {
-        let element = nodes[i].element.and_then(|e| model.get(e));
-        element.is_some_and(|e| matches!(e.kind(), ElementKind::Actor(_)))
-    };
+    parent
+}
 
-    // What to lay out: the scope's nodes that nothing else in it holds, and what they hold.
-    let all: Vec<usize> = (0..nodes.len()).collect();
-    let roots: Vec<usize> = match scope {
-        None => all.iter().copied().filter(|&i| parent[i].is_none()).collect(),
-        Some(ids) => {
-            let picked: HashSet<usize> =
-                ids.iter().filter_map(|id| index.get(id).copied()).collect();
-            picked
-                .iter()
-                .copied()
-                .filter(|&i| !ancestors(&parent, i)[1..].iter().any(|a| picked.contains(a)))
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect()
-        }
-    };
-    if roots.is_empty() {
-        return Ok(Vec::new());
-    }
-    let in_scope: HashSet<usize> = all
-        .iter()
-        .copied()
-        .filter(|&i| ancestors(&parent, i).iter().any(|a| roots.contains(a)))
-        .collect();
+/// The edges [`arrange_grown`] lays out by, between the nodes in scope (indices into its
+/// nodes).
+struct Edges {
+    /// Lines: source, target, whether the source goes above, whether the line ranks its ends
+    /// (a hierarchy edge).
+    lines: Vec<(usize, usize, bool, bool)>,
+    /// Laid out by stress: a class and a data type or enumeration shown that types one of its
+    /// attributes, with no line between them.
+    weak: Vec<(usize, usize)>,
+    /// Laid out by stress: objects of one class, each with the next, to put in one row.
+    rows: Vec<(usize, usize)>,
+    /// On use case diagrams: which node specializes which (specific, general).
+    generals: Vec<(usize, usize)>,
+}
 
-    // The edges between nodes in scope.
-    let mut edges: Vec<(usize, usize, bool, bool)> = Vec::new();
+/// The [`Edges`] between the `nodes` in scope.
+#[allow(clippy::too_many_arguments)]
+fn gather_edges(
+    model: &Model,
+    view: &View,
+    kind: DiagramKind,
+    engine: Engine,
+    nodes: &[Node],
+    index: &HashMap<Id, usize>,
+    borne: &HashMap<Id, Option<Id>>,
+    in_scope: &HashSet<usize>,
+) -> Edges {
+    let by_stress = matches!(engine, Engine::Stress { .. });
+    // An interface drawn as a ball stands beside what provides it, not above.
+    let ball = |i: usize| {
+        view.get(nodes[i].id).is_some_and(|p| {
+            p.style.iconic
+                && p.element
+                    .and_then(|e| model.get(e))
+                    .is_some_and(|e| matches!(e.kind(), ElementKind::Interface(_)))
+        })
+    };
+    let mut lines: Vec<(usize, usize, bool, bool)> = Vec::new();
     for p in view.presentations() {
         let Shape::Edge { source, target, .. } = &p.shape else { continue };
         let source_element = view.get(*source).and_then(|p| p.element);
@@ -1425,7 +1610,6 @@ fn arrange_grown(
                 None => order_of(model, element, source_element),
             };
         // Laid out by stress, wholes and their parts are peers: only generals rank.
-        let by_stress = matches!(engine, Engine::Stress { .. });
         if by_stress
             && element.is_some_and(|e| {
                 matches!(e.kind(), ElementKind::Association(_) | ElementKind::Link(_))
@@ -1433,26 +1617,17 @@ fn arrange_grown(
         {
             hierarchy = false;
         }
-        // An interface drawn as a ball stands beside what provides it, not above.
-        let ball = |i: usize| {
-            view.get(nodes[i].id).is_some_and(|p| {
-                p.style.iconic
-                    && p.element
-                        .and_then(|e| model.get(e))
-                        .is_some_and(|e| matches!(e.kind(), ElementKind::Interface(_)))
-            })
-        };
         if element.is_some_and(|e| matches!(e.kind(), ElementKind::Realization(_)))
             && (ball(s) || ball(t))
         {
             hierarchy = false;
         }
-        edges.push((s, t, source_above, hierarchy));
+        lines.push((s, t, source_above, hierarchy));
     }
     // Laid out by stress, a class pulls the data types and enumerations shown that type its
     // attributes, as if a line joined them.
     let mut weak: Vec<(usize, usize)> = Vec::new();
-    if matches!(engine, Engine::Stress { .. }) {
+    if by_stress {
         let shown: HashMap<Id, usize> = (0..nodes.len())
             .filter(|i| in_scope.contains(i))
             .filter_map(|i| Some((nodes[i].element?, i)))
@@ -1464,7 +1639,7 @@ fn arrange_grown(
                 };
                 for id in a.type_ref.iter().flat_map(|t| t.ids()) {
                     let Some(&typed) = shown.get(&id) else { continue };
-                    let joined = edges.iter().any(|&(s, t, _, _)| {
+                    let joined = lines.iter().any(|&(s, t, _, _)| {
                         (s == owner && t == typed) || (s == typed && t == owner)
                     });
                     if typed != owner && !joined && !weak.contains(&(owner, typed)) {
@@ -1477,7 +1652,7 @@ fn arrange_grown(
     }
     // Objects of one class go in one row where they can: each with the next of its class.
     let mut rows: Vec<(usize, usize)> = Vec::new();
-    if matches!(engine, Engine::Stress { .. }) {
+    if by_stress {
         let mut last: HashMap<Id, usize> = HashMap::new();
         for i in (0..nodes.len()).filter(|i| in_scope.contains(i) && !nodes[*i].container) {
             let classifier =
@@ -1491,7 +1666,6 @@ fn arrange_grown(
             }
         }
     }
-    // On use case diagrams: which node specializes which (specific, general).
     let generals: Vec<(usize, usize)> = if kind == DiagramKind::UseCase {
         view.presentations()
             .iter()
@@ -1512,286 +1686,198 @@ fn arrange_grown(
                 element.and_then(|e| model.get(e)).is_some_and(|e| is_start(e.kind()))
             })
             .collect();
-        let order = discovery(nodes.len(), &edges, &starts);
-        edges.sort_by_key(|&(s, t, above, _)| order[if above { s } else { t }]);
+        let order = discovery(nodes.len(), &lines, &starts);
+        lines.sort_by_key(|&(s, t, above, _)| order[if above { s } else { t }]);
     }
+    Edges { lines, weak, rows, generals }
+}
 
-    // Activities: the flows give the rows, partitions stay columns side by side and each node
-    // stays in its own.
-    let lanes = if kind.is_activity() && scope.is_none() {
-        Some(lay_out_lanes(&nodes, &parent, &edges)?)
-    } else {
-        None
-    };
+/// How [`arrange_grown`] lays out the nodes of one level, of which none holds another.
+struct Level<'a> {
+    /// Each node and the containers around it, inside out.
+    chain: &'a [Vec<usize>],
+    edges: &'a Edges,
+    engine: Engine,
+    direction: Direction,
+}
 
-    // Containers inside out: lay out what each holds, then size it around that.
-    let mut new_regions: Vec<(usize, Regions)> = Vec::new();
-    // Whether the actors were put beside the system boundary, their lines to run straight.
-    let mut straight = false;
-    let mut moved: Vec<(usize, Rect)> = if let Some(lanes) = lanes {
-        lanes
-    } else {
-        let mut size: Vec<Size> = nodes.iter().map(|n| n.size).collect();
-        let mut offset: Vec<Point> = vec![Point::new(0.0, 0.0); nodes.len()];
-        let depth = |i: usize| ancestors(&parent, i).len();
-        let mut containers: Vec<usize> = in_scope
+impl Level<'_> {
+    /// Places `children`, at their `size` (by node), as [`layered`] or [`stressed`] does.
+    fn lay_out(&self, children: &[usize], size: &[Size]) -> Vec<Point> {
+        let local: HashMap<usize, usize> =
+            children.iter().enumerate().map(|(l, &g)| (g, l)).collect();
+        // An edge counts between the children that hold its ends.
+        let representative =
+            |i: usize| self.chain[i].iter().copied().find(|a| local.contains_key(a));
+        let level_edges: Vec<Edge> = self
+            .edges
+            .lines
             .iter()
-            .copied()
-            .filter(|&c| (0..nodes.len()).any(|i| parent[i] == Some(c)))
+            .filter_map(|&(s, t, source_above, hierarchy)| {
+                let (a, b) = (representative(s)?, representative(t)?);
+                (a != b).then(|| {
+                    let (upper, lower) = if source_above { (a, b) } else { (b, a) };
+                    Edge { upper: local[&upper], lower: local[&lower], hierarchy }
+                })
+            })
             .collect();
-        containers.sort_by(|&a, &b| depth(b).cmp(&depth(a)).then(a.cmp(&b)));
-        // Lays out nodes of which none holds another.
-        let lay_out = |children: &[usize], size: &[Size]| -> Vec<Point> {
-            let local: HashMap<usize, usize> =
-                children.iter().enumerate().map(|(l, &g)| (g, l)).collect();
-            // An edge counts between the children that hold its ends.
-            let representative =
-                |i: usize| ancestors(&parent, i).into_iter().find(|a| local.contains_key(a));
-            let level_edges: Vec<Edge> = edges
+        let sizes: Vec<Size> = children.iter().map(|&c| size[c]).collect();
+        if let Engine::Stress { by_all } = self.engine {
+            let level_weak: Vec<(usize, usize)> = self
+                .edges
+                .weak
                 .iter()
-                .filter_map(|&(s, t, source_above, hierarchy)| {
-                    let (a, b) = (representative(s)?, representative(t)?);
-                    (a != b).then(|| {
-                        let (upper, lower) = if source_above { (a, b) } else { (b, a) };
-                        Edge { upper: local[&upper], lower: local[&lower], hierarchy }
-                    })
+                .filter_map(|&(a, b)| {
+                    let (a, b) = (representative(a)?, representative(b)?);
+                    (a != b).then(|| (local[&a], local[&b]))
                 })
                 .collect();
-            let sizes: Vec<Size> = children.iter().map(|&c| size[c]).collect();
-            if let Engine::Stress { by_all } = engine {
-                let level_weak: Vec<(usize, usize)> = weak
-                    .iter()
-                    .filter_map(|&(a, b)| {
-                        let (a, b) = (representative(a)?, representative(b)?);
-                        (a != b).then(|| (local[&a], local[&b]))
-                    })
-                    .collect();
-                // Objects of one class side by side: only where both stand on this level.
-                let level_rows: Vec<(usize, usize)> = rows
-                    .iter()
-                    .filter_map(|(a, b)| Some((*local.get(a)?, *local.get(b)?)))
-                    .collect();
-                stressed(&sizes, &level_edges, &level_weak, &level_rows, direction, by_all)
-            } else {
-                layered(&sizes, &level_edges, direction)
-            }
-        };
-        for &c in &containers {
-            let mut children: Vec<usize> =
-                (0..nodes.len()).filter(|&i| parent[i] == Some(c)).collect();
-            children.sort();
-            if let Some((s, regions)) =
-                lay_out_regions(model, &nodes, c, &children, &size, &mut offset, lay_out)
-            {
-                size[c] = s;
-                new_regions.push((c, regions));
-                continue;
-            }
-            let mut points = lay_out(&children, &size);
-            // The use cases of a system boundary stand in one column, as laid out from left to
-            // right and top down, so that actors on both sides reach them with straight lines.
-            let boundary = nodes[c].element.and_then(|e| model.get(e));
-            if kind == DiagramKind::UseCase
-                && boundary.is_some_and(|e| matches!(e.kind(), ElementKind::SystemBoundary))
-                && children.iter().all(|&i| !nodes[i].container)
-            {
-                let mut order: Vec<usize> = (0..children.len()).collect();
-                order.sort_by(|&a, &b| {
-                    points[a].x.total_cmp(&points[b].x).then(points[a].y.total_cmp(&points[b].y))
-                });
-                let mut cases: Vec<usize> = order.iter().map(|&k| children[k]).collect();
-                let actors: Vec<usize> =
-                    (0..nodes.len()).filter(|&i| parent[i].is_none() && actor(i)).collect();
-                order_use_cases(&mut cases, &actors, &actor, &edges, &generals);
-                let widest = children.iter().map(|&i| size[i].width).fold(0.0, f32::max);
-                let mut y = 0.0;
-                for case in cases {
-                    let k = children.iter().position(|&c| c == case).expect("a child");
-                    let s = size[case];
-                    points[k] = Point::new((widest - s.width) / 2.0, y);
-                    y += s.height + USE_CASE_GAP;
-                }
-            }
-            let (mut right, mut bottom) = (0.0f32, 0.0f32);
-            for (&child, p) in children.iter().zip(&points) {
-                offset[child] = p.offset(PADDING, HEADER);
-                right = right.max(p.x + size[child].width);
-                bottom = bottom.max(p.y + size[child].height);
-            }
-            let width = (right + 2.0 * PADDING).max(nodes[c].name_width + 2.0 * PADDING);
-            size[c] = nodes[c].with_margin(Size::new(width, bottom + HEADER + PADDING));
+            // Objects of one class side by side: only where both stand on this level.
+            let level_rows: Vec<(usize, usize)> = self
+                .edges
+                .rows
+                .iter()
+                .filter_map(|(a, b)| Some((*local.get(a)?, *local.get(b)?)))
+                .collect();
+            stressed(&sizes, &level_edges, &level_weak, &level_rows, self.direction, by_all)
+        } else {
+            layered(&sizes, &level_edges, self.direction)
         }
-        let mut top: Vec<usize> = roots.clone();
-        top.sort();
-        // With a scope, the roots may sit at different levels; they are laid out among themselves.
-        let points = lay_out(&top, &size);
+    }
+}
 
-        // Where the result goes: where the laid out nodes were.
-        let before = top
-            .iter()
-            .map(|&i| nodes[i].bounds)
-            .reduce(|a, b| a.union(&b))
-            .expect("roots are not empty");
-        let origin = before.origin();
-        let mut bounds: HashMap<usize, Rect> = HashMap::new();
-        for (&root, p) in top.iter().zip(&points) {
-            let cell = Rect::from_origin_size(p.offset(origin.x, origin.y), size[root]);
-            bounds.insert(root, nodes[root].inner(cell));
+/// Lays out what each container in scope holds, inside out, and sizes the container around
+/// it: the size of each node, where it goes in its container, and the regions of the
+/// orthogonal states laid out anew.
+fn lay_out_containers(
+    model: &Model,
+    kind: DiagramKind,
+    nodes: &[Node],
+    parent: &[Option<usize>],
+    in_scope: &HashSet<usize>,
+    level: &Level<'_>,
+    actor: &dyn Fn(usize) -> bool,
+) -> (Vec<Size>, Vec<Point>, Vec<(usize, Regions)>) {
+    let mut size: Vec<Size> = nodes.iter().map(|n| n.size).collect();
+    let mut offset: Vec<Point> = vec![Point::new(0.0, 0.0); nodes.len()];
+    let mut new_regions: Vec<(usize, Regions)> = Vec::new();
+    let depth = |i: usize| level.chain[i].len();
+    let mut containers: Vec<usize> = in_scope
+        .iter()
+        .copied()
+        .filter(|&c| (0..nodes.len()).any(|i| parent[i] == Some(c)))
+        .collect();
+    containers.sort_by(|&a, &b| depth(b).cmp(&depth(a)).then(a.cmp(&b)));
+    let lay_out = |children: &[usize], size: &[Size]| level.lay_out(children, size);
+    for &c in &containers {
+        let mut children: Vec<usize> = (0..nodes.len()).filter(|&i| parent[i] == Some(c)).collect();
+        children.sort();
+        if let Some((s, regions)) =
+            lay_out_regions(model, nodes, c, &children, &size, &mut offset, lay_out)
+        {
+            size[c] = s;
+            new_regions.push((c, regions));
+            continue;
         }
-        // Then what each container holds, outside in.
-        let mut pending: Vec<usize> = top.clone();
-        while let Some(c) = pending.pop() {
-            let at = bounds[&c].origin();
-            for i in (0..nodes.len()).filter(|&i| parent[i] == Some(c)) {
-                let cell = Rect::from_origin_size(at.offset(offset[i].x, offset[i].y), size[i]);
-                bounds.insert(i, nodes[i].inner(cell));
-                pending.push(i);
-            }
-        }
-        if by_stress(kind) {
-            face_outside(&parent, &edges, direction, &mut bounds);
-        }
-        // Actors stand left and right of a system boundary, level with the use cases they take
-        // part in; without one they go level with them in the columns they were laid out in.
-        if kind == DiagramKind::UseCase {
-            straight = actors_beside_boundary(
-                &top,
-                &actor,
-                &|i| nodes[i].container,
-                &|i, width| {
-                    let half = width.max(nodes[i].name_width + 8.0) / 2.0;
-                    (half + nodes[i].margin[0], half + nodes[i].margin[2])
-                },
-                &edges,
-                &generals,
-                &mut bounds,
-            );
-        }
-        if kind == DiagramKind::UseCase && !straight {
-            let mut wanted: Vec<(usize, f32)> = top
-                .iter()
-                .copied()
-                .filter(|&i| actor(i))
-                .filter_map(|a| {
-                    let ys: Vec<f32> = edges
-                        .iter()
-                        .filter_map(|&(s, t, _, _)| match (s == a, t == a) {
-                            (true, _) => Some(t),
-                            (_, true) => Some(s),
-                            _ => None,
-                        })
-                        .filter(|&o| !actor(o))
-                        .filter_map(|o| bounds.get(&o).map(|r| r.center().y))
-                        .collect();
-                    (!ys.is_empty()).then(|| (a, ys.iter().sum::<f32>() / ys.len() as f32))
-                })
-                .collect();
-            wanted.sort_by(|a, b| {
-                bounds[&a.0].x.total_cmp(&bounds[&b.0].x).then(a.1.total_cmp(&b.1))
+        let mut points = lay_out(&children, &size);
+        // The use cases of a system boundary stand in one column, as laid out from left to
+        // right and top down, so that actors on both sides reach them with straight lines.
+        let boundary = nodes[c].element.and_then(|e| model.get(e));
+        if kind == DiagramKind::UseCase
+            && boundary.is_some_and(|e| matches!(e.kind(), ElementKind::SystemBoundary))
+            && children.iter().all(|&i| !nodes[i].container)
+        {
+            let mut order: Vec<usize> = (0..children.len()).collect();
+            order.sort_by(|&a, &b| {
+                points[a].x.total_cmp(&points[b].x).then(points[a].y.total_cmp(&points[b].y))
             });
-            let mut column: Option<(f32, f32)> = None;
-            for (a, y) in wanted {
-                let r = bounds[&a];
-                let below = match column {
-                    Some((x, bottom)) if (x - r.x).abs() < 0.5 => bottom + ACTOR_GAP,
-                    _ => f32::NEG_INFINITY,
-                };
-                let top = (y - r.height / 2.0).max(below);
-                bounds.insert(a, Rect::new(r.x, top, r.width, r.height));
-                column = Some((r.x, top + r.height));
+            let mut cases: Vec<usize> = order.iter().map(|&k| children[k]).collect();
+            let actors: Vec<usize> =
+                (0..nodes.len()).filter(|&i| parent[i].is_none() && actor(i)).collect();
+            order_use_cases(&mut cases, &actors, actor, &level.edges.lines, &level.edges.generals);
+            let widest = children.iter().map(|&i| size[i].width).fold(0.0, f32::max);
+            let mut y = 0.0;
+            for case in cases {
+                let k = children.iter().position(|&c| c == case).expect("a child");
+                let s = size[case];
+                points[k] = Point::new((widest - s.width) / 2.0, y);
+                y += s.height + USE_CASE_GAP;
             }
         }
-        let after = top.iter().map(|i| bounds[i]).reduce(|a, b| a.union(&b)).expect("not empty");
+        let (mut right, mut bottom) = (0.0f32, 0.0f32);
+        for (&child, p) in children.iter().zip(&points) {
+            offset[child] = p.offset(PADDING, HEADER);
+            right = right.max(p.x + size[child].width);
+            bottom = bottom.max(p.y + size[child].height);
+        }
+        let width = (right + 2.0 * PADDING).max(nodes[c].name_width + 2.0 * PADDING);
+        size[c] = nodes[c].with_margin(Size::new(width, bottom + HEADER + PADDING));
+    }
+    (size, offset, new_regions)
+}
 
-        // Make room: containers around the scope grow to hold it, and the other nodes give way
-        // to it and then to each other, each no further than it must ([`tidy::separate`]), so
-        // that nothing is pushed onto its neighbor.
-        let mut moved: Vec<(usize, Rect)> = bounds.into_iter().collect();
-        if scope.is_some() {
-            let outside: Vec<usize> = (0..nodes.len())
-                .filter(|i| {
-                    !in_scope.contains(i) && parent[*i].is_none_or(|p| !in_scope.contains(&p))
-                })
-                .collect();
-            let kept = |rect: Rect, fixed: bool| TidyBox { rect, fixed, whole_steps: true };
-            // What stays: the arranged scope with room around it, or what is drawn around it.
-            let mut boxes: Vec<TidyBox> = Vec::new();
-            let mut free: Vec<usize> = Vec::new();
-            for i in outside {
-                let r = nodes[i].bounds;
-                // Only a container is drawn around the scope; a class the scope was dragged
-                // into gives way like the rest.
-                if nodes[i].container && r.contains_rect(&before) {
-                    let wanted = r.union(&after.inflate(PADDING));
-                    if wanted != r {
-                        moved.push((i, wanted));
-                    }
-                    if parent[i].is_none() {
-                        boxes.push(kept(wanted, true));
-                    }
-                } else if parent[i].is_none() {
-                    free.push(i);
-                }
+/// Makes room for a scope arranged from `before` to `after`: containers around it grow to hold
+/// it, and the other nodes give way to it and then to each other, each no further than it must
+/// ([`tidy::separate`]), so that nothing is pushed onto its neighbor. What moves goes to
+/// `moved`.
+fn make_room_for_scope(
+    nodes: &[Node],
+    parent: &[Option<usize>],
+    chain: &[Vec<usize>],
+    in_scope: &HashSet<usize>,
+    before: Rect,
+    after: Rect,
+    moved: &mut Vec<(usize, Rect)>,
+) {
+    let outside: Vec<usize> = (0..nodes.len())
+        .filter(|i| !in_scope.contains(i) && parent[*i].is_none_or(|p| !in_scope.contains(&p)))
+        .collect();
+    let kept = |rect: Rect, fixed: bool| TidyBox { rect, fixed, whole_steps: true };
+    // What stays: the arranged scope with room around it, or what is drawn around it.
+    let mut boxes: Vec<TidyBox> = Vec::new();
+    let mut free: Vec<usize> = Vec::new();
+    for i in outside {
+        let r = nodes[i].bounds;
+        // Only a container is drawn around the scope; a class the scope was dragged
+        // into gives way like the rest.
+        if nodes[i].container && r.contains_rect(&before) {
+            let wanted = r.union(&after.inflate(PADDING));
+            if wanted != r {
+                moved.push((i, wanted));
             }
-            if boxes.is_empty() {
-                boxes.push(kept(after.inflate(PADDING), true));
+            if parent[i].is_none() {
+                boxes.push(kept(wanted, true));
             }
-            let fixed = boxes.len();
-            boxes.extend(free.iter().map(|&i| kept(nodes[i].bounds, false)));
-            let places = tidy::separate(&boxes);
-            for (&i, place) in free.iter().zip(&places[fixed..]) {
-                let r = nodes[i].bounds;
-                let (dx, dy) = (place.x - r.x, place.y - r.y);
-                if dx != 0.0 || dy != 0.0 {
-                    // What it holds moves along.
-                    for j in (0..nodes.len()).filter(|&j| ancestors(&parent, j).contains(&i)) {
-                        moved.push((j, nodes[j].bounds.translate(dx, dy)));
-                    }
-                }
-            }
-        }
-        moved
-    };
-    moved.sort_by_key(|(i, _)| *i);
-    let ids: Vec<Id> = nodes.iter().map(|n| n.id).collect();
-    let bars: Vec<Id> = nodes.iter().filter(|n| n.bar).map(|n| n.id).collect();
-    let old: Vec<Rect> = nodes.iter().map(|n| n.bounds).collect();
-    let mut changed = Vec::new();
-    for (i, rect) in moved {
-        if rect != old[i] {
-            tx.set_bounds(diagram, ids[i], rect)?;
-            changed.push(ids[i]);
+        } else if parent[i].is_none() {
+            free.push(i);
         }
     }
-    // Pins go along with their action, those alone on a side at its bottom again.
-    if kind.is_activity() {
-        let was: HashMap<Id, Rect> = ids.iter().copied().zip(old.iter().copied()).collect();
-        carry_pins(tx, diagram, &was)?;
-        pins_to_bottom(tx, diagram, Some(&changed))?;
+    if boxes.is_empty() {
+        boxes.push(kept(after.inflate(PADDING), true));
     }
-    // Orthogonal states keep where the lines between their regions go.
-    for (i, regions) in new_regions {
-        tx.update_presentation(diagram, ids[i], |p| {
-            if let Shape::Node { regions: r, .. } = &mut p.shape {
-                *r = Some(regions);
+    let fixed = boxes.len();
+    boxes.extend(free.iter().map(|&i| kept(nodes[i].bounds, false)));
+    let places = tidy::separate(&boxes);
+    for (&i, place) in free.iter().zip(&places[fixed..]) {
+        let r = nodes[i].bounds;
+        let (dx, dy) = (place.x - r.x, place.y - r.y);
+        if dx != 0.0 || dy != 0.0 {
+            // What it holds moves along.
+            for j in (0..nodes.len()).filter(|&j| chain[j].contains(&i)) {
+                moved.push((j, nodes[j].bounds.translate(dx, dy)));
             }
-        })?;
+        }
     }
-    // The frame goes around what was arranged; arranging a selection only widens it.
-    if let Some(frame) = fit_frame(tx, diagram, &nodes, scope.is_some())? {
-        changed.push(frame);
-    }
-    reroute(tx, diagram, scope, &changed, straight, &bars, direction)?;
-    Ok(changed)
 }
 
 /// Turns what each container in `bounds` holds toward what it is connected to outside: its
 /// children's places are mirrored left to right or top to bottom (not across the layers where
 /// a general stands above a specific among them), whichever brings the inner ends of the lines
 /// that leave the container nearest to their outer ends. Each child keeps its own layout; outer
-/// containers go first.
+/// containers go first. `chain` has each node and the containers around it, inside out.
 fn face_outside(
     parent: &[Option<usize>],
+    chain: &[Vec<usize>],
     edges: &[(usize, usize, bool, bool)],
     direction: Direction,
     bounds: &mut HashMap<usize, Rect>,
@@ -1802,11 +1888,11 @@ fn face_outside(
     };
     let mut containers: Vec<usize> =
         (0..n).filter(|&c| bounds.contains_key(&c) && children_of(c, bounds).len() >= 2).collect();
-    containers.sort_by_key(|&c| (ancestors(parent, c).len(), c));
+    containers.sort_by_key(|&c| (chain[c].len(), c));
     for c in containers {
         let children = children_of(c, bounds);
-        let child_of = |i: usize| ancestors(parent, i).into_iter().find(|a| children.contains(a));
-        let inside = |i: usize| ancestors(parent, i).contains(&c);
+        let child_of = |i: usize| chain[i].iter().copied().find(|a| children.contains(a));
+        let inside = |i: usize| chain[i].contains(&c);
         // Lines that leave the container: (end inside, its child, end outside).
         let mut outward: Vec<(usize, usize, usize)> = Vec::new();
         let mut ranked = false;
@@ -1865,7 +1951,7 @@ fn face_outside(
         for &k in &children {
             let (dx, dy) = shift(bounds[&k], best.0, best.1);
             for (&j, r) in bounds.iter_mut() {
-                if ancestors(parent, j).contains(&k) {
+                if chain[j].contains(&k) {
                     *r = r.translate(dx, dy);
                 }
             }
@@ -3069,7 +3155,9 @@ fn shared_lines_clear(view: &View, general: Id, specifics: &[Id], direction: Dir
             return true;
         }
         segments.iter().all(|&(a, b, own)| {
-            p.id == own || p.id == general || !crate::autoroute::segment_hits(a, b, r.inflate(-1.0))
+            p.id == own
+                || p.id == general
+                || !crate::autoroute::orthogonal_hits(a, b, r.inflate(-1.0))
         })
     })
 }
@@ -3132,6 +3220,27 @@ mod tests {
         // The general is centered over its two specifics.
         let middle = (points[1].x + points[2].x) / 2.0;
         assert!((points[0].x - middle).abs() < 1.0, "{points:?}");
+    }
+
+    #[test]
+    fn trying_ways_panics_when_the_measure_does() {
+        struct Failing;
+        impl TextMeasure for Failing {
+            fn width(&self, _: &str, _: f32, _: bool) -> f32 {
+                panic!("measure failed")
+            }
+        }
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let tried = std::panic::catch_unwind(|| {
+                try_ways(&Model::new("m"), &[0, 1], &Failing, |_, measure, way| {
+                    Ok(measure.width(&format!("way {way}"), 12.0, false))
+                })
+            });
+            let _ = done.send(tried.is_err());
+        });
+        let panicked = finished.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(panicked, Ok(true), "trying ways hangs or swallows the panic");
     }
 
     #[test]

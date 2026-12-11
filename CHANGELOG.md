@@ -9,6 +9,10 @@ today.
   on the same bounds, or when a substate is drawn around its own state. Containers on the
   same bounds count as neighbors and are moved apart; a substate stays in its state, which
   grows around it.
+- **Arrange** no longer hangs when measuring a text fails while it tries several ways of
+  laying out a diagram.
+- **Routed lines** no longer meet a class at the height of one of its compartment
+  separators when a short Z-shaped route is made a straight line.
 - **Typing is no longer lost** when a project opened in the background finishes loading:
   a name typed into the properties or on the diagram without Enter counts as a change, so
   UmlCraft asks about unsaved changes first, and nothing typed into the old project is

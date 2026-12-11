@@ -41,13 +41,12 @@ use umlcraft_model::{
 };
 
 use crate::labels::segments_cross;
-use crate::layout::{Direction, Edge, layered};
+use crate::layout::{Direction, Edge, close_bands, layered, pack_rows};
 use crate::quality;
 use crate::scene::{self, Preview, Scene, TextMeasure};
-use crate::stress::{self, Axis, Link, Problem, Separation};
-use crate::tidy::{TidyBox, tidy_boxes};
+use crate::stress::{self, Axis, DisjointSet, Link, Problem, Separation};
+use crate::tidy::{GRID, TidyBox, snap, tidy_boxes};
 
-const GRID: f32 = 10.0;
 /// Between a node and its nearest attributes.
 const GAP: f32 = 30.0;
 /// Between attributes in a row.
@@ -94,8 +93,6 @@ const STRAIGHTEN: f32 = 30.0;
 /// In a folded plan, how far apart two nodes joined through a third want to be, as a share of
 /// the way along their two lines.
 const FOLD: f32 = 0.75;
-/// Between parts of the diagram that no line joins.
-const PART_GAP: f32 = 60.0;
 /// The widest empty band left across the picture.
 const BAND: f32 = 60.0;
 /// Up to this width and height a picture fits on the screen whatever its shape.
@@ -1365,27 +1362,7 @@ fn mds_start(sizes: &[Size], links: &[Link]) -> Vec<Point> {
         next[l.a].push((l.b, d));
         next[l.b].push((l.a, d));
     }
-    let mut d = vec![f32::INFINITY; n * n];
-    for s in 0..n {
-        let row = &mut d[s * n..(s + 1) * n];
-        row[s] = 0.0;
-        let mut done = vec![false; n];
-        loop {
-            let mut best = None;
-            for v in 0..n {
-                if !done[v] && row[v].is_finite() && best.is_none_or(|b: usize| row[v] < row[b]) {
-                    best = Some(v);
-                }
-            }
-            let Some(u) = best else { break };
-            done[u] = true;
-            for &(v, w) in &next[u] {
-                if row[u] + w < row[v] {
-                    row[v] = row[u] + w;
-                }
-            }
-        }
-    }
+    let d = stress::all_pairs(&next);
     let far = d.iter().copied().filter(|v| v.is_finite()).fold(0.0, f32::max) * 1.5 + 200.0;
     // B = -1/2 J D² J
     let mut b: Vec<f64> =
@@ -1672,24 +1649,14 @@ fn tangle(centers: &[Point], sizes: &[Size], links: &[(usize, usize)], moved: &[
 /// along `axis`: what lies beyond one moves closer, everything keeping its order and its
 /// rows and columns. Stress pushes the branches of a tree far out.
 fn close_gaps(boxes: &mut [Rect], axis: Axis) {
-    let span = |i: usize| match axis {
-        Axis::X => (boxes[i].x, boxes[i].right()),
-        Axis::Y => (boxes[i].y, boxes[i].bottom()),
-    };
-    let mut order: Vec<usize> = (0..boxes.len()).collect();
-    order.sort_by(|&a, &b| span(a).0.total_cmp(&span(b).0).then(a.cmp(&b)));
-    let mut shift = 0.0f32;
-    let mut reach = f32::MIN;
-    let mut moves = vec![0.0f32; boxes.len()];
-    for &i in &order {
-        let (start, end) = span(i);
-        if reach > f32::MIN && start - reach > BAND {
-            shift += start - reach - BAND;
-        }
-        moves[i] = shift;
-        reach = reach.max(end);
-    }
-    for (b, m) in boxes.iter_mut().zip(moves) {
+    let spans: Vec<(f32, f32)> = boxes
+        .iter()
+        .map(|b| match axis {
+            Axis::X => (b.x, b.right()),
+            Axis::Y => (b.y, b.bottom()),
+        })
+        .collect();
+    for (b, m) in boxes.iter_mut().zip(close_bands(&spans, BAND, None)) {
         match axis {
             Axis::X => b.x -= m,
             Axis::Y => b.y -= m,
@@ -1700,67 +1667,24 @@ fn close_gaps(boxes: &mut [Rect], axis: Axis) {
 /// Parts that no line joins go into rows of a roughly square block, the largest first and
 /// lone nodes last, each keeping its own shape.
 fn pack(boxes: &mut [Rect], links: &[(usize, usize)]) {
-    let n = boxes.len();
-    let mut part: Vec<usize> = (0..n).collect();
-    fn find(part: &mut [usize], mut i: usize) -> usize {
-        while part[i] != i {
-            part[i] = part[part[i]];
-            i = part[i];
-        }
-        i
-    }
+    let mut sets = DisjointSet::new(boxes.len());
     for &(a, b) in links {
-        let (ra, rb) = (find(&mut part, a), find(&mut part, b));
-        if ra != rb {
-            part[ra.max(rb)] = ra.min(rb);
-        }
+        sets.union(a, b);
     }
-    let mut parts: Vec<Vec<usize>> = Vec::new();
-    let mut index: HashMap<usize, usize> = HashMap::new();
-    for i in 0..n {
-        let root = find(&mut part, i);
-        let k = *index.entry(root).or_insert_with(|| {
-            parts.push(Vec::new());
-            parts.len() - 1
-        });
-        parts[k].push(i);
-    }
+    let parts = sets.sets();
     if parts.len() < 2 {
         return;
     }
-    let extent = |members: &[usize]| {
-        members.iter().map(|&i| boxes[i]).reduce(|a, b| a.union(&b)).unwrap_or_default()
-    };
-    let mut placed: Vec<(Vec<usize>, Rect)> = parts
-        .into_iter()
-        .map(|p| {
-            let r = extent(&p);
-            (p, r)
-        })
+    let extents: Vec<Rect> = parts
+        .iter()
+        .map(|p| p.iter().map(|&i| boxes[i]).reduce(|a, b| a.union(&b)).unwrap_or_default())
         .collect();
-    placed.sort_by(|a, b| {
-        let area = |r: &Rect| r.width * r.height;
-        let lone = (a.0.len() == 1, b.0.len() == 1);
-        let larger = if lone == (true, true) {
-            std::cmp::Ordering::Equal
-        } else {
-            area(&b.1).total_cmp(&area(&a.1))
-        };
-        lone.0.cmp(&lone.1).then(larger).then(a.0[0].cmp(&b.0[0]))
-    });
-    let total: f32 = placed.iter().map(|p| (p.1.width + PART_GAP) * (p.1.height + PART_GAP)).sum();
-    let widest = placed.iter().map(|p| p.1.width).fold(0.0, f32::max);
-    let row_width = widest.max(total.sqrt() * 1.2);
-    let (mut x, mut y, mut row_height) = (0.0f32, 0.0f32, 0.0f32);
-    for (members, r) in placed {
-        if x > 0.0 && x + r.width > row_width {
-            (x, y, row_height) = (0.0, y + row_height + PART_GAP, 0.0);
+    let sized: Vec<(&[usize], Size)> =
+        parts.iter().zip(&extents).map(|(p, r)| (&p[..], r.size())).collect();
+    for ((members, r), at) in parts.iter().zip(&extents).zip(pack_rows(&sized, 1.2)) {
+        for &i in members {
+            boxes[i] = boxes[i].translate(at.x - r.x, at.y - r.y);
         }
-        for i in members {
-            boxes[i] = boxes[i].translate(x - r.x, y - r.y);
-        }
-        x += r.width + PART_GAP;
-        row_height = row_height.max(r.height);
     }
 }
 
@@ -2385,10 +2309,6 @@ fn normalize(g: &mut Graph) {
             *p = p.offset(dx, dy);
         }
     }
-}
-
-fn snap(v: f32) -> f32 {
-    (v / GRID).round() * GRID
 }
 
 fn snap_up(v: f32) -> f32 {

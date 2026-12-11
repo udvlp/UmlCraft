@@ -11,6 +11,8 @@
 //!
 //! The result depends only on the input: no randomness, a fixed number of rounds.
 
+use std::collections::HashSet;
+
 use umlcraft_model::{Point, Size};
 
 /// Which axis a separation runs along.
@@ -77,19 +79,15 @@ pub fn solve(p: &Problem) -> Vec<Point> {
     if n == 0 {
         return Vec::new();
     }
-    let mut distance = distances(p);
-    // The two ends of a weak link (and no stronger one) keep its own length, but pull less:
-    // only through other boxes does a weak link count as longer.
+    // A weak link counts at its own length (see `distances`).
+    let distance = distances(p);
+    // The two ends of a weak link (and no stronger one) pull less.
+    let strong: HashSet<(usize, usize)> =
+        p.links.iter().filter(|m| m.weight >= 1.0).map(|m| (m.a.min(m.b), m.a.max(m.b))).collect();
     let mut pull = vec![1.0f32; n * n];
     for l in p.links.iter().filter(|l| l.a != l.b && l.weight > 0.0 && l.weight < 1.0) {
-        let strong = p
-            .links
-            .iter()
-            .any(|m| m.weight >= 1.0 && ((m.a, m.b) == (l.a, l.b) || (m.a, m.b) == (l.b, l.a)));
-        if !strong {
-            let d = ideal(p, l);
+        if !strong.contains(&(l.a.min(l.b), l.a.max(l.b))) {
             for (i, j) in [(l.a, l.b), (l.b, l.a)] {
-                distance[i * n + j] = distance[i * n + j].min(d);
                 pull[i * n + j] = l.weight;
             }
         }
@@ -198,6 +196,13 @@ fn distances(p: &Problem) -> Vec<f32> {
         next[l.a].push((l.b, d));
         next[l.b].push((l.a, d));
     }
+    all_pairs(&next)
+}
+
+/// Shortest distances between all pairs of the nodes of a graph given by its neighbours and
+/// the lengths to them (`n * n`, row by row; infinite between parts).
+pub(crate) fn all_pairs(next: &[Vec<(usize, f32)>]) -> Vec<f32> {
+    let n = next.len();
     let mut all = vec![f32::INFINITY; n * n];
     for s in 0..n {
         let row = &mut all[s * n..(s + 1) * n];
@@ -223,6 +228,46 @@ fn distances(p: &Problem) -> Vec<f32> {
     all
 }
 
+/// Sets of indices joined pairwise (union-find). The smallest index of a set stands for it.
+pub(crate) struct DisjointSet(Vec<usize>);
+
+impl DisjointSet {
+    /// `n` indices, each a set of its own.
+    pub(crate) fn new(n: usize) -> Self {
+        Self((0..n).collect())
+    }
+
+    /// The smallest index in the set of `i`.
+    pub(crate) fn find(&mut self, mut i: usize) -> usize {
+        while self.0[i] != i {
+            self.0[i] = self.0[self.0[i]];
+            i = self.0[i];
+        }
+        i
+    }
+
+    /// Joins the sets of `a` and `b`.
+    pub(crate) fn union(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        self.0[ra.max(rb)] = ra.min(rb);
+    }
+
+    /// The sets, each in ascending order, in the order of their smallest index.
+    pub(crate) fn sets(&mut self) -> Vec<Vec<usize>> {
+        let mut sets: Vec<Vec<usize>> = Vec::new();
+        let mut index = vec![usize::MAX; self.0.len()];
+        for i in 0..self.0.len() {
+            let root = self.find(i);
+            if index[root] == usize::MAX {
+                index[root] = sets.len();
+                sets.push(Vec::new());
+            }
+            sets[index[root]].push(i);
+        }
+        sets
+    }
+}
+
 /// Adds a separation for each pair of boxes that overlap (with the clearance), along the axis
 /// where they overlap least, in the order they have.
 fn add_overlaps(
@@ -234,7 +279,7 @@ fn add_overlaps(
 ) {
     let n = p.sizes.len();
     let gap = p.clearance;
-    let known: std::collections::HashSet<(usize, usize)> =
+    let known: HashSet<(usize, usize)> =
         separations.iter().map(|s| (s.upper.min(s.lower), s.upper.max(s.lower))).collect();
     for i in 0..n {
         for j in i + 1..n {
@@ -298,32 +343,12 @@ struct Lines {
 
 impl Lines {
     fn new(n: usize, alignments: &[Alignment]) -> Self {
-        let mut group = [(0..n).collect::<Vec<_>>(), (0..n).collect::<Vec<_>>()];
-        fn find(g: &mut [usize], mut i: usize) -> usize {
-            while g[i] != i {
-                g[i] = g[g[i]];
-                i = g[i];
-            }
-            i
-        }
+        let mut sets = [DisjointSet::new(n), DisjointSet::new(n)];
         for a in alignments {
-            let g = &mut group[a.axis as usize];
-            let (ra, rb) = (find(g, a.a), find(g, a.b));
-            if ra != rb {
-                g[ra.max(rb)] = ra.min(rb);
-            }
+            sets[a.axis as usize].union(a.a, a.b);
         }
-        let mut members: [Vec<Vec<usize>>; 2] = [Vec::new(), Vec::new()];
-        for axis in 0..2 {
-            for i in 0..n {
-                group[axis][i] = find(&mut group[axis], i);
-            }
-            let mut by_root: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
-            for (i, &root) in group[axis].iter().enumerate() {
-                by_root.entry(root).or_default().push(i);
-            }
-            members[axis] = by_root.into_values().filter(|m| m.len() > 1).collect();
-        }
+        let group = sets.each_mut().map(|s| (0..n).map(|i| s.find(i)).collect());
+        let members = sets.map(|mut s| s.sets().into_iter().filter(|m| m.len() > 1).collect());
         Self { group, members }
     }
 

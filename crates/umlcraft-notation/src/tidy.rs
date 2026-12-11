@@ -110,7 +110,8 @@ fn overlapping(a: (f32, f32), b: (f32, f32), gap: f32) -> bool {
     a.0 < b.1 + gap - 0.01 && b.0 < a.1 + gap - 0.01
 }
 
-fn snap(v: f32) -> f32 {
+/// The grid line nearest to `v`.
+pub(crate) fn snap(v: f32) -> f32 {
     (v / GRID).round() * GRID
 }
 

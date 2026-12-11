@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use umlcraft_model::{ElementKind, Id, Model, Point, Rect, Shape};
 
 use crate::draw::end_markers;
+use crate::labels::{inside_length, overlap_area};
 use crate::scene::{
     self, EdgeShape, Figure, LABEL_HEIGHT, NodeShape, Preview, Scene, TextMeasure, label_width,
 };
@@ -532,6 +533,8 @@ pub fn label_cover_detailed(
         }
     }
     let mut hits = Vec::new();
+    // The area two rectangles share, over a label row's height.
+    let area = |a: Rect, b: Rect| overlap_area(a, b) / LABEL_HEIGHT;
     for (k, &(e, text, r)) in labels.iter().enumerate() {
         let l: f32 = labels
             .iter()
@@ -578,33 +581,6 @@ fn stacked(p: Point, q: Point, r: Point, s: Point) -> f32 {
     } else {
         0.0
     }
-}
-
-/// The area two rectangles share, over a label row's height.
-fn area(a: Rect, b: Rect) -> f32 {
-    let w = a.right().min(b.right()) - a.x.max(b.x);
-    let h = a.bottom().min(b.bottom()) - a.y.max(b.y);
-    w.max(0.0) * h.max(0.0) / LABEL_HEIGHT
-}
-
-/// How long segment `a`–`b` runs inside `r`.
-fn inside_length(r: Rect, a: Point, b: Point) -> f32 {
-    let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let (mut t0, mut t1) = (0.0f32, 1.0f32);
-    for (p, q) in
-        [(-dx, a.x - r.x), (dx, r.right() - a.x), (-dy, a.y - r.y), (dy, r.bottom() - a.y)]
-    {
-        if p == 0.0 {
-            if q < 0.0 {
-                return 0.0;
-            }
-        } else if p < 0.0 {
-            t0 = t0.max(q / p);
-        } else {
-            t1 = t1.min(q / p);
-        }
-    }
-    if t1 > t0 { (t1 - t0) * dx.hypot(dy) } else { 0.0 }
 }
 
 /// The bounds of the nodes of `diagram` (as stored), by presentation: what [`displacement`]
