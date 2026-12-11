@@ -60,6 +60,12 @@ today.
   one line. Before, it was broken into one word per line.
 - **Sequence diagrams**: a message label exactly as wide as the free stretch of its line can
   no longer crash UmlCraft while it draws the diagram.
+- **State machine diagrams**: a state with an entry or exit point on its border keeps its
+  size when it is dragged. Before, it grew by a bit with every drag.
+- **State machine diagrams**: a state whose regions were deleted down to one, or all, is
+  divided the way chosen next time. Before, it kept the direction of its first division.
+- **State machine diagrams**: a state moved into another one shown twice on the diagram is
+  drawn in front of both, so neither hides it.
 
 ## 0.28.3 – 2026-12-09
 

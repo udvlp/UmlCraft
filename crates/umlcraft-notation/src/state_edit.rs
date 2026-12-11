@@ -11,7 +11,7 @@ use umlcraft_model::Refusal;
 
 use umlcraft_model::{
     ElementData, ElementKind, Id, InternalTransitionProps, Model, ModelError, Point,
-    PseudostateKind, Rect, Regions, Result, Shape, Tx,
+    PseudostateKind, Rect, Regions, Result, Shape, Tx, View,
 };
 
 use crate::composite::{border_distance, snap};
@@ -240,6 +240,10 @@ pub fn grow_owners(tx: &mut Tx<'_>, diagram: Id, presentations: &[Id]) -> Result
         let Some(view) = model.view(diagram) else { break };
         let Some(p) = view.get(id) else { continue };
         let (Some(element), Some(mut inner)) = (p.element, p.bounds()) else { continue };
+        // Entry and exit points sit on their state's border, half outside it.
+        if model.get(element).is_some_and(|e| is_border_point(e.kind())) {
+            continue;
+        }
         // The loops from the vertex to itself stay inside too, with room above them for their
         // labels. Their waypoints may not have followed the move yet (`autoroute::follow`
         // moves them afterwards), so they are taken where they end up: at the vertex's
@@ -290,22 +294,22 @@ pub fn grow_owners(tx: &mut Tx<'_>, diagram: Id, presentations: &[Id]) -> Result
 fn in_front_of_owners(tx: &mut Tx<'_>, diagram: Id, presentations: &[Id]) -> Result<()> {
     let model = tx.model();
     let Some(view) = model.view(diagram) else { return Ok(()) };
-    let at = |id: Id| view.presentations().iter().position(|p| p.id == id);
+    let position = |view: &View, id: Id| view.presentations().iter().position(|q| q.id == id);
     let mut order: Vec<(usize, Id)> =
-        presentations.iter().filter_map(|&p| Some((at(p)?, p))).collect();
+        presentations.iter().filter_map(|&p| Some((position(view, p)?, p))).collect();
     order.sort_unstable();
     for (_, p) in order {
         let model = tx.model();
         let Some(view) = model.view(diagram) else { break };
-        let index = |id: Id| view.presentations().iter().position(|q| q.id == id);
         let Some(element) = view.get(p).and_then(|p| p.element) else { continue };
-        let Some(own) = index(p) else { continue };
-        // The last presentation, on this diagram, of a state this vertex lies in.
-        let last_owner = model
-            .ancestors(element)
-            .into_iter()
-            .filter_map(|a| view.presentations_of(a).next().and_then(|q| index(q.id)))
-            .max();
+        let Some(own) = position(view, p) else { continue };
+        // The presentation drawn last, on this diagram, of the states this vertex lies in (a
+        // state shown twice counts with both).
+        let owners: HashSet<Id> = model.ancestors(element).into_iter().collect();
+        let last_owner = view
+            .presentations()
+            .iter()
+            .rposition(|q| q.element.is_some_and(|e| owners.contains(&e)));
         if let Some(owner) = last_owner.filter(|&o| o > own) {
             tx.apply(umlcraft_model::Op::ReorderPresentation { diagram, id: p, index: owner })?;
         }
@@ -359,7 +363,12 @@ pub fn add_region(tx: &mut Tx<'_>, state: Id, vertical: bool, diagram: Option<Id
     for &(diagram, presentation) in &shown {
         let Some(p) = model.view(diagram).and_then(|v| v.get(presentation)) else { continue };
         let Some(bounds) = p.bounds() else { continue };
-        let layout = p.regions().cloned().unwrap_or(Regions { vertical, separators: Vec::new() });
+        // A state with fewer than two regions has no line yet to keep the direction of.
+        let layout = p
+            .regions()
+            .filter(|_| existing.len() >= 2)
+            .cloned()
+            .unwrap_or(Regions { vertical, separators: Vec::new() });
         let shapes = scene::state_regions(model, p);
         let mut separators = scene::region_separators(bounds, &shapes, layout.vertical);
         // The new line halves the last region. The first two regions share the room evenly
@@ -945,6 +954,99 @@ mod tests {
         })
         .unwrap();
         assert!(doc.model().get(entry).is_none() && doc.model().get(exit).is_none());
+        doc.model().check().unwrap();
+    }
+
+    /// A state dragged with an entry point on its border, which lies half outside it, keeps its
+    /// size: it does not grow around the point.
+    #[test]
+    fn a_state_with_a_point_on_its_border_keeps_its_size_when_dragged() {
+        let (mut doc, _) = order_system();
+        let shipped = named(doc.model(), "Shipped");
+        let (diagram, state_node) = node_of(doc.model(), shipped);
+        let s = bounds(&doc, diagram, state_node);
+        let (_, entry_node) =
+            create(&mut doc, diagram, NodeTool::EntryPoint, Point::new(s.x - 15.0, s.y)).unwrap();
+        let (_, exit_node) =
+            create(&mut doc, diagram, NodeTool::ExitPoint, Point::new(s.right() - 10.0, s.y))
+                .unwrap();
+        let s = bounds(&doc, diagram, state_node);
+        for step in 1..=2 {
+            // As the app drags a state: with what lies in it and on its border.
+            let nodes: Vec<(Id, Rect)> = [state_node, entry_node, exit_node]
+                .iter()
+                .map(|&p| (p, bounds(&doc, diagram, p).translate(30.0, 20.0)))
+                .collect();
+            crate::edit::apply(&mut doc, "drag", &crate::scene::ApproxMeasure, |tx| {
+                crate::edit::set_node_bounds(tx, diagram, &nodes)
+            })
+            .unwrap();
+            let moved = bounds(&doc, diagram, state_node);
+            assert_eq!(moved.size(), s.size(), "drag {step}");
+            assert_eq!((moved.x, moved.y), (s.x + 30.0 * step as f32, s.y + 20.0 * step as f32));
+            assert_eq!(bounds(&doc, diagram, entry_node).center().x, moved.x);
+            assert_eq!(bounds(&doc, diagram, exit_node).center().x, moved.right());
+        }
+    }
+
+    /// A state moved into another is drawn after every presentation of that state on the
+    /// diagram, so that a second one (from a file) drawn later does not hide it.
+    #[test]
+    fn a_new_substate_is_drawn_after_each_presentation_of_its_state() {
+        let (mut doc, _) = order_system();
+        let (open, shipped) = (named(doc.model(), "Open"), named(doc.model(), "Shipped"));
+        let (diagram, shipped_node) = node_of(doc.model(), shipped);
+        let (_, open_node) = node_of(doc.model(), open);
+        let position = |doc: &Document, id: Id| {
+            doc.model().view(diagram).unwrap().presentations().iter().position(|p| p.id == id)
+        };
+        let second = doc
+            .edit("second", |tx| {
+                let r = tx.model().view(diagram).unwrap().get(open_node).unwrap().bounds();
+                tx.add_node(diagram, Some(open), r.unwrap().translate(0.0, 400.0))
+            })
+            .unwrap();
+        assert!(position(&doc, second) > position(&doc, shipped_node));
+        // Below "Empty" and "Filled", inside the first "Open".
+        doc.edit("in", |tx| {
+            tx.set_bounds(diagram, shipped_node, Rect::new(250.0, 180.0, 100.0, 40.0))?;
+            after_move(tx, diagram, &[shipped_node])
+        })
+        .unwrap();
+        assert_eq!(owner_name(doc.model(), shipped), "Open");
+        assert!(position(&doc, shipped_node) > position(&doc, second));
+    }
+
+    /// A state whose regions were all deleted is divided as asked the next time, not as before.
+    #[test]
+    fn a_state_divided_again_takes_the_new_direction() {
+        let (mut doc, _) = order_system();
+        let open = named(doc.model(), "Open");
+        let (diagram, node) = node_of(doc.model(), open);
+        let layout = |doc: &Document| {
+            doc.model().view(diagram).unwrap().get(node).unwrap().regions().cloned().unwrap()
+        };
+        doc.edit("side by side", |tx| add_region(tx, open, true, None)).unwrap();
+        assert!(layout(&doc).vertical);
+        doc.edit("delete", |tx| {
+            for region in regions_of(tx.model(), open) {
+                delete_region(tx, region)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(regions_of(doc.model(), open).is_empty());
+        doc.edit("one below the other", |tx| add_region(tx, open, false, None)).unwrap();
+        assert!(!layout(&doc).vertical, "{:?}", layout(&doc));
+        // With one region left, the next division also goes the new way.
+        doc.edit("side by side", |tx| add_region(tx, open, true, None)).unwrap();
+        doc.edit("delete one", |tx| delete_region(tx, regions_of(tx.model(), open)[0])).unwrap();
+        assert_eq!(regions_of(doc.model(), open).len(), 2);
+        assert!(!layout(&doc).vertical, "two regions left keep their direction");
+        doc.edit("delete one", |tx| delete_region(tx, regions_of(tx.model(), open)[0])).unwrap();
+        assert_eq!(regions_of(doc.model(), open).len(), 1);
+        doc.edit("again", |tx| add_region(tx, open, true, None)).unwrap();
+        assert!(layout(&doc).vertical, "{:?}", layout(&doc));
         doc.model().check().unwrap();
     }
 
