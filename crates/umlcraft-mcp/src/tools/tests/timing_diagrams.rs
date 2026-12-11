@@ -172,6 +172,35 @@ fn timing_diagrams_change_states_times_and_ticks() {
     assert_eq!(reply["constraints"].as_array().unwrap().len(), 1);
 }
 
+/// A tick past the longest axis there can be is refused, also for a lifeline drawn on no
+/// timing diagram, whose axis is unknown.
+#[test]
+fn timing_ticks_past_any_axis_are_refused() {
+    let mut host = Headless::new();
+    let r = door(&mut host);
+    let user = &r[1]["element"];
+    run(
+        &mut host,
+        "remove_from_diagram",
+        json!({ "diagram": r[0]["diagram"], "id": r[1]["presentation"] }),
+    );
+    let max = umlcraft_model::timing::MAX_TICKS;
+    for tick in [4_294_967_296_u64, u32::MAX as u64, max as u64] {
+        let why = refusal(
+            &mut host,
+            "update_element",
+            json!({ "id": user, "timeline": [{ "tick": tick, "state": 0 }] }),
+        );
+        assert!(why.contains(&format!("0 to {}", max - 1)), "{why}");
+    }
+    let reply = run(
+        &mut host,
+        "update_element",
+        json!({ "id": user, "timeline": [{ "tick": max - 1, "state": 0 }] }),
+    );
+    assert_eq!(reply["timeline"], json!([{ "tick": max - 1, "state": "Idle" }]));
+}
+
 /// A lifeline standing for a class reads `name : Type`; one without name or type gets one.
 #[test]
 fn timing_lifelines_take_a_type_or_a_free_name() {

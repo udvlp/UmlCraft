@@ -63,7 +63,7 @@ impl TimingProps {
     /// when the unit is shown.
     pub fn tick_text(&self, i: usize) -> String {
         let Some(tick) = self.ticks.get(i) else { return String::new() };
-        let number = tick.label.trim().parse::<f64>().is_ok_and(|v| v != 0.0);
+        let number = tick.label.trim().parse::<f64>().is_ok_and(|v| v.is_finite() && v != 0.0);
         if self.unit_visible && number && !self.unit.is_empty() {
             format!("{} {}", tick.label, self.unit)
         } else {
@@ -108,11 +108,11 @@ impl LifelineTiming {
     }
 
     /// Puts the lifeline into `state` from `tick` on, until the next change. A change to the
-    /// state it is in already is dropped, and so is a following change to the same state.
+    /// state it is in already is dropped, and so is a following change to the same state,
+    /// unless one of them starts a slope.
     pub fn set(&mut self, tick: u32, state: u32, continuous: bool) {
         self.changes.retain(|c| c.tick != tick);
-        let at = self.changes.partition_point(|c| c.tick < tick);
-        self.changes.insert(at, StateChange { tick, state, continuous });
+        self.changes.push(StateChange { tick, state, continuous });
         self.normalize();
     }
 
@@ -158,22 +158,13 @@ impl LifelineTiming {
     }
 
     /// Sorts the changes, drops those pointing at no state and those repeating the state
-    /// before them without starting a slope.
+    /// before them, unless one of the two starts a slope.
     pub fn normalize(&mut self) {
         let n = self.states.len() as u32;
         self.changes.retain(|c| c.state < n);
         self.changes.sort_by_key(|c| c.tick);
         self.changes.dedup_by_key(|c| c.tick);
-        let mut kept: Vec<StateChange> = Vec::with_capacity(self.changes.len());
-        for c in self.changes.drain(..) {
-            match kept.last_mut() {
-                Some(last) if last.state == c.state && !last.continuous => {
-                    last.continuous = c.continuous;
-                }
-                _ => kept.push(c),
-            }
-        }
-        self.changes = kept;
+        self.changes.dedup_by(|c, last| last.state == c.state && !last.continuous && !c.continuous);
     }
 
     /// Removes tick `index` from the timeline: changes at it go, later ones move one back.
@@ -251,5 +242,29 @@ mod tests {
         assert_eq!(props.tick_text(1), "1");
         props.unit_visible = true;
         assert_eq!((0..3).map(|i| props.tick_text(i)).collect::<Vec<_>>(), ["0", "1 ms", "t"]);
+    }
+
+    #[test]
+    fn names_that_parse_as_infinite_or_nan_get_no_unit() {
+        let mut props = TimingProps::numbered(4);
+        props.unit = "ms".into();
+        props.unit_visible = true;
+        for (i, label) in ["inf", "NaN", "-infinity"].into_iter().enumerate() {
+            props.ticks[i + 1].label = label.into();
+        }
+        let texts: Vec<String> = (0..4).map(|i| props.tick_text(i)).collect();
+        assert_eq!(texts, ["0", "inf", "NaN", "-infinity"]);
+    }
+
+    #[test]
+    fn a_slope_from_the_same_state_starts_where_it_is_set() {
+        let mut t = timing(&["A", "B"], &[(0, 0), (5, 1)]);
+        t.set(3, 0, true);
+        let all: Vec<(u32, u32, bool)> =
+            t.changes.iter().map(|c| (c.tick, c.state, c.continuous)).collect();
+        assert_eq!(all, [(0, 0, false), (3, 0, true), (5, 1, false)]);
+        // A level repeat still goes.
+        t.set(1, 0, false);
+        assert_eq!(changes(&t), [(0, 0), (3, 0), (5, 1)]);
     }
 }

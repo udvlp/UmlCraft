@@ -99,13 +99,18 @@ fn timeline_arg(
 ) -> Result<Option<Vec<StateChange>>, String> {
     let Some(value) = args.get("timeline") else { return Ok(None) };
     let items = value.as_array().ok_or("`timeline` is a list of {tick, state, continuous}")?;
+    let last = umlcraft_model::timing::MAX_TICKS - 1;
     let mut changes = Vec::with_capacity(items.len());
     for item in items {
         let tick = item
             .get("tick")
             .and_then(Value::as_u64)
-            .ok_or("each change of `timeline` has a `tick`, a whole number from 0")?;
-        if let Some(n) = ticks.filter(|&n| tick >= n as u64) {
+            .and_then(|t| u32::try_from(t).ok())
+            .filter(|&t| t as usize <= last)
+            .ok_or_else(|| {
+                format!("each change of `timeline` has a `tick`, a whole number from 0 to {last}")
+            })?;
+        if let Some(n) = ticks.filter(|&n| tick as usize >= n) {
             return Err(format!(
                 "tick {tick} is past the axis, which has {n} ticks (0 to {}); `ticks` on the \
                  diagram gives it more",
@@ -135,7 +140,7 @@ fn timeline_arg(
             _ => return Err("each change of `timeline` has a `state`, a name or an index".into()),
         };
         let continuous = bool_arg(item, "continuous")?.unwrap_or(false);
-        changes.push(StateChange { tick: tick as u32, state: state as u32, continuous });
+        changes.push(StateChange { tick, state: state as u32, continuous });
     }
     Ok(Some(changes))
 }

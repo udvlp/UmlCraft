@@ -39,6 +39,19 @@ today.
   their own interaction.
 - **Pasted containers stay behind** what they hold: a package or other container pasted
   with the elements inside it is drawn behind them, whatever order they were selected in.
+- **Timing diagrams**: removing a tick moves the messages and constraints after it back by
+  exactly one tick. Before, a message at 2.5 went to 2 instead of 1.5 when tick 1 was
+  removed. Times between the removed tick and the next one go to where the removed tick
+  was, so nothing changes order.
+- **Timing diagrams**: a slope set from a state the lifeline is already in starts at the
+  tick it is set on, not at the earlier change to that state.
+- **Timing diagrams**: inserting a tick on an axis of 1000 ticks, the most there can be,
+  changes nothing. Before, the last tick was dropped and everything still moved on by one.
+- **Timing diagrams**: tick names such as `inf` or `NaN` no longer get the unit after them
+  as numbers do.
+- **MCP**: a lifeline's `timeline` with a tick past the longest axis there can be is
+  refused, also for a lifeline on no timing diagram. Before, a very large tick was stored as
+  a small one.
 
 ## 0.28.3 – 2026-12-09
 

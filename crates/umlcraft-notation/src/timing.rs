@@ -663,15 +663,20 @@ pub fn add_time_constraint(
 }
 
 /// Inserts a tick labeled `label` before tick `index` (at the end past the last): the
-/// lifelines' changes, messages and constraints from there on move one tick on.
+/// lifelines' changes, messages and constraints from there on move one tick on. An axis of
+/// [`MAX_TICKS`](umlcraft_model::timing::MAX_TICKS) ticks stays as it is.
 pub fn insert_tick(tx: &mut Tx<'_>, diagram: Id, index: usize, label: &str) -> Result<()> {
     let n = props(tx.model(), diagram).map_or(0, |p| p.ticks.len());
+    if n >= umlcraft_model::timing::MAX_TICKS {
+        return Ok(());
+    }
     let index = index.min(n);
     set_props(tx, diagram, |p| p.ticks.insert(index, Tick::new(label)))?;
     shift_times(tx, diagram, index as f32, 1.0, |t| t.insert_tick(index as u32))
 }
 
-/// Removes tick `index`: changes at it go, later ones and times after it move one back.
+/// Removes tick `index`: changes at it go, later ones and times after it move one back, and
+/// times between it and the next tick go to where it was.
 pub fn remove_tick(tx: &mut Tx<'_>, diagram: Id, index: usize) -> Result<()> {
     let n = props(tx.model(), diagram).map_or(0, |p| p.ticks.len());
     if index >= n {
@@ -680,10 +685,11 @@ pub fn remove_tick(tx: &mut Tx<'_>, diagram: Id, index: usize) -> Result<()> {
     set_props(tx, diagram, |p| {
         p.ticks.remove(index);
     })?;
-    shift_times(tx, diagram, index as f32 + 1.0, -1.0, |t| t.remove_tick(index as u32))
+    shift_times(tx, diagram, index as f32, -1.0, |t| t.remove_tick(index as u32))
 }
 
-/// Moves every time from `from` on by `by` ticks and lets `f` adjust each lifeline's changes.
+/// Moves every time from `from` on by `by` ticks, though not before `from`, and lets `f`
+/// adjust each lifeline's changes.
 fn shift_times(
     tx: &mut Tx<'_>,
     diagram: Id,
@@ -694,29 +700,25 @@ fn shift_times(
     let model = tx.model();
     let view = model.view_of(diagram)?;
     let lifelines: Vec<Id> = lanes(model, view).iter().map(|&(_, l)| l).collect();
-    let shift = |t: f32| if t >= from { (t + by).max(from.min(t)) } else { t };
+    let shift = |t: &mut f32| {
+        if *t >= from {
+            *t = (*t + by).max(from);
+        }
+    };
     let updates: Vec<(Id, Shape)> = view
         .presentations()
         .iter()
         .filter_map(|p| {
-            let shape = match &p.shape {
-                Shape::TimingMessage { source, target, send, receive, labels } => {
-                    Shape::TimingMessage {
-                        source: *source,
-                        target: *target,
-                        send: shift(*send),
-                        receive: shift(*receive),
-                        labels: *labels,
-                    }
+            let mut shape = p.shape.clone();
+            match &mut shape {
+                Shape::TimingMessage { send: a, receive: b, .. }
+                | Shape::TimingSpan { from: a, to: b, .. } => {
+                    shift(a);
+                    shift(b);
                 }
-                Shape::TimingSpan { from, to, y } => {
-                    Shape::TimingSpan { from: shift(*from), to: shift(*to), y: *y }
-                }
-                Shape::TimingMark { lane, at, offset } => {
-                    Shape::TimingMark { lane: *lane, at: shift(*at), offset: *offset }
-                }
+                Shape::TimingMark { at, .. } => shift(at),
                 _ => return None,
-            };
+            }
             (shape != p.shape).then_some((p.id, shape))
         })
         .collect();
@@ -899,5 +901,62 @@ mod tests {
         assert_eq!(send, Some(3.5));
         let user = lifeline_timing(doc.model(), layout.lane(a).unwrap().lifeline).unwrap();
         assert_eq!(user.changes.iter().map(|c| c.tick).collect::<Vec<_>>(), [0, 3, 6, 8]);
+    }
+
+    /// The times of the messages, duration and time constraints on `diagram`, in order.
+    fn times(doc: &Document, diagram: Id) -> Vec<f32> {
+        let view = doc.model().view(diagram).unwrap();
+        view.presentations()
+            .iter()
+            .flat_map(|p| match p.shape {
+                Shape::TimingMessage { send, receive, .. } => vec![send, receive],
+                Shape::TimingSpan { from, to, .. } => vec![from, to],
+                Shape::TimingMark { at, .. } => vec![at],
+                _ => vec![],
+            })
+            .collect()
+    }
+
+    /// The ticks of the changes of the lifeline in lane `lane`.
+    fn change_ticks(doc: &Document, diagram: Id, lane: Id) -> Vec<u32> {
+        let model = doc.model();
+        let lifeline = model.view(diagram).unwrap().get(lane).unwrap().element.unwrap();
+        lifeline_timing(model, lifeline).unwrap().changes.iter().map(|c| c.tick).collect()
+    }
+
+    #[test]
+    fn removing_a_tick_moves_later_times_one_tick_back() {
+        let (mut doc, diagram, a, b) = sample();
+        crate::edit::apply(&mut doc, "draw", &ApproxMeasure, |tx| {
+            connect(tx, diagram, a, b, 2.5, 3.0, MessageSort::Synchronous, "open")?;
+            connect(tx, diagram, a, b, 1.25, 1.75, MessageSort::Synchronous, "early")?;
+            add_duration(tx, diagram, a, 2.0, 5.0, 200.0, "d")?;
+            add_time_constraint(tx, diagram, a, 0.5, "t")?;
+            Ok(())
+        })
+        .unwrap();
+        doc.edit("remove", |tx| remove_tick(tx, diagram, 1)).unwrap();
+        // Times in the removed tick's span go to where it was; later ones move one back.
+        assert_eq!(times(&doc, diagram), [1.5, 2.0, 1.0, 1.0, 1.0, 4.0, 0.5]);
+        assert_eq!(change_ticks(&doc, diagram, a), [0, 1, 4, 6]);
+        let ticks = props(doc.model(), diagram).unwrap().ticks.len();
+        assert_eq!(ticks, umlcraft_model::timing::NEW_TICKS - 1);
+    }
+
+    #[test]
+    fn a_full_axis_takes_no_more_ticks() {
+        let (mut doc, diagram, a, b) = sample();
+        let max = umlcraft_model::timing::MAX_TICKS;
+        crate::edit::apply(&mut doc, "draw", &ApproxMeasure, |tx| {
+            set_props(tx, diagram, |p| *p = TimingProps::numbered(max))?;
+            connect(tx, diagram, a, b, 2.5, 3.0, MessageSort::Synchronous, "open")?;
+            Ok(())
+        })
+        .unwrap();
+        doc.edit("insert", |tx| insert_tick(tx, diagram, 1, "x")).unwrap();
+        let p = props(doc.model(), diagram).unwrap();
+        assert_eq!((p.ticks.len(), p.ticks[1].label.as_str()), (max, "1"));
+        assert_eq!(times(&doc, diagram), [2.5, 3.0]);
+        assert_eq!(change_ticks(&doc, diagram, a), [0, 2, 5, 7]);
     }
 }
