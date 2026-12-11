@@ -9,6 +9,18 @@ today.
   on the same bounds, or when a substate is drawn around its own state. Containers on the
   same bounds count as neighbors and are moved apart; a substate stays in its state, which
   grows around it.
+- **Typing is no longer lost** when a project opened in the background finishes loading:
+  a name typed into the properties or on the diagram without Enter counts as a change, so
+  UmlCraft asks about unsaved changes first, and nothing typed into the old project is
+  written into the new one.
+- **Text typed on a diagram** is kept when another diagram is shown before Enter, for
+  example when an AI client opens or creates a diagram through MCP: it goes to the diagram
+  it was typed on, as its own undo step.
+- **Save As** no longer saves another project under the chosen name when a project was
+  opened or created while the file dialog was open; nothing is saved then.
+- **Properties after a language switch**: every list (sort, navigability, aggregation,
+  notations, ER keys, cardinalities and actions, …) shows the new language, not only those
+  of the element selected at the switch.
 
 ## 0.28.3 – 2026-12-09
 

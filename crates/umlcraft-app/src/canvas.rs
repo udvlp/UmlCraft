@@ -534,6 +534,9 @@ impl Default for EditStyle {
 }
 
 struct InlineEdit {
+    /// The diagram active when the editing began: what is typed is written back there, even
+    /// if another diagram is shown by then.
+    diagram: Option<Id>,
     /// The element edited; for a free text, its presentation.
     element: Id,
     /// For a slot row: the object whose slot for the attribute `element` is edited.
@@ -762,7 +765,11 @@ impl TextMeasure for AppMeasure {
 
 impl DiagramCanvas {
     pub fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
-        cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        cx.observe(&workspace, |this, _, cx| {
+            this.commit_if_switched(cx);
+            cx.notify();
+        })
+        .detach();
         Self {
             workspace,
             focus_handle: cx.focus_handle(),
@@ -959,10 +966,12 @@ impl DiagramCanvas {
     }
 
     /// Keeps a separate zoom and pan per diagram.
-    fn switch_viewport(&mut self, diagram: Option<Id>) {
+    fn switch_viewport(&mut self, diagram: Option<Id>, cx: &mut Context<Self>) {
         if diagram == self.shown_diagram {
             return;
         }
+        // Normally done already when the workspace changed.
+        self.commit_if_switched(cx);
         if let Some(old) = self.shown_diagram {
             self.viewports.insert(old, (self.zoom, self.pan));
         }
@@ -2862,6 +2871,7 @@ impl DiagramCanvas {
             (Editor::Line(state), subscription)
         };
         self.editing = Some(InlineEdit {
+            diagram: self.workspace.read(cx).active_diagram,
             element,
             slot_of,
             free_text,
@@ -2974,17 +2984,43 @@ impl DiagramCanvas {
         self.finish_edit(false, cx);
     }
 
+    /// Writes the in-place edit back once another diagram is active than the one it began on
+    /// (a tab, the model tree or an MCP tool switched), before switching drops the editor.
+    fn commit_if_switched(&mut self, cx: &mut Context<Self>) {
+        let active = self.workspace.read(cx).active_diagram;
+        if self.editing.as_ref().is_some_and(|edit| edit.diagram != active) {
+            self.commit_edit(cx);
+        }
+    }
+
+    /// Changes the workspace as [`DiagramCanvas::update_workspace`] does, on `diagram`: see
+    /// [`on_diagram`].
+    fn update_on<R>(
+        &mut self,
+        diagram: Option<Id>,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Workspace) -> R,
+    ) -> R {
+        self.workspace.update(cx, |ws, cx| {
+            let result = on_diagram(ws, diagram, f);
+            cx.notify();
+            result
+        })
+    }
+
     /// Writes the in-place edit back; with `enter`, a new member is followed by an empty row
     /// for the next one, as long as rows are filled in.
     fn finish_edit(&mut self, enter: bool, cx: &mut Context<Self>) {
         let Some(edit) = self.editing.take() else { return };
+        // After a switch to another diagram, still to the diagram the editing began on.
+        let diagram = edit.diagram;
         let text = match &edit.editor {
             Editor::Line(s) => s.read(cx).value().to_string(),
             Editor::Area(s) => s.read(cx).value().to_string(),
         };
         if let Some((end, multiplicity, reading)) = edit.end {
             if text != edit.original {
-                self.update_workspace(cx, |ws| {
+                self.update_on(diagram, cx, |ws| {
                     ws.set_end_text_read(edit.element, end, multiplicity, &text, reading)
                 });
             }
@@ -2992,10 +3028,8 @@ impl DiagramCanvas {
             return;
         }
         if let Some(new) = edit.new_member {
-            let added = self.workspace.update(cx, |ws, cx| {
-                let added = ws.add_member(new.owner, new.compartment, new.after, &text);
-                cx.notify();
-                added
+            let added = self.update_on(diagram, cx, |ws| {
+                ws.add_member(new.owner, new.compartment, new.after, &text)
             });
             if enter && added.is_some() {
                 self.new_member_when_drawn = Some((new.node, new.compartment));
@@ -3009,18 +3043,20 @@ impl DiagramCanvas {
         }
         let element = edit.element;
         if let (true, Some(function)) = (edit.crud, edit.slot_of) {
-            self.update_workspace(cx, |ws| ws.set_crud(function, element, &text));
+            self.update_on(diagram, cx, |ws| ws.set_crud(function, element, &text));
             return;
         }
         if let Some(role) = edit.requirement {
             let text_row = role == RowRole::RequirementText;
-            self.update_workspace(cx, |ws| ws.set_requirement_field(element, text_row, &text));
+            self.update_on(diagram, cx, |ws| ws.set_requirement_field(element, text_row, &text));
             return;
         }
         match edit.slot_of {
-            _ if edit.free_text => self.update_workspace(cx, |ws| ws.set_free_text(element, &text)),
-            Some(object) => self.update_workspace(cx, |ws| ws.set_slot(object, element, &text)),
-            None => self.update_workspace(cx, |ws| ws.apply_text(element, &text)),
+            _ if edit.free_text => {
+                self.update_on(diagram, cx, |ws| ws.set_free_text(element, &text))
+            }
+            Some(object) => self.update_on(diagram, cx, |ws| ws.set_slot(object, element, &text)),
+            None => self.update_on(diagram, cx, |ws| ws.apply_text(element, &text)),
         }
     }
 }
@@ -3726,7 +3762,7 @@ impl Render for DiagramCanvas {
             let ws = self.workspace.read(cx);
             (ws.active_diagram, ws.tool)
         };
-        self.switch_viewport(active);
+        self.switch_viewport(active, cx);
         let structogram = self.shown_structogram();
         if self.home_pending && !self.bounds.get().is_empty() {
             self.home_pending = false;
@@ -4244,6 +4280,27 @@ impl Render for DiagramCanvas {
     }
 }
 
+/// Runs `f` with `diagram` active, the diagram an in-place edit began on: text typed there
+/// before another diagram was shown is written back to it. The diagram active before, and
+/// what is selected and the tool, stay as they were. A diagram deleted meanwhile is not made
+/// active: `f` runs with none.
+fn on_diagram<R>(
+    ws: &mut Workspace,
+    diagram: Option<Id>,
+    f: impl FnOnce(&mut Workspace) -> R,
+) -> R {
+    if ws.active_diagram == diagram {
+        return f(ws);
+    }
+    let kept = (ws.active_diagram, ws.selected_element, ws.selection.clone(), ws.tool);
+    ws.active_diagram = diagram.filter(|&d| ws.doc.model().contains(d));
+    let result = f(ws);
+    (ws.active_diagram, ws.selected_element, ws.selection, ws.tool) = kept;
+    // What `f` wrote back may have removed what was selected.
+    ws.validate();
+    result
+}
+
 #[cfg(test)]
 mod tests {
     // No glob import: gpui_kit's `test` macro would shadow the built-in `#[test]`.
@@ -4251,8 +4308,41 @@ mod tests {
     use umlcraft_model::sample::order_system;
     use umlcraft_notation::scene::{self, ApproxMeasure, Preview};
 
-    use super::{cardinality_choices, keep_axis, lane_order, lane_room, lanes_of};
+    use super::{cardinality_choices, keep_axis, lane_order, lane_room, lanes_of, on_diagram};
     use crate::workspace::Workspace;
+
+    #[test]
+    fn text_typed_before_a_diagram_switch_goes_to_its_diagram() {
+        use umlcraft_model::{Point, Shape};
+        let (doc, ids) = order_system();
+        let (classes, activities) = (ids.class_diagram, ids.activity_diagram);
+        let mut ws = Workspace::new(doc, None);
+        ws.open_diagram(classes);
+        let text = ws.create_free_text(Point::new(500.0, 500.0)).unwrap();
+        let shown = |ws: &Workspace| match &ws.doc.model().view(classes).unwrap().get(text) {
+            Some(p) => match &p.shape {
+                Shape::Text { text, .. } => text.clone(),
+                _ => unreachable!(),
+            },
+            None => unreachable!(),
+        };
+        // Another diagram became active while the free text was being typed into.
+        ws.open_diagram(activities);
+        let revision = ws.doc.revision();
+        ws.set_free_text(text, "lost");
+        assert_eq!(ws.doc.revision(), revision, "the active diagram does not hold the text");
+        on_diagram(&mut ws, Some(classes), |ws| ws.set_free_text(text, "Typed"));
+        assert_eq!(shown(&ws), "Typed");
+        // The diagram shown and what is selected on it stay as they were.
+        assert_eq!(ws.active_diagram, Some(activities));
+        assert!(ws.selection.is_empty() && ws.selected_element.is_none());
+        // Deleted meanwhile, the diagram is not made active for the commit.
+        let mut deleted = None;
+        ws.delete_element(classes);
+        on_diagram(&mut ws, Some(classes), |ws| deleted = Some(ws.active_diagram));
+        assert_eq!(deleted, Some(None));
+        assert_eq!(ws.active_diagram, Some(activities));
+    }
 
     #[test]
     fn scrolling_keeps_part_of_the_diagram_in_view() {

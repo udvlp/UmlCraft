@@ -622,13 +622,13 @@ impl PropertiesPanel {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 12));
         let slots = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12));
         let constraints = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
-        let visibility = cx.new(|cx| SelectState::new(visibility_items(), None, window, cx));
+        let visibility = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let end = |window: &mut Window, cx: &mut Context<Self>| EndFields {
             role: cx.new(|cx| InputState::new(window, cx)),
             multiplicity: cx.new(|cx| InputState::new(window, cx).placeholder("0..*")),
             constraints: cx.new(|cx| InputState::new(window, cx)),
-            navigability: cx.new(|cx| SelectState::new(navigability_items(), None, window, cx)),
-            aggregation: cx.new(|cx| SelectState::new(aggregation_items(), None, window, cx)),
+            navigability: cx.new(|cx| SelectState::new(Vec::new(), None, window, cx)),
+            aggregation: cx.new(|cx| SelectState::new(Vec::new(), None, window, cx)),
         };
         let ends = [end(window, cx), end(window, cx)];
         let arguments = input(window, cx);
@@ -642,8 +642,8 @@ impl PropertiesPanel {
         let value_type = input(window, cx);
         let in_state = input(window, cx);
         let upper_bound = cx.new(|cx| InputState::new(window, cx).placeholder("*"));
-        let ordering = cx.new(|cx| SelectState::new(ordering_items(), None, window, cx));
-        let object_effect = cx.new(|cx| SelectState::new(effect_items(), None, window, cx));
+        let ordering = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let object_effect = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let bounds = cx.new(|cx| InputState::new(window, cx).placeholder("Number, Comparable<T>"));
         let default = input(window, cx);
         let member_multiplicity = cx.new(|cx| InputState::new(window, cx).placeholder("0..*"));
@@ -658,32 +658,30 @@ impl PropertiesPanel {
         let er_indexes = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8));
         let identifier = cx.new(|cx| InputState::new(window, cx).placeholder("REQ-1"));
         let requirement_text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8));
-        let er_key = cx.new(|cx| SelectState::new(er_key_items(), None, window, cx));
-        let disjoint = cx.new(|cx| SelectState::new(disjoint_items(), None, window, cx));
-        let on_delete = cx.new(|cx| SelectState::new(er_action_items(), None, window, cx));
-        let on_update = cx.new(|cx| SelectState::new(er_action_items(), None, window, cx));
-        let er_notation = cx.new(|cx| SelectState::new(er_notation_items(), None, window, cx));
-        let er_display = cx.new(|cx| SelectState::new(er_display_items(), None, window, cx));
-        let dfd_notation = cx.new(|cx| SelectState::new(dfd_notation_items(), None, window, cx));
-        let table_order = cx.new(|cx| SelectState::new(table_order_items(), None, window, cx));
-        let table_levels = cx.new(|cx| SelectState::new(table_levels_items(), None, window, cx));
-        let trace_depth = cx.new(|cx| SelectState::new(trace_depth_items(), None, window, cx));
+        let er_key = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let disjoint = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let on_delete = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let on_update = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let er_notation = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let er_display = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let dfd_notation = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let table_order = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let table_levels = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let trace_depth = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let dfd_operation = input(window, cx);
         let timing_states = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 10));
         let timing_ticks = input(window, cx);
         let timing_unit = cx.new(|cx| InputState::new(window, cx).placeholder("ms"));
         let send_time = input(window, cx);
         let receive_time = input(window, cx);
-        let er_cardinalities =
-            cx.new(|cx| SelectState::new(er_cardinalities_items(), None, window, cx));
-        let parameter_kind =
-            cx.new(|cx| SelectState::new(parameter_kind_items(), None, window, cx));
-        let sort = cx.new(|cx| SelectState::new(sort_items(), None, window, cx));
-        let operator = cx.new(|cx| SelectState::new(operator_items(), None, window, cx));
+        let er_cardinalities = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let parameter_kind = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let sort = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let operator = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let operation = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let represents = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let association = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
-        let directions = cx.new(|cx| SelectState::new(direction_items(), None, window, cx));
+        let directions = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let font_color = cx.new(|cx| ColorPickerState::new(window, cx));
         let line_color = cx.new(|cx| ColorPickerState::new(window, cx));
         let fill_color = cx.new(|cx| ColorPickerState::new(window, cx));
@@ -1008,6 +1006,7 @@ impl PropertiesPanel {
             _subscriptions: subscriptions,
         };
         panel.set_placeholders(window, cx);
+        panel.set_choice_items(window, cx);
         panel.sync(window, cx);
         panel
     }
@@ -1050,6 +1049,39 @@ impl PropertiesPanel {
         ];
         for (state, key) in areas {
             state.update(cx, |s, cx| s.set_placeholder(t!(key), window, cx));
+        }
+    }
+
+    /// Fills every select whose choices are fixed, in the current language: again after a
+    /// language switch, whatever element is shown then. `sync` sets only what is picked.
+    fn set_choice_items(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let [first, second] = &self.ends;
+        let selects = [
+            (&self.visibility, visibility_items()),
+            (&self.directions, direction_items()),
+            (&self.sort, sort_items()),
+            (&self.operator, operator_items()),
+            (&first.navigability, navigability_items()),
+            (&first.aggregation, aggregation_items()),
+            (&second.navigability, navigability_items()),
+            (&second.aggregation, aggregation_items()),
+            (&self.ordering, ordering_items()),
+            (&self.object_effect, effect_items()),
+            (&self.parameter_kind, parameter_kind_items()),
+            (&self.dfd_notation, dfd_notation_items()),
+            (&self.table_order, table_order_items()),
+            (&self.table_levels, table_levels_items()),
+            (&self.trace_depth, trace_depth_items()),
+            (&self.er_key, er_key_items()),
+            (&self.er_notation, er_notation_items()),
+            (&self.er_display, er_display_items()),
+            (&self.er_cardinalities, er_cardinalities_items()),
+            (&self.disjoint, disjoint_items()),
+            (&self.on_delete, er_action_items()),
+            (&self.on_update, er_action_items()),
+        ];
+        for (state, items) in selects {
+            state.update(cx, |s, cx| s.set_items(items, window, cx));
         }
     }
 
@@ -1140,6 +1172,16 @@ impl PropertiesPanel {
         for (field, id) in std::mem::take(&mut self.editing) {
             self.commit(field, id, cx);
         }
+    }
+
+    /// Lets go of what was typed but not written back, when another document replaces the
+    /// one shown: its ids may name elements of the new document. The fields load anew.
+    pub fn forget_document(&mut self, cx: &mut Context<Self>) {
+        self.editing.clear();
+        self.typed_reading = None;
+        self.color_step = None;
+        self.shown = None;
+        cx.notify();
     }
 
     fn value(state: &Entity<InputState>, cx: &App) -> String {
@@ -1613,6 +1655,7 @@ impl PropertiesPanel {
         let locale_changed = self.shown.as_ref().is_none_or(|(.., l)| *l != locale);
         if locale_changed {
             self.set_placeholders(window, cx);
+            self.set_choice_items(window, cx);
         }
         let ws = self.workspace.read(cx);
         let model = ws.doc.model();
@@ -1735,22 +1778,28 @@ impl PropertiesPanel {
         set_area(&self.text, text, window, cx);
         set_area(&self.slots, slots, window, cx);
         set_area(&self.constraints, data.constraints.join("\n"), window, cx);
+        // The fixed lists come from `set_choice_items`.
         let choose = |state: &Entity<Choice>,
                       ix: Option<usize>,
-                      items: Option<Vec<SharedString>>,
                       window: &mut Window,
                       cx: &mut Context<Self>| {
+            state.update(cx, |s, cx| s.set_selected_index(ix.map(IndexPath::new), window, cx));
+        };
+        // A list of what the model holds, e.g. the operations a message may call.
+        let offer = |state: &Entity<Choice>,
+                     ix: Option<usize>,
+                     items: Vec<SharedString>,
+                     window: &mut Window,
+                     cx: &mut Context<Self>| {
             state.update(cx, |s, cx| {
-                if let Some(items) = items {
-                    s.set_items(items, window, cx);
-                }
+                s.set_items(items, window, cx);
                 s.set_selected_index(ix.map(IndexPath::new), window, cx);
             });
         };
         let vis = VISIBILITIES.iter().position(|&v| v == data.visibility);
-        choose(&self.visibility, vis, locale_changed.then(visibility_items), window, cx);
+        choose(&self.visibility, vis, window, cx);
         let d = DIRECTIONS.iter().position(|&d| d == style.parameter_directions);
-        choose(&self.directions, d, locale_changed.then(direction_items), window, cx);
+        choose(&self.directions, d, window, cx);
         // Only a color that differs: writing back the one just picked would fight a slider drag.
         let colors = [
             (&self.font_color, style.font_color),
@@ -1773,40 +1822,38 @@ impl PropertiesPanel {
                 set(&self.return_value, return_value.clone(), window, cx);
                 set(&self.guard, p.guard.clone(), window, cx);
                 let s = SORTS.iter().position(|&s| s == p.sort);
-                choose(&self.sort, s, locale_changed.then(sort_items), window, cx);
+                choose(&self.sort, s, window, cx);
                 let ix = references.iter().position(|&o| o == p.operation);
-                choose(&self.operation, ix, Some(reference_labels), window, cx);
+                offer(&self.operation, ix, reference_labels, window, cx);
                 self.operation_ids = references;
             }
             ElementKind::InteractionUse(p) => {
                 set(&self.arguments, p.arguments.clone(), window, cx);
                 let ix = references.iter().position(|r| *r == p.refers_to);
-                choose(&self.represents, ix, Some(reference_labels), window, cx);
+                offer(&self.represents, ix, reference_labels, window, cx);
                 self.represents_ids = references;
             }
             ElementKind::Lifeline(LifelineProps { represents: classifier, .. })
             | ElementKind::Instance(InstanceProps { classifier, .. }) => {
                 let ix = references.iter().position(|c| c == classifier);
-                choose(&self.represents, ix, Some(reference_labels), window, cx);
+                offer(&self.represents, ix, reference_labels, window, cx);
                 self.represents_ids = references;
             }
             ElementKind::Link(p) => {
                 let ix = references.iter().position(|a| *a == p.association);
-                choose(&self.association, ix, Some(reference_labels), window, cx);
+                offer(&self.association, ix, reference_labels, window, cx);
                 self.association_ids = references;
                 for (i, end) in p.ends.iter().enumerate() {
                     set(&self.ends[i].role, end.role.clone(), window, cx);
                     let n = NAVIGABILITIES.iter().position(|&x| x == end.navigability);
-                    let items = locale_changed.then(navigability_items);
-                    choose(&self.ends[i].navigability, n, items, window, cx);
+                    choose(&self.ends[i].navigability, n, window, cx);
                     let a = AGGREGATIONS.iter().position(|&x| x == end.aggregation);
-                    let items = locale_changed.then(aggregation_items);
-                    choose(&self.ends[i].aggregation, a, items, window, cx);
+                    choose(&self.ends[i].aggregation, a, window, cx);
                 }
             }
             ElementKind::CombinedFragment(p) => {
                 let ix = OPERATORS.iter().position(|&o| o == p.operator);
-                choose(&self.operator, ix, None, window, cx);
+                choose(&self.operator, ix, window, cx);
             }
             ElementKind::InteractionOperand(p) => set(&self.guard, p.guard.clone(), window, cx),
             ElementKind::ActivityEdge(p) => set(&self.guard, p.guard.clone(), window, cx),
@@ -1826,7 +1873,7 @@ impl PropertiesPanel {
                 set(&self.exit, p.exit.clone(), window, cx);
                 if p.submachine.is_some() {
                     let ix = references.iter().position(|r| *r == p.submachine);
-                    choose(&self.represents, ix, Some(reference_labels), window, cx);
+                    offer(&self.represents, ix, reference_labels, window, cx);
                     self.represents_ids = references;
                 }
             }
@@ -1837,12 +1884,12 @@ impl PropertiesPanel {
                 set(&self.upper_bound, p.upper_bound.clone(), window, cx);
                 let ordering =
                     p.ordering.and_then(|o| ObjectOrdering::ALL.iter().position(|&x| x == o));
-                choose(&self.ordering, Some(ordering.map_or(0, |i| i + 1)), None, window, cx);
+                choose(&self.ordering, Some(ordering.map_or(0, |i| i + 1)), window, cx);
                 let effect = p.effect.and_then(|o| ObjectEffect::ALL.iter().position(|&x| x == o));
-                choose(&self.object_effect, Some(effect.map_or(0, |i| i + 1)), None, window, cx);
+                choose(&self.object_effect, Some(effect.map_or(0, |i| i + 1)), window, cx);
                 if p.node == ActivityNodeKind::CallBehavior {
                     let ix = references.iter().position(|r| *r == p.behavior);
-                    choose(&self.represents, ix, Some(reference_labels), window, cx);
+                    offer(&self.represents, ix, reference_labels, window, cx);
                     self.represents_ids = references;
                 }
             }
@@ -1863,13 +1910,7 @@ impl PropertiesPanel {
                 set(&self.bounds, bounds, window, cx);
                 set(&self.default, default, window, cx);
                 let k = PARAMETER_KINDS.iter().position(|&k| k == p.parameter);
-                choose(
-                    &self.parameter_kind,
-                    k,
-                    locale_changed.then(parameter_kind_items),
-                    window,
-                    cx,
-                );
+                choose(&self.parameter_kind, k, window, cx);
             }
             ElementKind::ErEntity(p) => {
                 set(&self.physical_name, p.physical_name.clone(), window, cx);
@@ -1888,41 +1929,23 @@ impl PropertiesPanel {
                 set(&self.identifier, p.identifier.clone(), window, cx);
                 set(&self.dfd_operation, p.operation.clone(), window, cx);
                 let ix = references.iter().position(|r| *r == p.detail);
-                choose(&self.represents, ix, Some(reference_labels), window, cx);
+                offer(&self.represents, ix, reference_labels, window, cx);
                 self.represents_ids = references;
             }
             ElementKind::Diagram(p) if p.diagram == DiagramKind::DataFlow => {
                 let n = DfdNotation::ALL.iter().position(|&n| n == p.dfd_notation);
-                choose(&self.dfd_notation, n, locale_changed.then(dfd_notation_items), window, cx);
+                choose(&self.dfd_notation, n, window, cx);
             }
             ElementKind::Diagram(p) if p.diagram == DiagramKind::RequirementTable => {
                 let t = p.requirement_table;
                 let order = TableOrder::ALL.iter().position(|&o| o == t.order);
-                choose(
-                    &self.table_order,
-                    order,
-                    locale_changed.then(table_order_items),
-                    window,
-                    cx,
-                );
+                choose(&self.table_order, order, window, cx);
                 let levels = Some(t.levels.map_or(0, usize::from));
-                choose(
-                    &self.table_levels,
-                    levels,
-                    locale_changed.then(table_levels_items),
-                    window,
-                    cx,
-                );
+                choose(&self.table_levels, levels, window, cx);
             }
             ElementKind::Diagram(p) if p.diagram == DiagramKind::TraceabilityMap => {
                 let depth = Some(usize::from(p.trace.depth.clamp(1, TRACE_DEPTHS)) - 1);
-                choose(
-                    &self.trace_depth,
-                    depth,
-                    locale_changed.then(trace_depth_items),
-                    window,
-                    cx,
-                );
+                choose(&self.trace_depth, depth, window, cx);
             }
             ElementKind::ErDomain(p) => {
                 set(&self.datatype, p.datatype.clone(), window, cx);
@@ -1938,27 +1961,26 @@ impl PropertiesPanel {
                 set(&self.length_precision, p.length_precision.clone(), window, cx);
                 set(&self.default, p.default_value.clone(), window, cx);
                 let k = ER_KEYS.iter().position(|&k| k == p.key);
-                choose(&self.er_key, k, locale_changed.then(er_key_items), window, cx);
+                choose(&self.er_key, k, window, cx);
             }
             ElementKind::Diagram(p) if p.diagram == DiagramKind::EntityRelationship => {
                 let n = ErNotation::ALL.iter().position(|&n| n == p.notation);
-                choose(&self.er_notation, n, locale_changed.then(er_notation_items), window, cx);
+                choose(&self.er_notation, n, window, cx);
                 let d = ER_DISPLAYS.iter().position(|&d| d == p.er_display);
-                choose(&self.er_display, d, locale_changed.then(er_display_items), window, cx);
+                choose(&self.er_display, d, window, cx);
                 let r = CARDINALITY_READINGS.iter().position(|&r| r == CardinalityReading::of(p));
-                let items = locale_changed.then(er_cardinalities_items);
-                choose(&self.er_cardinalities, r, items, window, cx);
+                choose(&self.er_cardinalities, r, window, cx);
             }
             ElementKind::ErIsA(p) => {
                 let d = DISJOINT.iter().position(|&d| d == p.disjoint);
-                choose(&self.disjoint, d, locale_changed.then(disjoint_items), window, cx);
+                choose(&self.disjoint, d, window, cx);
             }
             ElementKind::ErRelationship(p) => {
                 for (state, action) in
                     [(&self.on_delete, p.on_delete), (&self.on_update, p.on_update)]
                 {
                     let a = ER_ACTIONS.iter().position(|&a| a == action);
-                    choose(state, a, locale_changed.then(er_action_items), window, cx);
+                    choose(state, a, window, cx);
                 }
             }
             ElementKind::ErParticipation(p) => {
@@ -1990,21 +2012,9 @@ impl PropertiesPanel {
                 set(&self.ends[i].multiplicity, m, window, cx);
                 set(&self.ends[i].constraints, end.constraints.join(", "), window, cx);
                 let n = NAVIGABILITIES.iter().position(|&x| x == end.navigability);
-                choose(
-                    &self.ends[i].navigability,
-                    n,
-                    locale_changed.then(navigability_items),
-                    window,
-                    cx,
-                );
+                choose(&self.ends[i].navigability, n, window, cx);
                 let a = AGGREGATIONS.iter().position(|&x| x == end.aggregation);
-                choose(
-                    &self.ends[i].aggregation,
-                    a,
-                    locale_changed.then(aggregation_items),
-                    window,
-                    cx,
-                );
+                choose(&self.ends[i].aggregation, a, window, cx);
             }
         }
         cx.notify();

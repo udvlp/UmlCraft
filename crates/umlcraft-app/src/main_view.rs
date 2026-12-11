@@ -575,6 +575,7 @@ impl MainView {
             cx.notify();
         });
         self.canvas.update(cx, |canvas, cx| canvas.forget_document(cx));
+        self.properties.update(cx, |properties, cx| properties.forget_document(cx));
         self.collapsed.clear();
         self.expanded.clear();
         self.tree_revision = None;
@@ -801,6 +802,10 @@ impl MainView {
         cx.notify();
         if self.generation != generation {
             return;
+        }
+        // Text typed meanwhile and not yet confirmed is an edit too.
+        if replaces {
+            self.flush_edits(window, cx);
         }
         if replaces && self.workspace.read(cx).doc.revision() != revision {
             self.confirm_discard(window, cx, then);
@@ -1548,11 +1553,16 @@ impl MainView {
             .and_then(Path::file_name)
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| format!("{}.{FILE_EXTENSION}", sanitize_file_name(&project)));
+        // The dialog leaves the window usable: another project may be opened meanwhile.
+        let generation = self.generation;
         let rx = cx.prompt_for_new_path(&start_directory(draft.as_deref()), Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = rx.await else { return };
             let path = with_project_extension(path);
             this.update_in(cx, move |this, window, cx| {
+                if this.generation != generation {
+                    return;
+                }
                 if this.write(path, window, cx)
                     && let Some(then) = then
                 {
