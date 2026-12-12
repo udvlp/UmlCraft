@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.29.0 – 2026-12-12
 
 - **State machines**: a transition label whose guard, trigger or effect holds a `/` or
   brackets (`[a/b > 1] / x = y / 2`, `after(1/2 s)`, `ev(a[1])`) keeps its trigger, guard
