@@ -1,7 +1,7 @@
 //! Reading the statements the import needs: `CREATE TABLE`,
 //! `ALTER TABLE … ADD PRIMARY KEY | UNIQUE | FOREIGN KEY`, `ALTER COLUMN … ADD GENERATED … AS
-//! IDENTITY | SET DEFAULT nextval(…)`, `ATTACH PARTITION`, `CREATE UNIQUE INDEX`, `COMMENT ON
-//! TABLE | COLUMN`; `USE`/`CREATE DATABASE` for the name and
+//! IDENTITY | SET DEFAULT nextval(…)`, `MODIFY | CHANGE` (MySQL), `ATTACH PARTITION`,
+//! `CREATE [UNIQUE] INDEX`, `COMMENT ON TABLE | COLUMN`; `USE`/`CREATE DATABASE` for the name and
 //! `CREATE VIEW` for the placeholder tables of older `mysqldump`s.
 //!
 //! The parser is tolerant on purpose: it looks for the few things it needs and steps over
@@ -13,9 +13,9 @@ use std::collections::HashSet;
 
 use crate::dialect::{Dialect, header_database};
 use crate::ir::{
-    Column, ForeignKey, Index, Problem, ProblemKind, Schema, Table, TableKey, UserType,
+    Column, ForeignKey, Index, Problem, ProblemKind, Schema, Table, TableKey, UserType, same_name,
 };
-use crate::split::split;
+use crate::split::{backslash_escapes, dollar_quoted, quoted_end, split};
 use umlcraft_model::ErAction;
 
 /// Reads `bytes` as a dump in `dialect`.
@@ -148,16 +148,21 @@ impl Parser {
                 self.problem(line, ProblemKind::Column, s.text(a, b));
             }
         }
-        // Table options: COMMENT='…' (MySQL).
-        let mut k = close + 1;
-        while k < s.toks.len() {
-            if s.is(k, "COMMENT") {
+        // Table options: COMMENT='…' (MySQL), up to the partitions, which have their own.
+        let mut depth = 0usize;
+        for k in close + 1..s.toks.len() {
+            if s.punct(k, b'(') {
+                depth += 1;
+            } else if s.punct(k, b')') {
+                depth = depth.saturating_sub(1);
+            } else if depth == 0 && s.is(k, "PARTITION") {
+                break;
+            } else if depth == 0 && s.is(k, "COMMENT") {
                 let v = if s.punct(k + 1, b'=') { k + 2 } else { k + 1 };
                 if let Some(text) = s.string(v) {
                     table.comment = Some(text.to_owned());
                 }
             }
-            k += 1;
         }
         self.schema.tables.insert(table.key.clone(), table);
         true
@@ -172,6 +177,10 @@ impl Parser {
             i += 2;
         }
         let Some(key) = s.table_name(&mut i) else { return false };
+        // A partition's keys and columns are its parent's.
+        if self.partitions.contains(&key) {
+            return false;
+        }
         if s.punct(i, b'*') {
             i += 1;
         }
@@ -196,11 +205,23 @@ impl Parser {
                 let column = s.ident(c);
                 if let (true, Some(column)) = (identity || sequence, column)
                     && let Some(col) =
-                        self.schema.table_mut(&key).and_then(|t| t.column_mut(&column))
+                        self.schema.table_mut(&key).and_then(|t| column_of(s, t, &column))
                 {
                     col.auto_increment = true;
                     handled = true;
                 }
+                continue;
+            }
+            // MySQL (phpMyAdmin): `MODIFY id int NOT NULL AUTO_INCREMENT`, `CHANGE a b int`.
+            if s.is(a, "MODIFY") || s.is(a, "CHANGE") {
+                let Some(table) = self.schema.table_mut(&key) else {
+                    self.problem(line, ProblemKind::UnknownTable, s.text(0, s.toks.len()));
+                    return true;
+                };
+                if !redefine(s, a, b, table) {
+                    self.problem(line, ProblemKind::Column, s.text(a, b));
+                }
+                handled = true;
                 continue;
             }
             if !s.is(a, "ADD") {
@@ -226,11 +247,18 @@ impl Parser {
         handled
     }
 
-    /// `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name ON table (columns)`, from
-    /// after `INDEX`.
+    /// `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] [name] [USING method] ON table
+    /// (columns)`, from after `INDEX`.
     fn index(&mut self, s: &Stmt, mut i: usize, unique: bool) -> bool {
+        if s.is(i, "CONCURRENTLY") {
+            i += 1;
+        }
+        if s.is(i, "IF") && s.is(i + 1, "NOT") && s.is(i + 2, "EXISTS") {
+            i += 3;
+        }
+        let unnamed = s.is(i, "ON") || s.is(i, "USING");
+        let name = if unnamed { None } else { s.ident(i) }.unwrap_or_default();
         let Some(on) = (i..s.toks.len()).find(|&k| s.is(k, "ON")) else { return false };
-        let name = (i..on).rev().find_map(|k| s.ident(k)).unwrap_or_default();
         i = on + 1;
         if s.is(i, "ONLY") {
             i += 1;
@@ -338,8 +366,9 @@ impl Parser {
             (parts, None)
         };
         let Some(key) = s.key_of(table_parts) else { return false };
-        // pg_dump writes `COMMENT ON COLUMN` for the columns of views as well.
-        if self.views.contains(&key) {
+        // pg_dump writes `COMMENT ON COLUMN` for the columns of views as well, and comments
+        // on partitions, which are not drawn.
+        if self.views.contains(&key) || self.partitions.contains(&key) {
             return false;
         }
         let Some(table) = self.schema.table_mut(&key) else {
@@ -349,7 +378,7 @@ impl Parser {
         match col {
             None => table.comment = text,
             Some(c) => {
-                if let Some(c) = table.column_mut(&c) {
+                if let Some(c) = column_of(s, table, &c) {
                     c.comment = text;
                 }
             }
@@ -371,8 +400,100 @@ impl Parser {
         self.schema.tables.retain(|k, _| !self.partitions.contains(k));
         self.schema.partitions = self.partitions.len();
         self.schema.tables.retain(|k, _| !self.views.contains(k));
+        if self.schema.dialect.is_mysql() {
+            spell_columns(&mut self.schema);
+        }
         self.schema
     }
+}
+
+/// Column `name` of `table`; in MySQL, whose column names have no case, also one spelled
+/// otherwise.
+fn column_of<'t>(s: &Stmt, table: &'t mut Table, name: &str) -> Option<&'t mut Column> {
+    let k = table.column_index(name, s.dialect.is_mysql())?;
+    Some(&mut table.columns[k])
+}
+
+/// The names of columns in the keys, indexes and references of MySQL's tables as the
+/// columns spell them (`PRIMARY KEY (ID)` for column `Id`), so that they compare equal.
+fn spell_columns(schema: &mut Schema) {
+    let names = |t: &Table| t.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    let spelled = |names: &[String], n: &str| names.iter().find(|c| same_name(c, n)).cloned();
+    // The columns of each reference's target, before the tables change.
+    let targets: Vec<Vec<Option<Vec<String>>>> = schema
+        .tables
+        .values()
+        .map(|t| {
+            let target =
+                |fk: &ForeignKey| schema.find(&fk.target).map(|k| names(&schema.tables[k]));
+            t.foreign_keys.iter().map(target).collect()
+        })
+        .collect();
+    for (t, targets) in schema.tables.values_mut().zip(targets) {
+        let own = names(t);
+        respell(t, |n| spelled(&own, n));
+        for (fk, target) in t.foreign_keys.iter_mut().zip(targets) {
+            for c in fk.target_columns.iter_mut() {
+                if let Some(name) = target.as_deref().and_then(|names| spelled(names, c)) {
+                    *c = name;
+                }
+            }
+        }
+    }
+}
+
+/// Each column name in `table`'s keys, indexes and references as `f` spells it anew (`None`
+/// leaves it); a prefix length (`body(10)`) stays.
+fn respell(table: &mut Table, f: impl Fn(&str) -> Option<String>) {
+    let lists = std::iter::once(&mut table.primary_key)
+        .chain(&mut table.uniques)
+        .chain(table.indexes.iter_mut().map(|i| &mut i.columns))
+        .chain(table.foreign_keys.iter_mut().map(|fk| &mut fk.columns));
+    for name in lists.flatten() {
+        let open = name.strip_suffix(')').and_then(|n| n.rfind('('));
+        let (plain, prefix) = name.split_at(open.unwrap_or(name.len()));
+        if let Some(new) = f(plain).map(|n| format!("{n}{prefix}")) {
+            *name = new;
+        }
+    }
+}
+
+/// `MODIFY [COLUMN] name definition [FIRST | AFTER other]` in `a..b`, or `CHANGE [COLUMN] old
+/// name definition …`, which renames the column as well: the column's new definition, where
+/// it was unless the statement places it. False if the table has no such column.
+fn redefine(s: &Stmt, a: usize, b: usize, table: &mut Table) -> bool {
+    let mysql = s.dialect.is_mysql();
+    let c = if s.is(a + 1, "COLUMN") { a + 2 } else { a + 1 };
+    let Some(old) = s.ident(c).and_then(|n| table.column_index(&n, mysql)) else { return false };
+    let change = s.is(a, "CHANGE");
+    let c = if change { c + 1 } else { c };
+    if !column(s, c, b, table) {
+        return false;
+    }
+    let mut new = table.columns.pop().expect("a column was read");
+    let old_name = table.columns.remove(old).name;
+    if !change {
+        // MODIFY keeps the name as it was.
+        new.name = old_name;
+    } else if new.name != old_name {
+        let renamed = |n: &str| n == old_name || (mysql && same_name(n, &old_name));
+        respell(table, |n| renamed(n).then(|| new.name.clone()));
+    }
+    new.not_null |= table.primary_key.contains(&new.name);
+    let mut place = c;
+    let at = loop {
+        place = s.keyword_end(place, b);
+        if place == b {
+            break old;
+        } else if s.is(place, "FIRST") {
+            break 0;
+        } else if s.is(place, "AFTER") {
+            let after = s.ident(place + 1).and_then(|n| table.column_index(&n, mysql));
+            break after.map_or(table.columns.len(), |k| k + 1);
+        }
+    };
+    table.columns.insert(at.min(table.columns.len()), new);
+    true
 }
 
 /// Whether `a..b` is a period of a temporal table (`PERIOD FOR SYSTEM_TIME (…)`), which has
@@ -385,7 +506,7 @@ fn is_period(s: &Stmt, a: usize, b: usize) -> bool {
 fn column(s: &Stmt, a: usize, b: usize, table: &mut Table) -> bool {
     let Some(name) = s.ident(a) else { return false };
     let mut col = Column { name, ..Column::default() };
-    let tail = (a + 1..b).find(|&k| s.depth0_keyword(k, a + 1)).unwrap_or(b);
+    let tail = s.keyword_end(a, b);
     if tail > a + 1 {
         col.datatype = s.text(a + 1, tail);
     }
@@ -412,15 +533,16 @@ fn column(s: &Stmt, a: usize, b: usize, table: &mut Table) -> bool {
             table.uniques.push(vec![col.name.clone()]);
         } else if s.is(k, "ON") && s.is(k + 1, "UPDATE") && !referenced {
             // MySQL: `ON UPDATE CURRENT_TIMESTAMP`.
-            let end = (k + 2..b).find(|&j| j > k + 2 && s.depth0_keyword(j, k + 2)).unwrap_or(b);
+            let end = s.keyword_end(k + 2, b);
             col.on_update = Some(s.text(k + 2, end)).filter(|t| !t.is_empty());
             k = end;
             continue;
         } else if s.is(k, "REFERENCES") {
             referenced = true;
             table.foreign_keys.extend(reference(s, k + 1, b, vec![col.name.clone()]));
-        } else if s.is(k, "DEFAULT") && !s.is(k.wrapping_sub(1), "BY") {
-            let end = (k + 1..b).find(|&j| j > k + 1 && s.depth0_keyword(j, k + 1)).unwrap_or(b);
+        } else if s.is(k, "DEFAULT") && !["BY", "SET"].iter().any(|w| s.is(k.wrapping_sub(1), w)) {
+            // Not `GENERATED BY DEFAULT` or a reference's `ON DELETE SET DEFAULT`.
+            let end = s.keyword_end(k + 1, b);
             col.default = s.value(k + 1, end);
             if col.default.as_deref().is_some_and(is_sequence) {
                 (col.default, col.auto_increment) = (None, true);
@@ -504,7 +626,7 @@ fn constraint(s: &Stmt, a: usize, b: usize, table: &mut Table) -> bool {
         };
         // Key columns are NOT NULL without saying so.
         for c in &cols {
-            if let Some(c) = table.column_mut(c) {
+            if let Some(c) = column_of(s, table, c) {
                 c.not_null = true;
             }
         }
@@ -560,8 +682,11 @@ const CONSTRAINT_START: [&str; 10] = [
     "EXCLUDE",
 ];
 
-/// Words after a column's type that end it (and a default).
-const COLUMN_KEYWORDS: [&str; 22] = [
+/// Words after a column's type that end it (and a default); MySQL's `FIRST` and `AFTER` place
+/// a column in `ALTER TABLE`.
+const COLUMN_KEYWORDS: [&str; 24] = [
+    "FIRST",
+    "AFTER",
     "NOT",
     "NULL",
     "DEFAULT",
@@ -640,7 +765,7 @@ struct Token {
 
 fn lex(src: &str, mysql: bool) -> Vec<Token> {
     let b = src.as_bytes();
-    let mut out: Vec<Token> = Vec::new();
+    let mut out = Vec::new();
     let mut i = 0;
     let word_byte = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'$' || c >= 0x80;
     while i < b.len() {
@@ -665,31 +790,21 @@ fn lex(src: &str, mysql: bool) -> Vec<Token> {
             continue;
         }
         let tok = match c {
-            b'\'' => {
-                // E'…' (PostgreSQL) escapes with backslashes, as MySQL does in every string.
-                let e_string = out.last().is_some_and(|t| {
-                    t.tok == Tok::Word
-                        && t.end == i
-                        && src[t.start..t.end].eq_ignore_ascii_case("e")
-                });
-                let (value, end) = string(src, i, mysql || e_string);
+            // Where strings and quoted names end is the splitter's to say.
+            b'\'' | b'"' | b'`' => {
+                let end = quoted_end(b, i, mysql);
+                let value = unquote(&src[i..end], backslash_escapes(b, i, mysql));
                 i = end;
-                Tok::Str(value)
-            }
-            b'"' => {
-                let (value, end) = string(src, i, mysql);
-                i = end;
-                if mysql { Tok::Str(value) } else { Tok::Quoted(value) }
-            }
-            b'`' => {
-                let (value, end) = string(src, i, false);
-                i = end;
-                Tok::Quoted(value)
-            }
-            b'$' if !mysql => match dollar(src, i) {
-                Some((value, end)) => {
-                    i = end;
+                if c == b'\'' || (c == b'"' && mysql) {
                     Tok::Str(value)
+                } else {
+                    Tok::Quoted(value)
+                }
+            }
+            b'$' if !mysql => match dollar_quoted(b, i) {
+                Some((body, end)) => {
+                    i = end;
+                    Tok::Str(src[body].to_owned())
                 }
                 None => {
                     i += 1;
@@ -706,63 +821,34 @@ fn lex(src: &str, mysql: bool) -> Vec<Token> {
     out
 }
 
-/// The value of the quoted text at `i` (doubled quotes, and backslash escapes if
-/// `escapes`), and where it ends.
-fn string(src: &str, i: usize, escapes: bool) -> (String, usize) {
-    let b = src.as_bytes();
-    let q = b[i];
+/// The value of the string or quoted name `quoted`, from its opening quote to its end:
+/// doubled quotes as one, and backslash escapes read if `escapes`.
+fn unquote(quoted: &str, escapes: bool) -> String {
+    let mut chars = quoted.chars();
+    let q = chars.next().expect("an opening quote");
+    let mut chars = chars.peekable();
     let mut out = String::new();
-    let mut j = i + 1;
-    let mut seg = j;
-    while j < b.len() {
-        if escapes && b[j] == b'\\' && j + 1 < b.len() {
-            out.push_str(&src[seg..j]);
-            let next = src[j + 1..].chars().next().expect("not at the end");
-            out.push(match next {
-                'n' => '\n',
-                't' => '\t',
-                'r' => '\r',
-                '0' => '\0',
-                'Z' => '\x1a',
-                'b' => '\x08',
-                other => other,
+    while let Some(c) = chars.next() {
+        if escapes && c == '\\' {
+            out.push(match chars.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                Some('r') => '\r',
+                Some('0') => '\0',
+                Some('Z') => '\x1a',
+                Some('b') => '\x08',
+                Some(other) => other,
+                None => '\\',
             });
-            j += 1 + next.len_utf8();
-            seg = j;
-            continue;
+        } else if c != q {
+            out.push(c);
+        } else if chars.next_if_eq(&q).is_some() {
+            out.push(q);
+        } else {
+            break;
         }
-        if b[j] == q {
-            out.push_str(&src[seg..j]);
-            if b.get(j + 1) == Some(&q) {
-                out.push(q as char);
-                j += 2;
-                seg = j;
-                continue;
-            }
-            return (out, j + 1);
-        }
-        j += 1;
     }
-    out.push_str(&src[seg..]);
-    (out, b.len())
-}
-
-/// A `$tag$ … $tag$` string at `i`.
-fn dollar(src: &str, i: usize) -> Option<(String, usize)> {
-    let b = src.as_bytes();
-    let mut j = i + 1;
-    while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
-        j += 1;
-    }
-    if b.get(j) != Some(&b'$') || b.get(i + 1).is_some_and(u8::is_ascii_digit) {
-        return None;
-    }
-    let tag = &src[i..=j];
-    let body = j + 1;
-    match src[body..].find(tag) {
-        Some(p) => Some((src[body..body + p].to_owned(), body + p + tag.len())),
-        None => Some((src[body..].to_owned(), src.len())),
-    }
+    out
 }
 
 /// A statement's tokens with what the parser asks of them.
@@ -902,21 +988,24 @@ impl<'a> Stmt<'a> {
         out
     }
 
-    /// Whether token `k` ends a column's type or default: a column keyword outside
-    /// parentheses (counted from `from`).
-    fn depth0_keyword(&self, k: usize, from: usize) -> bool {
-        let depth = (from..k).fold(0i32, |d, j| {
-            if self.punct(j, b'(') {
-                d + 1
-            } else if self.punct(j, b')') {
-                d - 1
-            } else {
-                d
+    /// Where a column's type or default that starts at `from` ends, before `to`: at the first
+    /// column keyword after `from` outside parentheses, or at `to`.
+    fn keyword_end(&self, from: usize, to: usize) -> usize {
+        let mut depth = 0i32;
+        for k in from..to {
+            if k > from && depth <= 0 && self.column_keyword(k) {
+                return k;
             }
-        });
-        if depth > 0 {
-            return false;
+            if self.punct(k, b'(') {
+                depth += 1;
+            } else if self.punct(k, b')') {
+                depth -= 1;
+            }
         }
+        to
+    }
+
+    fn column_keyword(&self, k: usize) -> bool {
         COLUMN_KEYWORDS.iter().any(|w| self.is(k, w))
             || (self.is(k, "CHARACTER") && self.is(k + 1, "SET"))
             || (self.is(k, "ON") && self.is(k + 1, "UPDATE"))
@@ -1304,5 +1393,105 @@ CREATE INDEX ix_lower ON public.flugzeug (lower(sitze));
         assert_eq!(s.problems, []);
         assert_eq!(s.skipped.get("COMMENT ON"), Some(&1));
         assert_eq!(table(&s, "public", "a").columns[0].comment.as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn mysql_matches_column_names_without_case() {
+        let sql = "CREATE TABLE k (id int, PRIMARY KEY (id));\nCREATE TABLE t (Id int, Kunde_Id \
+                   int, Body text, PRIMARY KEY (ID), UNIQUE KEY u (body(10)), KEY ix (KUNDE_id), \
+                   FOREIGN KEY (KUNDE_ID) REFERENCES k (ID));\nALTER TABLE t MODIFY ID int NOT \
+                   NULL AUTO_INCREMENT;";
+        let s = parse(sql.as_bytes(), Dialect::MySql);
+        assert_eq!(s.problems, []);
+        let t = table(&s, "", "t");
+        assert!(t.columns[0].not_null && t.columns[0].auto_increment);
+        assert_eq!(t.primary_key, ["Id"]);
+        assert_eq!(t.uniques, [vec!["Body(10)".to_owned()]]);
+        assert_eq!(t.indexes[0].columns, ["Kunde_Id"]);
+        assert_eq!(t.foreign_keys[0].columns, ["Kunde_Id"]);
+        assert_eq!(t.foreign_keys[0].target_columns, ["id"]);
+    }
+
+    #[test]
+    fn statements_about_partitions_are_skipped() {
+        let sql = "CREATE TABLE public.pay (id int) PARTITION BY RANGE (id);\n\
+                   CREATE TABLE public.p2 PARTITION OF public.pay FOR VALUES FROM (2) TO (3);\n\
+                   ALTER TABLE ONLY public.p2 ADD CONSTRAINT p2_pkey PRIMARY KEY (id);\n\
+                   COMMENT ON TABLE public.p2 IS 'x';\nCOMMENT ON COLUMN public.p2.id IS 'y';";
+        let s = parse(sql.as_bytes(), Dialect::Postgres);
+        assert_eq!(s.problems, []);
+        assert_eq!(s.tables.len(), 1);
+        assert_eq!(table(&s, "public", "pay").comment, None);
+    }
+
+    #[test]
+    fn comments_of_partitions_are_not_the_tables() {
+        // As mysqldump writes a partitioned table.
+        let sql = "CREATE TABLE `a` (\n  `id` int NOT NULL\n) ENGINE=InnoDB DEFAULT \
+                   CHARSET=utf8mb4\n/*!50100 PARTITION BY RANGE (`id`)\n(PARTITION p0 VALUES \
+                   LESS THAN (10) COMMENT = 'old' ENGINE = InnoDB,\n PARTITION p1 VALUES LESS \
+                   THAN MAXVALUE ENGINE = InnoDB) */;\nCREATE TABLE `b` (\n  `id` int NOT NULL\n) \
+                   ENGINE=InnoDB COMMENT='Bs'\n/*!50100 PARTITION BY HASH (`id`)\nPARTITIONS 2 */;\n\
+                   CREATE TABLE `c` (\n  `id` int NOT NULL\n) ENGINE=InnoDB COMMENT='Cs'\n\
+                   /*!50100 PARTITION BY LIST (`id`)\n(PARTITION p0 VALUES IN (1) COMMENT 'p') */;";
+        let s = parse(sql.as_bytes(), Dialect::MySql);
+        let comments: Vec<_> = s.tables.values().map(|t| t.comment.as_deref()).collect();
+        assert_eq!(comments, [None, Some("Bs"), Some("Cs")]);
+    }
+
+    #[test]
+    fn set_default_of_a_reference_is_no_default() {
+        let sql = "CREATE TABLE public.a (b int DEFAULT 0 REFERENCES t (id) ON DELETE SET DEFAULT, \
+                   c int DEFAULT 1 REFERENCES t (id) ON DELETE SET DEFAULT ON UPDATE CASCADE);";
+        let s = parse(sql.as_bytes(), Dialect::Postgres);
+        let a = table(&s, "public", "a");
+        let defaults: Vec<_> = a.columns.iter().map(|c| c.default.as_deref()).collect();
+        assert_eq!(defaults, [Some("0"), Some("1")]);
+        assert_eq!(a.foreign_keys[1].on_delete, Some(ErAction::SetDefault));
+        assert_eq!(a.foreign_keys[1].on_update, Some(ErAction::Cascade));
+    }
+
+    #[test]
+    fn the_name_of_an_index_follows_index() {
+        let sql = "CREATE TABLE t (a int, b int);\nCREATE INDEX ix USING BTREE ON t (a);\n\
+                   CREATE INDEX IF NOT EXISTS iy ON t (b);";
+        let s = parse(sql.as_bytes(), Dialect::MySql);
+        let names: Vec<_> = table(&s, "", "t").indexes.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["ix", "iy"]);
+        let sql = "CREATE TABLE t (a int);\nCREATE INDEX CONCURRENTLY ix ON t (a);\n\
+                   CREATE INDEX ON t (a);";
+        let s = parse(sql.as_bytes(), Dialect::Postgres);
+        let names: Vec<_> =
+            table(&s, "public", "t").indexes.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["ix", ""]);
+    }
+
+    #[test]
+    fn alter_table_modify_and_change_redefine_a_column() {
+        // As phpMyAdmin exports a table: keys and counting by ALTER TABLE.
+        let sql = "CREATE TABLE `t` (\n  `id` int(11) NOT NULL,\n  `name` varchar(20) DEFAULT \
+                   NULL,\n  `x` int(11) NOT NULL\n);\nALTER TABLE `t`\n  ADD PRIMARY KEY (`id`),\n  \
+                   ADD KEY `ix` (`name`);\nALTER TABLE `t`\n  MODIFY `id` int(11) NOT NULL \
+                   AUTO_INCREMENT, AUTO_INCREMENT=5;\nALTER TABLE `t` CHANGE COLUMN `name` `title` \
+                   varchar(40) NOT NULL COMMENT 'T' AFTER `x`, MODIFY `x` bigint FIRST;";
+        let s = parse(sql.as_bytes(), Dialect::MySql);
+        assert_eq!(s.problems, []);
+        assert_eq!(s.skipped.get("ALTER TABLE"), None);
+        let t = table(&s, "", "t");
+        let cols: Vec<_> = t.columns.iter().map(|c| format!("{} {}", c.name, c.datatype)).collect();
+        assert_eq!(cols, ["x bigint", "id int(11)", "title varchar(40)"]);
+        assert!(t.columns[1].auto_increment && t.columns[1].not_null);
+        assert!(t.columns[2].not_null && !t.columns[0].not_null);
+        assert_eq!(t.columns[2].comment.as_deref(), Some("T"));
+        assert_eq!(t.primary_key, ["id"]);
+        assert_eq!(t.indexes[0].columns, ["title"]);
+        let sql = "CREATE TABLE t (id int);\nALTER TABLE t MODIFY nope int;\n\
+                   ALTER TABLE u MODIFY id int;";
+        let kinds: Vec<_> = parse(sql.as_bytes(), Dialect::MySql)
+            .problems
+            .iter()
+            .map(|p| (p.line, p.kind))
+            .collect();
+        assert_eq!(kinds, [(2, ProblemKind::Column), (3, ProblemKind::UnknownTable)]);
     }
 }

@@ -39,7 +39,7 @@ use umlcraft_model::{
 use crate::dialect::Dialect;
 use crate::keywords::{MYSQL_RESERVED, POSTGRES_RESERVED};
 use crate::parse::is_sequence;
-use crate::translate;
+use crate::translate::{self, TypeParts, segments};
 
 /// The type of attributes that have none.
 const DEFAULT_TYPE: &str = "varchar(255)";
@@ -344,12 +344,19 @@ impl Builder<'_> {
     /// translated.
     fn resolve_type(&mut self, table: &str, column: &mut Column, p: &ErAttributeProps) {
         let d = self.dialect;
-        let named =
-            self.domains.iter().position(|x| x.name.eq_ignore_ascii_case(p.datatype.trim()));
+        // An array of a domain has its brackets after the domain's name (`ticket_status[]`).
+        let datatype = p.datatype.trim();
+        let (name, array) = datatype.split_at(datatype.find('[').unwrap_or(datatype.len()));
+        let named = self.domains.iter().position(|x| x.name.eq_ignore_ascii_case(name.trim()));
         if let Some(k) = named {
             if d == Dialect::Postgres {
                 self.domains[k].used = true;
-                column.datatype = qualified(&self.domains[k].name, d);
+                column.datatype = format!("{}{array}", qualified(&self.domains[k].name, d));
+                return;
+            }
+            if !array.is_empty() {
+                // MySQL has no arrays: JSON holds them, as other arrays.
+                column.datatype = "json".to_owned();
                 return;
             }
             let domain = self.domains[k].props.clone();
@@ -480,7 +487,7 @@ impl Builder<'_> {
                         .columns
                         .iter()
                         .find(|c| &c.name == target)
-                        .map(|c| c.datatype.clone());
+                        .map(|c| referencing_type(&c.datatype));
                     let column =
                         self.tables[r.table].columns.iter_mut().find(|c| &c.name == column);
                     if let (Some(datatype), Some(column)) = (datatype, column) {
@@ -635,6 +642,7 @@ impl Builder<'_> {
             let t = &mut self.tables[table];
             let base = if prefix.is_empty() { name } else { format!("{prefix}_{name}") };
             let name = t.free_name(&base);
+            let datatype = referencing_type(&datatype);
             let not_null = not_null || in_key;
             t.columns.push(Column { name: name.clone(), datatype, not_null, ..Column::default() });
             if in_key {
@@ -835,7 +843,8 @@ impl Builder<'_> {
     fn write(mut self, diagram: &str) -> Ddl {
         let domains = self.prepare();
         let mut sql = String::new();
-        let header = diagram.replace('\n', " ");
+        // PostgreSQL ends a comment at `\r` as well as at `\n`.
+        let header = diagram.replace(char::is_control, " ");
         let _ = writeln!(sql, "-- UmlCraft: the ER diagram \"{header}\" for {}", self.dialect);
         self.write_types(&mut sql, &domains);
         self.write_tables(&mut sql);
@@ -1098,7 +1107,8 @@ fn column_name(name: &str, p: &ErAttributeProps) -> String {
 }
 
 /// The type with its length: `varchar` and `50` → `varchar(50)`, `int unsigned` and `10` →
-/// `int(10) unsigned`, as [`crate::map::split_type`] took them apart.
+/// `int(10) unsigned`, `numeric[]` and `8,2` → `numeric(8,2)[]`, as the import took them
+/// apart.
 fn datatype_of(p: &ErAttributeProps) -> String {
     let base = p.datatype.trim();
     let base = if base.is_empty() { DEFAULT_TYPE } else { base };
@@ -1106,15 +1116,24 @@ fn datatype_of(p: &ErAttributeProps) -> String {
     if length.is_empty() || base.contains('(') {
         return base.to_owned();
     }
-    let lower = base.to_ascii_lowercase();
-    let suffix = [" unsigned", " signed", " zerofill", " without time zone", " with time zone"]
-        .into_iter()
-        .filter_map(|s| lower.find(s))
-        .min();
-    match suffix {
-        Some(at) => format!("{}({length}){}", &base[..at], &base[at..]),
-        None => format!("{base}({length})"),
-    }
+    TypeParts::of_attribute(base, length).to_string()
+}
+
+/// The lower-case name of a type without its length and what follows ([`TypeParts::name`]).
+fn base_type(datatype: &str) -> String {
+    TypeParts::parse(datatype).name()
+}
+
+/// The type of a column that references one of `datatype`: the integer of PostgreSQL's
+/// `serial` types, which count by a sequence of their own.
+fn referencing_type(datatype: &str) -> String {
+    let integer = match base_type(datatype).as_str() {
+        "smallserial" | "serial2" => "smallint",
+        "serial" | "serial4" => "integer",
+        "bigserial" | "serial8" => "bigint",
+        _ => return datatype.to_owned(),
+    };
+    integer.to_owned()
 }
 
 fn column(c: &Column, t: &Table, d: Dialect) -> String {
@@ -1156,28 +1175,23 @@ fn column(c: &Column, t: &Table, d: Dialect) -> String {
 /// A condition of a domain for one column: `VALUE` is the column (outside strings).
 fn with_value(check: &str, column: &str) -> String {
     let mut out = String::new();
-    let mut word = String::new();
-    let mut in_string = false;
-    let flush = |word: &mut String, out: &mut String| {
-        if word.eq_ignore_ascii_case("value") {
-            out.push_str(column);
-        } else {
-            out.push_str(word);
-        }
-        word.clear();
-    };
-    for c in check.chars() {
-        if !in_string && (c.is_alphanumeric() || c == '_') {
-            word.push(c);
+    for (string, part) in segments(check) {
+        if string {
+            out.push_str(part);
             continue;
         }
-        flush(&mut word, &mut out);
-        if c == '\'' {
-            in_string = !in_string;
+        let mut rest = part;
+        while !rest.is_empty() {
+            let word = |c: char| c.is_alphanumeric() || c == '_';
+            let start = rest.find(word).unwrap_or(rest.len());
+            out.push_str(&rest[..start]);
+            rest = &rest[start..];
+            let end = rest.find(|c| !word(c)).unwrap_or(rest.len());
+            let w = &rest[..end];
+            out.push_str(if w.eq_ignore_ascii_case("value") { column } else { w });
+            rest = &rest[end..];
         }
-        out.push(c);
     }
-    flush(&mut word, &mut out);
     out
 }
 
@@ -1317,25 +1331,22 @@ pub(crate) fn model_default(sql: &str, datatype: &str) -> String {
     if plain || numeric && is_number(&s) { s } else { sql.to_owned() }
 }
 
-/// The lower-case name of a type without its length and what follows: `varchar(20)` →
-/// `varchar`, `timestamp(3) without time zone` → `timestamp`, `int unsigned` → `int
-/// unsigned`.
-pub(crate) fn base_type(datatype: &str) -> String {
-    let t = datatype.split('(').next().unwrap_or_default();
-    t.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
-}
-
 /// A default and what MySQL's `ON UPDATE` sets the column to, as the model keeps them
 /// together (`CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP`, as MySQL Workbench shows them).
 fn split_on_update(default: &str) -> (&str, Option<&str>) {
     let lower = default.to_ascii_lowercase();
-    let mut in_string = false;
-    for (k, c) in default.char_indices() {
-        if c == '\'' {
-            in_string = !in_string;
+    let mut at = 0;
+    for (string, part) in segments(default) {
+        let from = at;
+        at += part.len();
+        if string {
+            continue;
         }
-        let boundary = k == 0 || default[..k].ends_with(char::is_whitespace);
-        if !in_string && boundary && lower[k..].starts_with("on update") {
+        for (k, _) in lower[from..at].match_indices("on update") {
+            let k = from + k;
+            if k > 0 && !default[..k].ends_with(char::is_whitespace) {
+                continue;
+            }
             let rest = default[k + "on update".len()..].trim();
             let value = default[..k].trim();
             // A string the model keeps without its quotes (`set on update now`) is no
@@ -1806,6 +1817,52 @@ mod tests {
         // MySQL's zero date is a value MariaDB takes.
         let maria = default("'0000-00-00'", "date", Some(Dialect::MySql), Dialect::MariaDb);
         assert_eq!(maria.as_deref(), Some("'0000-00-00'"));
+    }
+
+    #[test]
+    fn foreign_keys_to_a_serial_are_plain_integers() {
+        let mut doc = Document::new(Model::new("m"));
+        let root = doc.model().root();
+        let mut diagram = root;
+        doc.edit("serial", |tx| {
+            let kind = ElementKind::diagram(DiagramKind::EntityRelationship);
+            diagram = tx.create(root, ElementData::new("D", kind))?;
+            let at = (root, diagram);
+            let kunde = entity(tx, at, "kunde", false)?;
+            attribute(tx, kunde, "id", key("serial"))?;
+            let konto = entity(tx, at, "konto", false)?;
+            attribute(tx, konto, "nr", key("BIGSERIAL"))?;
+            let auftrag = entity(tx, at, "auftrag", false)?;
+            attribute(tx, auftrag, "nr", key("int"))?;
+            let ends = [(kunde, Cardinality::ONE_ONE, ""), (auftrag, Cardinality::ZERO_MANY, "")];
+            relate(tx, at, "gibt", false, &ends)?;
+            // A foreign key column of the model takes the type of the key it references.
+            let fk = ErAttributeProps { datatype: "int".into(), ..Default::default() };
+            let fk_column = attribute(tx, auftrag, "konto_nr", fk)?;
+            let ends = [(konto, Cardinality::ONE_ONE, ""), (auftrag, Cardinality::ZERO_MANY, "")];
+            let r = relate(tx, at, "auf", false, &ends)?;
+            tx.update(fk_column, |d| {
+                if let ElementKind::ErAttribute(p) = &mut d.kind {
+                    p.foreign_key = Some(r);
+                }
+            })?;
+            Ok(())
+        })
+        .unwrap();
+        let sql = ddl(doc.model(), diagram, Dialect::Postgres).unwrap().sql;
+        assert!(sql.contains("  kunde_id integer NOT NULL,"), "{sql}");
+        assert!(sql.contains("  konto_nr bigint,"), "{sql}");
+    }
+
+    #[test]
+    fn control_characters_in_the_diagram_name_stay_in_the_header() {
+        let (mut doc, diagram) = shop();
+        doc.edit("name", |tx| tx.update(diagram, |d| d.name = "x\rDROP TABLE t;\x0b".into()))
+            .unwrap();
+        let sql = ddl(doc.model(), diagram, Dialect::Postgres).unwrap().sql;
+        let first = sql.lines().next().unwrap();
+        assert!(first.contains("x DROP TABLE t; "), "{first}");
+        assert!(!sql.contains(['\r', '\x0b']), "{sql}");
     }
 
     #[test]

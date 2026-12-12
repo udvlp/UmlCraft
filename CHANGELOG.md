@@ -100,6 +100,22 @@ today.
   was moved to the top of the project.
 - **`.asta` import**: a flow without a guard keeps brackets in its name, as in `items[]`.
   Before, they were dropped.
+- **SQL import** reads `ALTER TABLE … MODIFY` and `CHANGE`, as phpMyAdmin exports them: a
+  column counted by `AUTO_INCREMENT` there is counted in the diagram too, and a renamed or
+  moved column keeps its keys and indexes.
+- **SQL import from MySQL** matches column names without regard to case, as MySQL does: a
+  key or foreign key written `KUNDE_ID` for the column `Kunde_Id` is found.
+- **SQL import**: a column with `ON DELETE SET DEFAULT` keeps its default, an index created
+  with `USING BTREE` before `ON` keeps its name, a table no longer takes the comment of one of
+  its MySQL partitions, and keys and comments of PostgreSQL partitions (`PARTITION OF`) are
+  no longer reported as statements about unknown tables.
+- **SQL import from PostgreSQL** finds enumerated types and domains whose names are quoted,
+  have a schema in front or are used as arrays (`public."Role"`, `ticket_status[]`, as
+  pg_dump writes them for Prisma projects). The export writes these types again.
+- **SQL export**: an array with a size (`numeric(8,2)[]`) keeps the size before the brackets,
+  foreign keys to a `serial` key are plain integers, a condition drawn for PostgreSQL may end
+  a string with a backslash, and a line break in the diagram's name stays inside the comment
+  at the top.
 
 ## 0.28.3 – 2026-12-09
 

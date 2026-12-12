@@ -31,6 +31,7 @@ use umlcraft_notation::scene::TextMeasure;
 use crate::ddl::model_default;
 use crate::dialect::Dialect;
 use crate::ir::{Column, ForeignKey, Problem, Schema, Table, TableKey};
+use crate::translate::TypeParts;
 
 /// Which attributes the import draws (O6: large schemas get very wide with all of them).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -186,7 +187,7 @@ pub fn map(tx: &mut Tx<'_>, owner: Id, schema: &Schema, options: &Options) -> Re
     let package = tx.create(owner, data)?;
     let kind = ElementKind::diagram(DiagramKind::EntityRelationship);
     let diagram = tx.create(package, ElementData::new(name, kind))?;
-    // Domains and enumerated types, by the ways a column may spell them.
+    // Domains and enumerated types, and their names in the model.
     let mut types = HashMap::new();
     for (key, t) in &schema.types {
         if options.schemas.as_ref().is_some_and(|s| !s.contains(&key.schema)) {
@@ -208,8 +209,7 @@ pub fn map(tx: &mut Tx<'_>, owner: Id, schema: &Schema, options: &Options) -> Re
         let mut data = ElementData::new(key.to_string(), ElementKind::ErDomain(props));
         data.documentation = t.comment.clone().unwrap_or_default();
         tx.create(package, data)?;
-        types.insert(format!("{}.{}", key.schema, key.name), key.to_string());
-        types.insert(key.to_string(), key.to_string());
+        types.insert(key.clone(), key.to_string());
     }
     let mut m = Mapper {
         tx,
@@ -424,28 +424,64 @@ fn strip_suffix(column: &str) -> String {
     column.trim_end_matches('_').to_owned()
 }
 
-/// `numeric(8,2)` → (`numeric`, `8,2`); `int(10) unsigned` → (`int unsigned`, `10`); other
-/// parentheses (`enum('a','b')`) stay in the type.
-pub fn split_type(datatype: &str) -> (String, Option<String>) {
-    let (Some(open), Some(close)) = (datatype.find('('), datatype.find(')')) else {
-        return (datatype.to_owned(), None);
+/// `numeric(8,2)` → (`numeric`, `8,2`); `int(10) unsigned` → (`int unsigned`, `10`);
+/// `numeric(8,2)[]` → (`numeric[]`, `8,2`); other parentheses (`enum('a','b')`) stay in the
+/// type.
+fn split_type(datatype: &str) -> (String, Option<String>) {
+    let parts = TypeParts::parse(datatype);
+    match parts.length() {
+        Some(length) => (parts.words(), Some(length)),
+        None => (datatype.to_owned(), None),
+    }
+}
+
+/// The domain or enumerated type a column's `datatype` may name, as PostgreSQL reads the name
+/// (unquoted parts in lower case, `public` without a schema), and the brackets of an array of
+/// it: `public."Role"[]` → `public.Role` and `[]`.
+fn named_type(datatype: &str) -> Option<(TableKey, String)> {
+    let t = datatype.trim();
+    let name = t.trim_end_matches(|c: char| c == '[' || c == ']' || c.is_whitespace());
+    let brackets = &t[name.len()..];
+    let mut parts = Vec::new();
+    let mut rest = name;
+    loop {
+        let part = if let Some(quoted) = rest.strip_prefix('"') {
+            let mut value = String::new();
+            let mut chars = quoted.char_indices();
+            loop {
+                let (k, c) = chars.next()?;
+                if c != '"' {
+                    value.push(c);
+                } else if quoted[k + 1..].starts_with('"') {
+                    value.push('"');
+                    chars.next();
+                } else {
+                    rest = &quoted[k + 1..];
+                    break value;
+                }
+            }
+        } else {
+            let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'));
+            let (word, after) = rest.split_at(end.unwrap_or(rest.len()));
+            if word.is_empty() {
+                return None;
+            }
+            rest = after;
+            word.to_lowercase()
+        };
+        parts.push(part);
+        match rest.strip_prefix('.') {
+            Some(after) => rest = after,
+            None if rest.is_empty() => break,
+            None => return None,
+        }
+    }
+    let key = match &parts[..] {
+        [name] => TableKey::new("public", name.clone()),
+        [schema, name] => TableKey::new(schema.clone(), name.clone()),
+        _ => return None,
     };
-    if close < open {
-        return (datatype.to_owned(), None);
-    }
-    let inside: String = datatype[open + 1..close].chars().filter(|c| !c.is_whitespace()).collect();
-    let mut parts = inside.split(',');
-    let numbers =
-        parts.next().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-            && parts.clone().count() <= 1
-            && parts.all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    if !numbers {
-        return (datatype.to_owned(), None);
-    }
-    let before = datatype[..open].trim();
-    let after = datatype[close + 1..].trim();
-    let base = if after.is_empty() { before.to_owned() } else { format!("{before} {after}") };
-    (base, Some(inside))
+    Some((key, brackets.chars().filter(|c| !c.is_whitespace()).collect()))
 }
 
 /// The database's name if the dump names it, else the file's without its extension.
@@ -470,8 +506,8 @@ struct Mapper<'a, 'b> {
     attributes: Attributes,
     /// Entities, relationships, attributes made.
     counts: [usize; 3],
-    /// The domains' names by the ways a column's datatype may spell them.
-    types: HashMap<String, String>,
+    /// The names of the domains and enumerated types in the model.
+    types: HashMap<TableKey, String>,
 }
 
 impl Mapper<'_, '_> {
@@ -544,7 +580,9 @@ impl Mapper<'_, '_> {
 
     /// What column `c` of `t` says about itself, as an attribute.
     fn column(&self, t: &Table, c: &Column) -> ErAttributeProps {
-        let datatype = self.types.get(&c.datatype).cloned().unwrap_or_else(|| c.datatype.clone());
+        let domain = named_type(&c.datatype)
+            .and_then(|(key, array)| Some(format!("{}{array}", self.types.get(&key)?)));
+        let datatype = domain.unwrap_or_else(|| c.datatype.clone());
         let mut default_value =
             c.default.as_deref().map(|d| model_default(d, &c.datatype)).unwrap_or_default();
         if let Some(on_update) = &c.on_update {
@@ -700,6 +738,15 @@ mod tests {
         );
         assert_eq!(split_type("enum('a','b')"), ("enum('a','b')".into(), None));
         assert_eq!(split_type("decimal(1,2,3)"), ("decimal(1,2,3)".into(), None));
+        assert_eq!(split_type("numeric(8,2)[]"), ("numeric[]".into(), Some("8,2".into())));
+        let named = |t: &str| named_type(t).map(|(k, a)| format!("{}.{}{a}", k.schema, k.name));
+        assert_eq!(named(r#"public."Role""#).as_deref(), Some("public.Role"));
+        assert_eq!(named("Public.Ticket_Status [ ]").as_deref(), Some("public.ticket_status[]"));
+        assert_eq!(named(r#""a""b"[][]"#).as_deref(), Some(r#"public.a"b[][]"#));
+        assert_eq!(named("integer").as_deref(), Some("public.integer"));
+        assert_eq!(named("numeric(8,2)"), None);
+        assert_eq!(named("a.b.c"), None);
+        assert_eq!(named(r#""open"#), None);
     }
 
     /// Maps `sql` into a new model: the document and what the import gave.

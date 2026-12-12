@@ -6,7 +6,90 @@
 //! Without a source dialect (a diagram drawn by hand) only names the target does not know
 //! are translated; `timestamp` and `real`, which both know but mean something else by, stay.
 
+use std::fmt;
+
 use crate::dialect::Dialect;
+
+/// A type as written, in three parts: `int(10) unsigned` is `int`, `10` and `unsigned`,
+/// `numeric(8,2)[]` is `numeric`, `8,2` and `[]`; a type without parentheses is its base
+/// alone (`text[]`, `int unsigned`). It writes itself back as SQL does.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(crate) struct TypeParts {
+    /// The name before the parentheses.
+    pub base: String,
+    /// What the parentheses hold, trimmed.
+    pub args: Option<String>,
+    /// What follows them: `unsigned`, `without time zone`, an array's `[]`.
+    pub suffix: String,
+}
+
+impl TypeParts {
+    pub fn parse(datatype: &str) -> Self {
+        let t = datatype.trim();
+        let Some(open) = t.find('(') else {
+            return Self { base: t.to_owned(), ..Self::default() };
+        };
+        let close =
+            matching(t, open).or_else(|| t.rfind(')').filter(|&c| c > open)).unwrap_or(t.len());
+        Self {
+            base: t[..open].trim().to_owned(),
+            args: Some(t[open + 1..close].trim().to_owned()),
+            suffix: t.get(close + 1..).unwrap_or_default().trim().to_owned(),
+        }
+    }
+
+    /// A type as the model keeps it, without its length (`int unsigned`, `numeric[]`), and
+    /// the length (`10`, `8,2`).
+    pub fn of_attribute(datatype: &str, length: &str) -> Self {
+        let (datatype, length) = (datatype.trim(), length.trim());
+        let lower = datatype.to_ascii_lowercase();
+        let at =
+            [" unsigned", " signed", " zerofill", " without time zone", " with time zone", "["]
+                .into_iter()
+                .filter_map(|s| lower.find(s))
+                .min()
+                .unwrap_or(datatype.len());
+        Self {
+            base: datatype[..at].trim_end().to_owned(),
+            args: Some(length.to_owned()),
+            suffix: datatype[at..].trim().to_owned(),
+        }
+    }
+
+    /// The lower-case base with single spaces: `varchar(20)` → `varchar`,
+    /// `timestamp(3) without time zone` → `timestamp`, `int unsigned` → `int unsigned`.
+    pub fn name(&self) -> String {
+        self.base.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
+    }
+
+    /// The type without its parentheses: `int unsigned`, `numeric[]`.
+    pub fn words(&self) -> String {
+        Self { args: None, ..self.clone() }.to_string()
+    }
+
+    /// The arguments if they are a length or a precision and scale (`50`, `8,2`), without
+    /// white space.
+    pub fn length(&self) -> Option<String> {
+        let args: String = self.args.as_deref()?.chars().filter(|c| !c.is_whitespace()).collect();
+        let number = |p: &str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+        let parts: Vec<&str> = args.split(',').collect();
+        (parts.len() <= 2 && parts.iter().all(|p| number(p))).then_some(args)
+    }
+}
+
+impl fmt::Display for TypeParts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.base)?;
+        if let Some(args) = &self.args {
+            write!(f, "({args})")?;
+        }
+        match self.suffix.as_str() {
+            "" => Ok(()),
+            s if s.starts_with('[') => f.write_str(s),
+            s => write!(f, " {s}"),
+        }
+    }
+}
 
 /// `datatype` (with its length, as [`crate::ddl`] writes it) for `to`, coming from `from`.
 pub fn datatype(datatype: &str, from: Option<Dialect>, to: Dialect) -> String {
@@ -15,7 +98,10 @@ pub fn datatype(datatype: &str, from: Option<Dialect>, to: Dialect) -> String {
         return t.to_owned();
     }
     let known = from.is_some();
-    let (words, args) = split(t);
+    let parts = TypeParts::parse(t);
+    let words: Vec<String> =
+        parts.words().split_whitespace().map(str::to_ascii_lowercase).collect();
+    let args = parts.args;
     let arg = |base: &str| match &args {
         Some(a) => format!("{base}({a})"),
         None => base.to_owned(),
@@ -111,18 +197,6 @@ pub fn datatype(datatype: &str, from: Option<Dialect>, to: Dialect) -> String {
     out.to_owned()
 }
 
-/// The lower-case words of a type without what its parentheses hold, and that: `int(10)
-/// unsigned` → `[int, unsigned]`, `10`.
-fn split(t: &str) -> (Vec<String>, Option<String>) {
-    let Some(open) = t.find('(') else {
-        return (t.split_whitespace().map(str::to_ascii_lowercase).collect(), None);
-    };
-    let close = t.rfind(')').filter(|&c| c > open).unwrap_or(t.len());
-    let args = t[open + 1..close.min(t.len())].trim().to_owned();
-    let rest = format!("{} {}", &t[..open], t.get(close + 1..).unwrap_or(""));
-    (rest.split_whitespace().map(str::to_ascii_lowercase).collect(), Some(args))
-}
-
 /// The values of MySQL's `enum('a','b')`, if `datatype` is one.
 pub fn enum_values(datatype: &str) -> Option<Vec<String>> {
     let t = datatype.trim();
@@ -200,8 +274,7 @@ pub fn default_expression(
         _ if now && args.is_none_or(|a| a.is_empty() || digits(a)) => {
             // MySQL wants the column's precision, PostgreSQL takes the default's.
             let precision = if to.is_mysql() {
-                let (_, length) = split(datatype);
-                length.filter(|l| digits(l) && l != "0")
+                TypeParts::parse(datatype).args.filter(|l| digits(l) && l != "0")
             } else {
                 args.filter(|a| digits(a)).map(str::to_owned)
             };
@@ -291,76 +364,71 @@ pub fn condition(text: &str, from: Option<Dialect>, to: Dialect) -> Option<Strin
                 _ => s.push(c),
             }
         }
-        Some(if from_mysql { s } else { s.replace("\\'", "''") })
+        Some(s)
     }
 }
 
 /// `text` with each backslash inside its strings doubled, as MySQL writes one.
 fn backslashes_doubled(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut in_string = false;
-    for c in text.chars() {
-        match c {
-            '\'' => in_string = !in_string,
-            '\\' if in_string => out.push('\\'),
-            _ => {}
+    segments(text)
+        .map(|(string, part)| if string { part.replace('\\', r"\\") } else { part.to_owned() })
+        .collect()
+}
+
+/// The parts of `text` outside and inside its strings in order, each with whether it is a
+/// string: `x = 'it''s'` is `x = ` and `'it''s'`. A string has its quotes; one without an end
+/// runs to the end of `text`.
+pub(crate) fn segments(text: &str) -> impl Iterator<Item = (bool, &str)> {
+    let b = text.as_bytes();
+    let quote = move |from: usize| b[from..].iter().position(|&c| c == b'\'').map(|p| from + p);
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        let start = i;
+        if start >= b.len() {
+            return None;
         }
-        out.push(c);
-    }
-    out
+        if b[start] != b'\'' {
+            i = quote(start).unwrap_or(b.len());
+            return Some((false, &text[start..i]));
+        }
+        i = start + 1;
+        while let Some(q) = quote(i) {
+            i = q + 1;
+            if b.get(i) != Some(&b'\'') {
+                return Some((true, &text[start..i]));
+            }
+            i += 1;
+        }
+        i = b.len();
+        Some((true, &text[start..i]))
+    })
 }
 
 /// `text` with `f` applied to each part outside its strings (`'…'`, quotes doubled inside).
 fn outside_strings(text: &str, f: impl Fn(&str) -> String) -> String {
-    let mut out = String::new();
-    let mut part = String::new();
-    let mut in_string = false;
-    for c in text.chars() {
-        if c == '\'' {
-            if in_string {
-                part.push(c);
-                out.push_str(&part);
-                part.clear();
-            } else {
-                out.push_str(&f(&part));
-                part.clear();
-                part.push(c);
-            }
-            in_string = !in_string;
-            continue;
-        }
-        part.push(c);
-    }
-    if in_string {
-        out.push_str(&part);
-    } else {
-        out.push_str(&f(&part));
-    }
-    out
+    segments(text).map(|(string, part)| if string { part.to_owned() } else { f(part) }).collect()
 }
 
 /// Whether a condition holds what MySQL cannot read, outside its strings: a cast (`::`), an
 /// array, a regular expression (`~`), a `$$` string or an `E'…'` string.
 fn foreign_to_mysql(text: &str) -> bool {
-    let mut in_string = false;
-    let mut part = String::new();
-    for c in text.chars() {
-        if c == '\'' {
-            if !in_string {
-                let mut before = part.chars().rev();
-                let e_string = matches!(before.next(), Some('E' | 'e'))
-                    && !before.next().is_some_and(|p| p.is_alphanumeric() || p == '_');
-                if e_string || ["::", "ARRAY[", "~", "$$"].iter().any(|f| part.contains(f)) {
-                    return true;
-                }
+    let mut before = "";
+    for (string, part) in segments(text) {
+        if string {
+            let mut chars = before.chars().rev();
+            let e_string = matches!(chars.next(), Some('E' | 'e'))
+                && !chars.next().is_some_and(|p| p.is_alphanumeric() || p == '_');
+            if e_string {
+                return true;
             }
-            part.clear();
-            in_string = !in_string;
-            continue;
+            before = "";
+        } else if ["::", "ARRAY[", "~", "$$"].iter().any(|f| part.contains(f)) {
+            return true;
+        } else {
+            before = part;
         }
-        part.push(c);
     }
-    !in_string && ["::", "ARRAY[", "~", "$$"].iter().any(|f| part.contains(f))
+    false
 }
 
 /// `x = ANY ((ARRAY['a'::text, 'b'::text])::text[])` → `x IN ('a'::text, 'b'::text)`.
@@ -382,18 +450,24 @@ fn any_array(text: &str) -> String {
 /// The `)` that closes the `(` at byte `open`, outside strings.
 pub(crate) fn matching(s: &str, open: usize) -> Option<usize> {
     let mut depth = 0usize;
-    let mut in_string = false;
-    for (k, c) in s.char_indices().skip_while(|&(k, _)| k < open) {
-        match c {
-            '\'' => in_string = !in_string,
-            '(' if !in_string => depth += 1,
-            ')' if !in_string => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(k);
+    let mut at = 0;
+    for (string, part) in segments(s) {
+        let from = at;
+        at += part.len();
+        if string || at <= open {
+            continue;
+        }
+        for (k, c) in part.char_indices().map(|(k, c)| (from + k, c)).filter(|&(k, _)| k >= open) {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(k);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
     None
@@ -476,6 +550,39 @@ mod tests {
     }
 
     #[test]
+    fn types_come_apart_and_together_again() {
+        let p = TypeParts::parse("timestamp( 3 ) without time zone[]");
+        assert_eq!((p.base.as_str(), p.args.as_deref()), ("timestamp", Some("3")));
+        assert_eq!(p.words(), "timestamp without time zone[]");
+        assert_eq!(p.to_string(), "timestamp(3) without time zone[]");
+        assert_eq!(TypeParts::parse("numeric(8, 2)").length().as_deref(), Some("8,2"));
+        assert_eq!(TypeParts::parse("enum('a)','b')").args.as_deref(), Some("'a)','b'"));
+        assert_eq!(TypeParts::parse("decimal(1,2,3)").length(), None);
+        assert_eq!(TypeParts::parse("Character  Varying(5)").name(), "character varying");
+        let joined = |t: &str, l: &str| TypeParts::of_attribute(t, l).to_string();
+        assert_eq!(joined("numeric[]", "8,2"), "numeric(8,2)[]");
+        assert_eq!(joined("int unsigned zerofill", "10"), "int(10) unsigned zerofill");
+    }
+
+    #[test]
+    fn segments_keep_strings_whole() {
+        let parts: Vec<_> = segments("a = 'it''s' OR b <> '' OR c = 'open").collect();
+        assert_eq!(
+            parts,
+            [
+                (false, "a = "),
+                (true, "'it''s'"),
+                (false, " OR b <> "),
+                (true, "''"),
+                (false, " OR c = "),
+                (true, "'open")
+            ]
+        );
+        assert_eq!(matching("f(')', (x))", 1), Some(10));
+        assert_eq!(matching("f(x", 1), None);
+    }
+
+    #[test]
     fn enum_values_are_read() {
         assert_eq!(enum_values("enum('a','b''c')").unwrap(), ["a", "b'c"]);
         assert_eq!(enum_values("ENUM('x')").unwrap(), ["x"]);
@@ -510,5 +617,9 @@ mod tests {
         assert_eq!(my(r"path <> 'C:\'").as_deref(), Some(r"path <> 'C:\\'"));
         // Drawn: written for the target already.
         assert_eq!(condition(r"p <> 'C:\'", None, Dialect::MySql).as_deref(), Some(r"p <> 'C:\'"));
+        // A backslash is a character in PostgreSQL, also at the end of a string.
+        let drawn = |c: &str| condition(c, None, Dialect::Postgres);
+        assert_eq!(drawn(r"p <> 'C:\'").as_deref(), Some(r"p <> 'C:\'"));
+        assert_eq!(drawn(r"p <> 'C:\' AND q <> 'x'").as_deref(), Some(r"p <> 'C:\' AND q <> 'x'"));
     }
 }

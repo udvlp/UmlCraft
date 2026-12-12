@@ -147,6 +147,19 @@ impl Table {
     pub fn column_mut(&mut self, name: &str) -> Option<&mut Column> {
         self.columns.iter_mut().find(|c| c.name == name)
     }
+
+    /// Where column `name` is: the column spelled so, else with `ignore_case` (MySQL, whose
+    /// column names have no case) one spelled with other case.
+    pub fn column_index(&self, name: &str, ignore_case: bool) -> Option<usize> {
+        let exact = self.columns.iter().position(|c| c.name == name);
+        let other_case = || self.columns.iter().position(|c| same_name(&c.name, name));
+        exact.or_else(|| if ignore_case { other_case() } else { None })
+    }
+}
+
+/// Whether two names are the same without regard to case.
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
+    a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]

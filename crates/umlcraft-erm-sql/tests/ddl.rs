@@ -245,3 +245,71 @@ fn moved_to_the_other_dialect_names_types_and_numbers_stay_apart() {
     let out = ddl(doc.model(), result.diagram, Dialect::MySql).unwrap();
     assert!(out.sql.contains("balance decimal(65,30)"), "{}", out.sql);
 }
+
+/// Writes `sql` (PostgreSQL) for PostgreSQL again: it reads without a problem and gives the
+/// same model.
+fn postgres_again(sql: &str) -> String {
+    let schema = read(sql.as_bytes(), Some(Dialect::Postgres)).unwrap();
+    assert_eq!(schema.problems, []);
+    let (doc, result) = imported(&schema, &Options::default(), false);
+    let out = ddl(doc.model(), result.diagram, Dialect::Postgres).unwrap();
+    assert_eq!(out.left_out, [], "{}", out.sql);
+    let again = read(out.sql.as_bytes(), Some(Dialect::Postgres)).unwrap();
+    assert_eq!(again.problems, [], "{}", out.sql);
+    let (doc2, result2) = imported(&again, &Options::default(), false);
+    assert_eq!(
+        rules(doc2.model(), result2.package),
+        rules(doc.model(), result.package),
+        "{}",
+        out.sql
+    );
+    out.sql
+}
+
+#[test]
+fn arrays_with_a_size_keep_it_before_the_brackets() {
+    let sql = postgres_again(
+        "CREATE TABLE public.price (id integer NOT NULL, prices numeric(8,2)[], \
+         stamps timestamp(3) without time zone[], names character varying(20)[]);",
+    );
+    for line in [
+        "  prices numeric(8,2)[],",
+        "  stamps timestamp(3) without time zone[],",
+        "  names character varying(20)[]",
+    ] {
+        assert!(sql.contains(line), "{line}\n{sql}");
+    }
+}
+
+#[test]
+fn types_named_with_quotes_schemas_or_brackets_are_found() {
+    // As pg_dump writes the schema of a Prisma project.
+    let sql = postgres_again(
+        "CREATE TYPE public.\"Role\" AS ENUM (\n    'USER',\n    'ADMIN'\n);\n\
+         CREATE TYPE public.ticket_status AS ENUM (\n    'open',\n    'closed'\n);\n\
+         CREATE SCHEMA common;\nCREATE DOMAIN common.\"Email\" AS text;\n\
+         CREATE TABLE public.\"User\" (\n    id integer NOT NULL,\n    \
+         role public.\"Role\" DEFAULT 'USER'::public.\"Role\" NOT NULL,\n    \
+         states public.ticket_status[],\n    mail common.\"Email\",\n    \
+         mails common.\"Email\"[]\n);",
+    );
+    for line in [
+        "CREATE TYPE \"Role\" AS ENUM ('USER', 'ADMIN');",
+        "CREATE TYPE ticket_status AS ENUM ('open', 'closed');",
+        "CREATE DOMAIN common.\"Email\" AS text;",
+        "  role \"Role\" NOT NULL DEFAULT 'USER',",
+        "  states ticket_status[],",
+        "  mail common.\"Email\",",
+        "  mails common.\"Email\"[]",
+    ] {
+        assert!(sql.contains(line), "{line}\n{sql}");
+    }
+    // MySQL has no types of its own: an enumeration's values, a domain's type, JSON for an
+    // array.
+    let schema = read(sql.as_bytes(), Some(Dialect::Postgres)).unwrap();
+    let (doc, result) = imported(&schema, &Options::default(), false);
+    let my = ddl(doc.model(), result.diagram, Dialect::MySql).unwrap().sql;
+    for line in ["  role enum('USER','ADMIN') NOT NULL DEFAULT 'USER',", "  states json,"] {
+        assert!(my.contains(line), "{line}\n{my}");
+    }
+}

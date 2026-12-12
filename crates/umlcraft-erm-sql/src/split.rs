@@ -5,6 +5,8 @@
 //! MariaDB's `/*M!100616 …*/`, whose content is code. Strings, quoted names, PostgreSQL's
 //! `$tag$` bodies, `DELIMITER` and the data after `COPY … FROM stdin;` are kept whole.
 
+use std::ops::Range;
+
 use crate::dialect::Dialect;
 
 /// One statement without its delimiter and comments, and the line it starts on (from 1).
@@ -83,55 +85,63 @@ impl Splitter<'_> {
         }
         self.at_line_start = true;
     }
+}
 
-    /// The end (exclusive) of the string or quoted name that starts at `i`.
-    fn quoted_end(&self, i: usize) -> usize {
-        let s = self.s;
-        let q = s[i];
-        // MySQL escapes with backslashes in strings; PostgreSQL only in E'…' strings.
-        let escapes = q != b'`'
-            && (self.mysql
-                || (q == b'\''
-                    && i > 0
-                    && s[i - 1].eq_ignore_ascii_case(&b'e')
-                    && (i < 2 || !is_ident(s[i - 2]))));
-        let mut j = i + 1;
-        while j < s.len() {
-            if escapes && s[j] == b'\\' {
+/// Whether the string or quoted name at `i` of `s` escapes with backslashes: in MySQL every
+/// string does, in PostgreSQL only an `E'…'` string.
+pub(crate) fn backslash_escapes(s: &[u8], i: usize, mysql: bool) -> bool {
+    let q = s[i];
+    q != b'`'
+        && (mysql
+            || (q == b'\''
+                && i > 0
+                && s[i - 1].eq_ignore_ascii_case(&b'e')
+                && (i < 2 || !is_ident(s[i - 2]))))
+}
+
+/// The end (exclusive) of the string or quoted name that starts at `i` of `s`.
+pub(crate) fn quoted_end(s: &[u8], i: usize, mysql: bool) -> usize {
+    let q = s[i];
+    let escapes = backslash_escapes(s, i, mysql);
+    let mut j = i + 1;
+    while j < s.len() {
+        if escapes && s[j] == b'\\' {
+            j += 2;
+            continue;
+        }
+        if s[j] == q {
+            if s.get(j + 1) == Some(&q) {
                 j += 2;
                 continue;
             }
-            if s[j] == q {
-                if s.get(j + 1) == Some(&q) {
-                    j += 2;
-                    continue;
-                }
-                return j + 1;
-            }
+            return j + 1;
+        }
+        j += 1;
+    }
+    s.len()
+}
+
+/// The `$tag$ … $tag$` body that starts at `i` of `s` (PostgreSQL), if one starts there: the
+/// body without its tags, and where the closing tag ends (exclusive).
+pub(crate) fn dollar_quoted(s: &[u8], i: usize) -> Option<(Range<usize>, usize)> {
+    if i > 0 && is_ident(s[i - 1]) {
+        return None;
+    }
+    let mut j = i + 1;
+    if j < s.len() && (s[j].is_ascii_alphabetic() || s[j] == b'_') {
+        while j < s.len() && (s[j].is_ascii_alphanumeric() || s[j] == b'_') {
             j += 1;
         }
-        s.len()
     }
-
-    /// The end (exclusive) of a `$tag$ … $tag$` body that starts at `i`, if one starts there.
-    fn dollar_end(&self, i: usize) -> Option<usize> {
-        let s = self.s;
-        if i > 0 && is_ident(s[i - 1]) {
-            return None;
-        }
-        let mut j = i + 1;
-        if j < s.len() && (s[j].is_ascii_alphabetic() || s[j] == b'_') {
-            while j < s.len() && (s[j].is_ascii_alphanumeric() || s[j] == b'_') {
-                j += 1;
-            }
-        }
-        if s.get(j) != Some(&b'$') {
-            return None;
-        }
-        let tag = &s[i..=j];
-        let body = j + 1;
-        Some(find(&s[body..], tag).map_or(s.len(), |p| body + p + tag.len()))
+    if s.get(j) != Some(&b'$') {
+        return None;
     }
+    let tag = &s[i..=j];
+    let body = j + 1;
+    Some(match find(&s[body..], tag) {
+        Some(p) => (body..body + p, body + p + tag.len()),
+        None => (body..s.len(), s.len()),
+    })
 }
 
 impl Iterator for Splitter<'_> {
@@ -186,8 +196,8 @@ impl Iterator for Splitter<'_> {
                 continue;
             }
             let quoted = match c {
-                b'\'' | b'"' | b'`' => Some(self.quoted_end(i)),
-                b'$' if !self.mysql => self.dollar_end(i),
+                b'\'' | b'"' | b'`' => Some(quoted_end(self.s, i, self.mysql)),
+                b'$' if !self.mysql => dollar_quoted(self.s, i).map(|(_, end)| end),
                 _ => None,
             };
             if let Some(end) = quoted {
