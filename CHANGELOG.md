@@ -5,6 +5,21 @@ today.
 
 ## Unreleased
 
+- **Code to structograms**: a function declared inside a C++ function (`int helper(int);`,
+  `void log();`) no longer shows as an object made there (`helper := int(int)`); it is left
+  out like other declarations without a value.
+- **Code to structograms**: C++ conversion operators (`operator bool()`, `explicit operator
+  int()`) are offered, each under a name of its own (`op_Implicit_bool`, `op_Explicit_int`).
+- **Code to structograms**: functions of a C++ class without a name no longer land in a class
+  with an empty name (`shop::`). A class named by its `typedef` (`typedef struct { … }
+  Point;`) is offered under that name; other unnamed classes are left out, as the class
+  import leaves them out.
+- **Code to structograms**: a comment in an otherwise empty block (`if (x) { /* TODO */ }`,
+  an empty `catch`) is kept on an empty instruction. In Python, comments at the start of a
+  block or function body are kept too.
+- **Structograms**: pasting a structogram that is nested too deeply pastes nothing, instead
+  of its whole file text as one instruction. Text with old Mac line ends (CR only) is pasted
+  as several lines.
 - **Tidy up** no longer hangs when two packages, components or other containers are drawn
   on the same bounds, or when a substate is drawn around its own state. Containers on the
   same bounds count as neighbors and are moved apart; a substate stays in its state, which

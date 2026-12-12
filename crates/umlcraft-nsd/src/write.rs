@@ -49,9 +49,7 @@ fn element(out: &mut String, depth: usize, e: &Element) {
     let tag = e.kind.tag();
     open_tag(out, depth, tag, &e.attrs);
     if e.branches.is_empty() {
-        out.push_str("</");
-        out.push_str(tag);
-        out.push_str(">\n");
+        close_tag(out, 0, tag);
         return;
     }
     out.push('\n');

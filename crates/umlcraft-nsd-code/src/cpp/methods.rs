@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use tree_sitter::Node;
 
 use super::parameter_names;
-use crate::text::{documentation, node_text, one_line};
+use crate::text::{documentation, node_text, squeeze};
 use crate::{MethodRef, SourceLanguage, operator_name};
 
 const CLASSES: [&str; 3] = ["class_specifier", "struct_specifier", "union_specifier"];
@@ -83,12 +83,17 @@ fn declarations<'t>(node: Node<'t>, src: &str, scope: &mut Vec<String>, out: &mu
                 Some(body) => declarations(body, src, scope, out),
                 None => declarations(child, src, scope, out),
             },
-            kind if CLASSES.contains(&kind) => class(child, src, scope, out),
-            "declaration" | "field_declaration" => {
+            kind if CLASSES.contains(&kind) => class(child, None, src, scope, out),
+            "declaration" | "field_declaration" | "type_definition" => {
                 if let Some(t) = child.child_by_field_name("type")
                     && CLASSES.contains(&t.kind())
                 {
-                    class(t, src, scope, out);
+                    // `typedef struct { … } Point;` names the class.
+                    let alias = (child.kind() == "type_definition")
+                        .then(|| child.child_by_field_name("declarator"))
+                        .flatten()
+                        .filter(|d| d.kind() == "type_identifier");
+                    class(t, alias, src, scope, out);
                 }
             }
             "function_definition" => {
@@ -101,19 +106,40 @@ fn declarations<'t>(node: Node<'t>, src: &str, scope: &mut Vec<String>, out: &mu
     }
 }
 
-fn class<'t>(node: Node<'t>, src: &str, scope: &mut Vec<String>, out: &mut Vec<Member<'t>>) {
+/// The functions of a class, named by its name or else by `alias` (a `typedef`'s). A class
+/// without either is left out, as the class import leaves it out.
+fn class<'t>(
+    node: Node<'t>,
+    alias: Option<Node>,
+    src: &str,
+    scope: &mut Vec<String>,
+    out: &mut Vec<Member<'t>>,
+) {
     let Some(body) = node.child_by_field_name("body") else { return };
-    let name = node.child_by_field_name("name").map(|n| scope_name(n, src));
-    scope.push(name.unwrap_or_default());
+    let Some(name) = node.child_by_field_name("name").or(alias) else { return };
+    scope.push(scope_name(name, src));
     declarations(body, src, scope, out);
     scope.pop();
 }
 
 fn function<'t>(node: Node<'t>, src: &str, scope: &[String]) -> Option<Member<'t>> {
     let body = node.child_by_field_name("body")?;
-    let declarator = function_declarator(node.child_by_field_name("declarator")?)?;
-    let named = declarator.child_by_field_name("declarator")?;
-    let parameters = declarator.child_by_field_name("parameters");
+    let declarator = node.child_by_field_name("declarator")?;
+    // A conversion operator (`operator bool() const`, `A::operator int()`) has no function
+    // declarator: the parameters are in the `operator_cast`.
+    let (named, parameters, declarator) = match function_declarator(declarator) {
+        Some(d) => (d.child_by_field_name("declarator")?, d.child_by_field_name("parameters"), d),
+        None => {
+            let cast = Some(last_name(declarator)).filter(|c| c.kind() == "operator_cast")?;
+            // `operator const char*()`: the function declarator is in the pointer's.
+            let mut at = cast.child_by_field_name("declarator")?;
+            while at.kind() != "abstract_function_declarator" {
+                at = at.child_by_field_name("declarator")?;
+            }
+            let parameters = at.child_by_field_name("parameters");
+            (declarator, parameters, cast)
+        }
+    };
     // `shop::Cart::run`: the scopes as written join the enclosing ones.
     let mut path: Vec<String> = scope.to_vec();
     let mut at = named;
@@ -126,7 +152,7 @@ fn function<'t>(node: Node<'t>, src: &str, scope: &[String]) -> Option<Member<'t
             None => break,
         }
     }
-    let written = one_line(node_text(at, src));
+    let written = squeeze(node_text(at, src));
     let names = parameter_names(parameters, src).join(", ");
     let (name, title) = match at.kind() {
         "operator_name" => {
@@ -137,7 +163,18 @@ fn function<'t>(node: Node<'t>, src: &str, scope: &[String]) -> Option<Member<'t
             let operands = parameter_count(parameters, src) + usize::from(member);
             (operator_name(op, operands == 2), format!("operator {op}({names})"))
         }
-        "operator_cast" => ("op_Implicit".to_owned(), format!("{written}({names})")),
+        "operator_cast" => {
+            // The target type as written: `operator const char*()` → `const char*`.
+            let to = parameters.map_or(at.end_byte(), |p| p.start_byte());
+            let target = squeeze(&src[at.start_byte()..to]);
+            let target = target.trim_start_matches("operator").trim();
+            let mut cursor = node.walk();
+            let explicit =
+                node.children(&mut cursor).any(|c| c.kind() == "explicit_function_specifier");
+            let kind = if explicit { "op_Explicit" } else { "op_Implicit" };
+            let name = format!("{kind}_{}", target.replace(' ', "_"));
+            (name, format!("operator {target}({names})"))
+        }
         "destructor_name" => (written.replace(' ', ""), format!("{}()", written.replace(' ', ""))),
         _ => (written.clone(), format!("{written}({names})")),
     };
@@ -150,7 +187,7 @@ fn function<'t>(node: Node<'t>, src: &str, scope: &[String]) -> Option<Member<'t
         reference: MethodRef {
             class: if path.is_empty() { Vec::new() } else { vec![path.join("::")] },
             name,
-            signature: one_line(&src[start..end.max(start)]),
+            signature: squeeze(&src[start..end.max(start)]),
             line: node.start_position().row + 1,
             start: node.start_byte(),
             end: node.end_byte(),
@@ -204,7 +241,7 @@ fn scope_name(node: Node, src: &str) -> String {
     match node.kind() {
         "template_type" => match node.child_by_field_name("name") {
             Some(name) => scope_name(name, src),
-            None => one_line(node_text(node, src)),
+            None => squeeze(node_text(node, src)),
         },
         "qualified_identifier" => {
             let parts = [node.child_by_field_name("scope"), node.child_by_field_name("name")];
@@ -301,6 +338,51 @@ static int main(void) { return 0; }
         let (add, _) = s.diagram(&s.methods()[0], &made).unwrap();
         assert_eq!(add.comment(), ["Adds."]);
         assert_eq!(s.methods()[6].file_name(), "shop.Cart.run.nsd");
+    }
+
+    /// A class without a name adds no empty scope (`shop::`); one a `typedef` names is
+    /// named so, as the class import names it.
+    #[test]
+    fn an_unnamed_class_is_named_by_its_typedef_or_left_out() {
+        let src = r#"
+namespace shop {
+struct { void f() { } } s;
+typedef struct { int g() { return 1; } } Point;
+class Cart { struct { void h() { } } inner; };
+}
+"#;
+        let s = Source::parse(SourceLanguage::Cpp, src);
+        let found: Vec<(String, String)> =
+            s.methods().into_iter().map(|m| (m.class_name(), m.name)).collect();
+        assert_eq!(found, [("shop::Point".to_owned(), "g".to_owned())]);
+    }
+
+    /// Conversion operators are named by their target type, `explicit` ones as such, so
+    /// that two in one class have files of their own.
+    #[test]
+    fn conversion_operators_are_named_by_their_type() {
+        let src = r#"
+struct A {
+    operator bool() const { return true; }
+    explicit operator int() const { return 1; }
+    operator const char*() const { return ""; }
+};
+A::operator long() const { return 2; }
+"#;
+        let s = Source::parse(SourceLanguage::Cpp, src);
+        let names: Vec<String> = s.methods().into_iter().map(|m| m.file_name()).collect();
+        let expected = [
+            "A.op_Implicit_bool.nsd",
+            "A.op_Explicit_int.nsd",
+            "A.op_Implicit_const_char_.nsd",
+            "A.op_Implicit_long.nsd",
+        ];
+        assert_eq!(names, expected);
+        let methods = s.methods();
+        assert_eq!(methods[2].signature, "operator const char*()");
+        let (d, _) = s.diagram(&methods[2], &crate::TEST_MADE).unwrap();
+        assert_eq!(d.text(), ["operator const char*()"]);
+        assert_eq!(d.children.elements[0].text(), ["return \"\""]);
     }
 
     #[test]

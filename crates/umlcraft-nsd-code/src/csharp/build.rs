@@ -6,9 +6,12 @@ use umlcraft_nsd::{Diagram, Element, ElementKind};
 
 use super::methods::{Body, Member};
 use super::{CSharp, declaration, declarator_value};
-use crate::core::{Builder, Catch, Grammar, Group, Sink, append_comment, assigned_switch};
+use crate::core::{
+    Builder, Catch, Grammar, Group, Sink, append_comment, assigned_switch, last_named,
+    returned_switch,
+};
 use crate::pseudo;
-use crate::text::{condition, lines, node_text, one_line};
+use crate::text::{condition, lines, node_text, squeeze};
 use crate::{Made, NoteKind, Report, Unbuilt};
 
 pub fn diagram(member: &Member, src: &str, made: &Made) -> Result<(Diagram, Report), Unbuilt> {
@@ -71,19 +74,16 @@ impl Grammar for CSharp {
                 b.for_loop(node, counting, out);
             }
             "foreach_statement" => {
-                let name = node.child_by_field_name("left").map(|n| one_line(node_text(n, src)));
+                let name = node.child_by_field_name("left").map(|n| squeeze(node_text(n, src)));
                 let value = node.child_by_field_name("right");
                 out.push(b.traversal(node, &name.unwrap_or_default(), value));
             }
             "while_statement" => out.push(b.while_statement(node)),
             "do_statement" => out.push(b.do_statement(node)),
-            "return_statement"
-                if node.named_child(0).is_some_and(|v| v.kind() == "switch_expression") =>
-            {
-                let switch = node.named_child(0).expect("checked above");
-                out.extend(b.switch_expression(switch, Some(Sink::Return)));
-            }
-            "return_statement" => out.push(b.returned(node)),
+            "return_statement" => match returned_switch(node) {
+                Some(switch) => out.extend(b.switch_expression(switch, Some(Sink::Return))),
+                None => out.push(b.returned(node)),
+            },
             "throw_statement" | "break_statement" => out.push(b.jump(node)),
             "continue_statement" => out.push(b.continued(node)),
             "goto_statement" => {
@@ -112,7 +112,7 @@ impl Grammar for CSharp {
                 let mut cursor = node.walk();
                 let declared =
                     node.named_children(&mut cursor).find(|c| c.kind() == "variable_declaration");
-                let head = declared.map(|d| one_line(node_text(d, src))).unwrap_or_default();
+                let head = declared.map(|d| squeeze(node_text(d, src))).unwrap_or_default();
                 b.framed(format!("fixed ({head})"), last_named(node), out);
             }
             "checked_statement" | "unsafe_statement" => {
@@ -125,40 +125,18 @@ impl Grammar for CSharp {
         }
     }
 
-    /// A declaration or expression without its statement: one instruction per assignment
-    /// (`x := 1`, none for `int x;`), other expressions as written.
-    fn simple(b: &Builder<'_, Self>, node: Node) -> Vec<Element> {
-        let texts = match node.kind() {
-            "variable_declaration" => declaration(node, b.src),
-            _ => vec![pseudo::assignment(node, b.src).unwrap_or_else(|| lines(node, b.src))],
-        };
-        texts.iter().map(|text| b.element(ElementKind::Instruction, text)).collect()
+    /// A declaration's assignments (`x := 1`, none for `int x;`).
+    fn declared(node: Node, src: &str) -> Option<Vec<Vec<String>>> {
+        (node.kind() == "variable_declaration").then(|| declaration(node, src))
     }
 }
 
 /// The variable a for loop counts and its start: `int i = 0` or `i = 0` as its only
 /// initialization.
 fn counted<'t>(node: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
-    let mut cursor = node.walk();
-    let inits: Vec<Node> =
-        node.children_by_field_name("initializer", &mut cursor).filter(|n| n.is_named()).collect();
-    match inits.as_slice() {
-        [init] if init.kind() == "variable_declaration" => {
-            let mut cursor = init.walk();
-            let declarators: Vec<Node> = init
-                .named_children(&mut cursor)
-                .filter(|d| d.kind() == "variable_declarator")
-                .collect();
-            let [d] = declarators.as_slice() else { return None };
-            Some((d.child_by_field_name("name")?, declarator_value(*d)?))
-        }
-        [init] if init.kind() == "assignment_expression" => pseudo::counted_assignment(*init, src),
-        _ => None,
-    }
-}
-
-fn last_named(node: Node) -> Option<Node> {
-    node.named_child(node.named_child_count().checked_sub(1)?.try_into().ok()?)
+    pseudo::counted(node, src, "variable_declaration", |d| {
+        Some((d.child_by_field_name("name")?, declarator_value(d)?))
+    })
 }
 
 impl Builder<'_, CSharp> {
@@ -192,9 +170,7 @@ impl Builder<'_, CSharp> {
                     }
                     _ => false,
                 });
-                if own {
-                    return vec![self.element(ElementKind::Call, &lines(expr, src))];
-                }
+                return vec![self.call(expr, own)];
             }
             "assignment_expression" => {
                 if let Some((sink, switch)) = assigned_switch(expr, src) {
@@ -298,7 +274,7 @@ impl Builder<'_, CSharp> {
             let mut arm_cursor = child.walk();
             let arrow = child.children(&mut arm_cursor).find(|c| c.kind() == "=>");
             let Some(arrow) = arrow else { continue };
-            let label = one_line(&src[child.start_byte()..arrow.start_byte()]);
+            let label = squeeze(&src[child.start_byte()..arrow.start_byte()]);
             let Some(value) = last_named(child).filter(|v| v.start_byte() > arrow.start_byte())
             else {
                 continue;
@@ -317,38 +293,26 @@ impl Builder<'_, CSharp> {
 
     fn try_statement(&mut self, node: Node) -> Element {
         let src = self.src;
-        let mut catches = Vec::new();
-        let mut finally = None;
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "catch_clause" => {
-                    let mut c = child.walk();
-                    let parts: Vec<Node> = child.named_children(&mut c).collect();
-                    let declared = parts.iter().find(|p| p.kind() == "catch_declaration");
-                    let filter = parts.iter().find(|p| p.kind() == "catch_filter_clause");
-                    let name = declared
-                        .and_then(|d| d.child_by_field_name("name"))
-                        .map(|n| node_text(n, src).to_owned());
-                    let type_text = declared
-                        .and_then(|d| d.child_by_field_name("type"))
-                        .map(|t| one_line(node_text(t, src)));
-                    let filter =
-                        filter.and_then(|f| f.named_child(0)).map(|e| condition(e, src).join(" "));
-                    catches.push(Catch {
-                        name: name.unwrap_or_default(),
-                        // `catch { … }` catches every exception.
-                        types: vec![type_text.unwrap_or_else(|| "Exception".to_owned())],
-                        filter,
-                        body: child.child_by_field_name("body"),
-                    });
-                }
-                "finally_clause" => finally = Some(child),
-                _ => {}
+        let tried = self.body(node).elements;
+        self.try_from(node, tried, &["catch_clause"], |clause| {
+            let mut c = clause.walk();
+            let parts: Vec<Node> = clause.named_children(&mut c).collect();
+            let declared = parts.iter().find(|p| p.kind() == "catch_declaration");
+            let filter = parts.iter().find(|p| p.kind() == "catch_filter_clause");
+            let name = declared
+                .and_then(|d| d.child_by_field_name("name"))
+                .map(|n| node_text(n, src).to_owned());
+            let type_text = declared
+                .and_then(|d| d.child_by_field_name("type"))
+                .map(|t| squeeze(node_text(t, src)));
+            Catch {
+                name: name.unwrap_or_default(),
+                // `catch { … }` catches every exception.
+                types: vec![type_text.unwrap_or_else(|| "Exception".to_owned())],
+                filter: filter.and_then(|f| f.named_child(0)).map(|e| condition(e, src).join(" ")),
+                body: clause.child_by_field_name("body"),
             }
-        }
-        let tried = node.child_by_field_name("body").map(|b| self.block(b)).unwrap_or_default();
-        self.try_element(tried, catches, finally)
+        })
     }
 }
 
@@ -364,7 +328,7 @@ fn section_group<'t>(section: Node<'t>, src: &str) -> Group<'t> {
             "case" => label_start = Some(child.end_byte()),
             ":" if label_start.is_some() => {
                 let start = label_start.take().expect("checked above");
-                labels.push(one_line(&src[start..child.start_byte()]));
+                labels.push(squeeze(&src[start..child.start_byte()]));
             }
             "default" => default = true,
             _ if child.is_named() && label_start.is_none() => statements.push(child),

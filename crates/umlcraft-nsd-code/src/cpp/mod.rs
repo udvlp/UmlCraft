@@ -7,7 +7,7 @@ mod methods;
 use tree_sitter::Node;
 
 use crate::pseudo::assign;
-use crate::text::{declared_name, lines_at, node_text, one_line};
+use crate::text::{declared_name, lines_at, node_text, squeeze};
 
 pub use build::diagram;
 pub use methods::{function_names, members, methods};
@@ -42,7 +42,7 @@ fn parameter_names(parameters: Option<Node>, src: &str) -> Vec<String> {
 pub fn declaration(node: Node, src: &str) -> Vec<Vec<String>> {
     let column = node.start_position().column;
     let type_node = node.child_by_field_name("type");
-    let type_text = type_node.map(|t| one_line(node_text(t, src))).unwrap_or_default();
+    let type_text = type_node.map(|t| squeeze(node_text(t, src))).unwrap_or_default();
     // A value of a built-in type is just its value.
     let built_in = type_node.is_some_and(|t| {
         matches!(t.kind(), "primitive_type" | "sized_type_specifier" | "placeholder_type_specifier")
@@ -71,29 +71,41 @@ pub fn declaration(node: Node, src: &str) -> Vec<Vec<String>> {
                             .collect();
                         match items.as_slice() {
                             [one] if plain => lines_at(*one, src, column),
-                            _ => vec![format!("{type_text}{}", one_line(node_text(value, src)))],
+                            _ => vec![format!("{type_text}{}", squeeze(node_text(value, src)))],
                         }
                     }
                     _ => lines_at(value, src, column),
                 };
                 Some(assign(name, value))
             }
-            // `Foo f(x, y);` reads as a function; in a body it makes an object.
+            // `Foo f(x, y);` reads as a function; in a body it makes an object. Where a
+            // parameter can only be a type (`int helper(int);`, `void log();`, `T t(const U&)`)
+            // it declares a function, which makes nothing.
             "function_declarator" => {
                 let name = node_text(declared_name(d.child_by_field_name("declarator")?)?, src);
                 let parameters = d.child_by_field_name("parameters")?;
                 let mut c = parameters.walk();
-                let objects = parameters
-                    .named_children(&mut c)
-                    .all(|p| p.child_by_field_name("declarator").is_none());
+                let arguments: Vec<Node> = parameters.named_children(&mut c).collect();
+                let objects = !arguments.is_empty() && arguments.iter().all(|&p| may_be_value(p));
                 objects.then(|| {
                     assign(
                         name,
-                        vec![format!("{type_text}{}", one_line(node_text(parameters, src)))],
+                        vec![format!("{type_text}{}", squeeze(node_text(parameters, src)))],
                     )
                 })
             }
             _ => None,
         })
         .collect()
+}
+
+/// Whether a parameter of a declared function may be a value passed to a constructor: a lone
+/// name (`x`, `a::b`), which the parser reads as a type; not a built-in or template type, nor
+/// one with a name, a qualifier or a pointer.
+fn may_be_value(parameter: Node) -> bool {
+    let mut cursor = parameter.walk();
+    let parts: Vec<Node> = parameter.named_children(&mut cursor).collect();
+    let lone_name = |p: &Node| matches!(p.kind(), "type_identifier" | "qualified_identifier");
+    parameter.kind() == "parameter_declaration"
+        && matches!(parts.as_slice(), [one] if lone_name(one))
 }

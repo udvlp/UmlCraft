@@ -7,7 +7,7 @@
 use tree_sitter::Node;
 use umlcraft_nsd::Keywords;
 
-use crate::text::{lines_at, node_text, one_line};
+use crate::text::{lines_at, node_text, squeeze};
 
 /// A condition as a question: `a > 0` → `a > 0?`.
 pub fn question(mut text: Vec<String>) -> Vec<String> {
@@ -78,7 +78,7 @@ pub fn assignment(expr: Node, src: &str) -> Option<Vec<String>> {
         "update_expression" | "postfix_unary_expression" | "prefix_unary_expression" => {
             let operand = expr.named_child(0)?;
             let op = increment(expr, src)?;
-            let name = one_line(node_text(operand, src));
+            let name = squeeze(node_text(operand, src));
             Some(vec![format!("{name} := {name} {} 1", if op > 0 { "+" } else { "-" })])
         }
         _ => None,
@@ -113,28 +113,69 @@ pub fn counting(
         return None;
     }
 
-    let mut cursor = node.walk();
-    let updates: Vec<Node> =
-        node.children_by_field_name("update", &mut cursor).filter(|n| n.is_named()).collect();
+    let (_, updates) = for_parts(node);
     let [update] = updates.as_slice() else { return None };
     let step = step(*update, var, src)?;
 
     let end = match (op, step > 0) {
         ("<", true) => offset(bound, src, -1),
         (">", false) => offset(bound, src, 1),
-        ("<=", true) | (">=", false) => one_line(node_text(bound, src)),
+        ("<=", true) | (">=", false) => squeeze(node_text(bound, src)),
         _ => return None,
     };
-    let start = one_line(node_text(start, src));
+    let start = squeeze(node_text(start, src));
     Some(counter(keywords, var, &start, &end, step))
 }
 
-/// The variable and start of a for loop's initialization `i = 0` (Java's, C#'s and C++'s
-/// `assignment_expression`), the counting loop's other form beside a declaration.
-pub fn counted_assignment<'t>(init: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
-    let op = node_text(init.child_by_field_name("operator")?, src);
-    let left = init.child_by_field_name("left")?;
-    (op == "=" && left.kind() == "identifier").then_some((left, init.child_by_field_name("right")?))
+/// A for loop's initializations and updates (`init` in Java, `initializer` in C# and C++),
+/// without the commas between them.
+pub fn for_parts(node: Node) -> (Vec<Node>, Vec<Node>) {
+    let mut cursor = node.walk();
+    let inits = ["init", "initializer"]
+        .iter()
+        .flat_map(|field| node.children_by_field_name(field, &mut cursor).collect::<Vec<_>>())
+        .filter(|n| n.is_named())
+        .collect();
+    let mut cursor = node.walk();
+    let updates =
+        node.children_by_field_name("update", &mut cursor).filter(|n| n.is_named()).collect();
+    (inits, updates)
+}
+
+/// The variable a for loop counts and its start, for [`counting`]: of `i = 0` or of a
+/// declaration of one variable (`int i = 0`, a node of the `declaration` kind) as its only
+/// initialization. `variable` gives the name and the value of the declaration's declarator.
+pub fn counted<'t>(
+    node: Node<'t>,
+    src: &str,
+    declaration: &str,
+    variable: impl FnOnce(Node<'t>) -> Option<(Node<'t>, Node<'t>)>,
+) -> Option<(Node<'t>, Node<'t>)> {
+    let (inits, _) = for_parts(node);
+    let [init] = inits.as_slice() else { return None };
+    if init.kind() == "assignment_expression" {
+        let op = node_text(init.child_by_field_name("operator")?, src);
+        let left = init.child_by_field_name("left")?;
+        return (op == "=" && left.kind() == "identifier")
+            .then_some((left, init.child_by_field_name("right")?));
+    }
+    if init.kind() != declaration {
+        return None;
+    }
+    // Java and C++ name the declarators by a field, C# by their kind.
+    let mut cursor = init.walk();
+    let declarators: Vec<Node> = init
+        .named_children(&mut cursor)
+        .enumerate()
+        .filter(|(i, d)| {
+            d.kind() == "variable_declarator"
+                || u32::try_from(*i).ok().and_then(|i| init.field_name_for_named_child(i))
+                    == Some("declarator")
+        })
+        .map(|(_, d)| d)
+        .collect();
+    let [declarator] = declarators.as_slice() else { return None };
+    variable(*declarator)
 }
 
 /// Whether an expression holds a number with a fraction (`2.5`, `1e3`, `0.5f`).
@@ -212,7 +253,7 @@ pub fn offset(bound: Node, src: &str, by: i64) -> String {
     }
     // As the left operand of `-`/`+`, a sum needs no parentheses.
     let text = operand(bound, src, 0, precedence("+") - 1).join(" ");
-    let text = one_line(&text);
+    let text = squeeze(&text);
     if by < 0 { format!("{text} - {}", -by) } else { format!("{text} + {by}") }
 }
 

@@ -8,7 +8,7 @@ use tree_sitter::Node;
 use umlcraft_reverse::comment;
 
 use crate::MethodRef;
-use crate::text::{node_text, one_line, split_lines};
+use crate::text::{node_text, split_lines, squeeze};
 
 /// Statements of the module that are no part of `__main__`.
 const DECLARATIONS: [&str; 6] = [
@@ -71,7 +71,7 @@ fn definitions<'t>(body: Node<'t>, src: &str, class: &mut Vec<String>, out: &mut
                 let names: Vec<String> = child
                     .named_children(&mut c)
                     .filter(|n| n.kind() == "decorator")
-                    .map(|n| one_line(node_text(n, src)))
+                    .map(|n| squeeze(node_text(n, src)))
                     .collect();
                 (d, names)
             }
@@ -110,7 +110,9 @@ fn function<'t>(
     if skip_first && !names.is_empty() {
         names.remove(0);
     }
-    let (doc, statements) = docstring(body, src);
+    let (doc, mut statements) = docstring(body, src);
+    // The parser puts comments that open the body before it.
+    statements.splice(0..0, crate::core::comments_before(body, &["comment"]));
     let end = node
         .child_by_field_name("return_type")
         .or(node.child_by_field_name("parameters"))
@@ -120,7 +122,7 @@ fn function<'t>(
         reference: MethodRef {
             class: class.to_vec(),
             name: name.clone(),
-            signature: one_line(&src[start..end]),
+            signature: squeeze(&src[start..end]),
             line: node.start_position().row + 1,
             start: node.start_byte(),
             end: node.end_byte(),

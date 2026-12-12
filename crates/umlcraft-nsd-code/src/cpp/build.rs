@@ -8,9 +8,9 @@ use umlcraft_nsd::{Diagram, Element, ElementKind};
 
 use super::methods::Member;
 use super::{Cpp, declaration};
-use crate::core::{Builder, Catch, Grammar, Group};
+use crate::core::{Builder, Catch, Grammar, Group, simple_texts};
 use crate::pseudo;
-use crate::text::{condition, declared_name, lines, node_text, one_line};
+use crate::text::{condition, declared_name, lines, node_text, squeeze};
 use crate::{Made, NoteKind, Report, Unbuilt};
 
 /// The diagram of `member`; `own` are the names of the functions the file declares
@@ -97,7 +97,7 @@ impl Grammar for Cpp {
                 let name = node
                     .child_by_field_name("declarator")
                     .and_then(declared_name)
-                    .map(|n| one_line(node_text(n, src)))
+                    .map(|n| squeeze(node_text(n, src)))
                     .unwrap_or_default();
                 out.push(b.traversal(node, &name, node.child_by_field_name("right")));
             }
@@ -132,52 +132,41 @@ impl Grammar for Cpp {
 
     /// A declaration or expression without its statement: one instruction per assignment
     /// (`x := 1`, none for `int x;`), other expressions as written.
-    fn simple(b: &Builder<'_, Self>, node: Node) -> Vec<Element> {
-        // `i++, j--` (in a for loop's update): each part on its own; `a, b, c` nests as
-        // `a, (b, c)`.
-        if node.kind() == "comma_expression" {
-            let mut parts = Vec::new();
-            let mut open = vec![node];
-            while let Some(n) = open.pop() {
-                if n.kind() == "comma_expression" {
-                    let mut cursor = n.walk();
-                    let children: Vec<Node> = n.named_children(&mut cursor).collect();
-                    open.extend(children.into_iter().rev());
-                } else {
-                    parts.push(n);
+    /// A declaration's assignments; of `i++, j--` (in a for loop's update) each part on its
+    /// own (`a, b, c` nests as `a, (b, c)`).
+    fn declared(node: Node, src: &str) -> Option<Vec<Vec<String>>> {
+        match node.kind() {
+            "declaration" => Some(declaration(node, src)),
+            "comma_expression" => {
+                let mut parts = Vec::new();
+                let mut open = vec![node];
+                while let Some(n) = open.pop() {
+                    if n.kind() == "comma_expression" {
+                        let mut cursor = n.walk();
+                        let children: Vec<Node> = n.named_children(&mut cursor).collect();
+                        open.extend(children.into_iter().rev());
+                    } else {
+                        parts.extend(simple_texts::<Cpp>(n, src));
+                    }
                 }
+                Some(parts)
             }
-            return parts.into_iter().flat_map(|p| Self::simple(b, p)).collect();
+            _ => None,
         }
-        let texts = match node.kind() {
-            "declaration" => declaration(node, b.src),
-            _ => vec![pseudo::assignment(node, b.src).unwrap_or_else(|| lines(node, b.src))],
-        };
-        texts.iter().map(|text| b.element(ElementKind::Instruction, text)).collect()
     }
 }
 
 /// The variable a for loop counts and its start: `int i = 0` or `i = 0` as its only
 /// initialization.
 fn counted<'t>(node: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
-    let init = node.child_by_field_name("initializer")?;
-    match init.kind() {
-        "declaration" => {
-            let mut cursor = init.walk();
-            let declarators: Vec<Node> =
-                init.children_by_field_name("declarator", &mut cursor).collect();
-            let [d] = declarators.as_slice() else { return None };
-            if d.kind() != "init_declarator" {
-                return None;
-            }
-            let name = d.child_by_field_name("declarator")?;
-            let value = d.child_by_field_name("value")?;
-            (name.kind() == "identifier" && !value.kind().ends_with("_list"))
-                .then_some((name, value))
+    pseudo::counted(node, src, "declaration", |d| {
+        if d.kind() != "init_declarator" {
+            return None;
         }
-        "assignment_expression" => pseudo::counted_assignment(init, src),
-        _ => None,
-    }
+        let name = d.child_by_field_name("declarator")?;
+        let value = d.child_by_field_name("value")?;
+        (name.kind() == "identifier" && !value.kind().ends_with("_list")).then_some((name, value))
+    })
 }
 
 impl Builder<'_, Cpp> {
@@ -217,8 +206,7 @@ impl Builder<'_, Cpp> {
                 }
                 _ => false,
             });
-            let kind = if own { ElementKind::Call } else { ElementKind::Instruction };
-            return vec![self.element(kind, &lines(expr, src))];
+            return vec![self.call(expr, own)];
         }
         Cpp::simple(self, expr)
     }
@@ -241,7 +229,7 @@ impl Builder<'_, Cpp> {
                     case.named_children(&mut c).filter(|s| Some(*s) != value).collect();
                 groups.push(Group {
                     node: case,
-                    labels: value.map(|v| one_line(node_text(v, src))).into_iter().collect(),
+                    labels: value.map(|v| squeeze(node_text(v, src))).into_iter().collect(),
                     default: value.is_none(),
                     rule: false,
                     statements,
@@ -253,10 +241,8 @@ impl Builder<'_, Cpp> {
 
     fn try_statement(&mut self, node: Node) -> Element {
         let src = self.src;
-        let tried = node.child_by_field_name("body").map(|b| self.block(b)).unwrap_or_default();
-        let mut catches = Vec::new();
-        let mut cursor = node.walk();
-        for clause in node.named_children(&mut cursor).filter(|c| c.kind() == "catch_clause") {
+        let tried = self.body(node).elements;
+        self.try_from(node, tried, &["catch_clause"], |clause| {
             let parameters = clause.child_by_field_name("parameters");
             let parameter = parameters.and_then(|p| {
                 let mut c = p.walk();
@@ -265,20 +251,19 @@ impl Builder<'_, Cpp> {
             let (types, name) = match parameter {
                 // `const std::exception& e`: the type without `const` and `&`.
                 Some(p) => (
-                    p.child_by_field_name("type").map(|t| one_line(node_text(t, src))),
+                    p.child_by_field_name("type").map(|t| squeeze(node_text(t, src))),
                     p.child_by_field_name("declarator")
                         .and_then(declared_name)
                         .map(|n| node_text(n, src).to_owned()),
                 ),
                 None => (Some("...".to_owned()), None),
             };
-            catches.push(Catch {
+            Catch {
                 name: name.unwrap_or_default(),
                 types: types.into_iter().collect(),
                 filter: None,
                 body: clause.child_by_field_name("body"),
-            });
-        }
-        self.try_element(tried, catches, None)
+            }
+        })
     }
 }

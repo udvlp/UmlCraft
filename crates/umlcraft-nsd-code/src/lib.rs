@@ -297,42 +297,54 @@ impl Source {
                     java::diagram(java::find(root, text, m).ok_or(Unbuilt::NotFound)?, text, made)
                 })
                 .collect(),
-            SourceLanguage::CSharp => {
-                let members = csharp::members(root, text);
-                each_member(
-                    methods,
-                    &members,
-                    |m| &m.reference,
-                    |member| {
-                        let (d, report) = csharp::diagram(member, text, made)?;
-                        Ok((d, self.with_left_out(report, &member.reference)))
-                    },
-                )
-            }
+            SourceLanguage::CSharp => self.each_member(
+                methods,
+                &csharp::members(root, text),
+                |m| &m.reference,
+                |m| csharp::diagram(m, text, made),
+            ),
             SourceLanguage::Python => {
-                let members = python::members(root, text);
                 let own = python::function_names(root, text);
-                each_member(
+                self.each_member(
                     methods,
-                    &members,
+                    &python::members(root, text),
                     |m| &m.reference,
-                    |member| python::diagram(member, &own, text, made),
+                    |m| python::diagram(m, &own, text, made),
                 )
             }
             SourceLanguage::Cpp => {
-                let members = cpp::members(root, text);
                 let own = cpp::function_names(root, text);
-                each_member(
+                self.each_member(
                     methods,
-                    &members,
+                    &cpp::members(root, text),
                     |m| &m.reference,
-                    |member| {
-                        let (d, report) = cpp::diagram(member, &own, text, made)?;
-                        Ok((d, self.with_left_out(report, &member.reference)))
-                    },
+                    |m| cpp::diagram(m, &own, text, made),
                 )
             }
         }
+    }
+
+    /// The diagram `build` makes of each of `methods`, found among `members` again by where
+    /// it starts and its name (`reference` gives a member's), with the conditional code left
+    /// out in it named first in its report.
+    fn each_member<M>(
+        &self,
+        methods: &[MethodRef],
+        members: &[M],
+        reference: impl Fn(&M) -> &MethodRef,
+        build: impl Fn(&M) -> Result<(Diagram, Report), Unbuilt>,
+    ) -> Vec<Result<(Diagram, Report), Unbuilt>> {
+        let found: HashMap<(usize, &str), &M> =
+            members.iter().map(|m| ((reference(m).start, reference(m).name.as_str()), m)).collect();
+        methods
+            .iter()
+            .map(|m| {
+                let member =
+                    found.get(&(m.start, m.name.as_str())).copied().ok_or(Unbuilt::NotFound)?;
+                let (d, report) = build(member)?;
+                Ok((d, self.with_left_out(report, reference(member))))
+            })
+            .collect()
     }
 
     /// `report` with a note first on the first branch of a conditional in `method` that was
@@ -346,22 +358,6 @@ impl Source {
         }
         report
     }
-}
-
-/// The diagram `build` makes of each of `methods`, found among `members` again by where it
-/// starts and its name (`reference` gives a member's).
-fn each_member<M>(
-    methods: &[MethodRef],
-    members: &[M],
-    reference: impl Fn(&M) -> &MethodRef,
-    build: impl Fn(&M) -> Result<(Diagram, Report), Unbuilt>,
-) -> Vec<Result<(Diagram, Report), Unbuilt>> {
-    let found: HashMap<(usize, &str), &M> =
-        members.iter().map(|m| ((reference(m).start, reference(m).name.as_str()), m)).collect();
-    methods
-        .iter()
-        .map(|m| build(found.get(&(m.start, m.name.as_str())).copied().ok_or(Unbuilt::NotFound)?))
-        .collect()
 }
 
 /// Who makes the diagrams of unit tests.

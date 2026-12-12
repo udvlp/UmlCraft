@@ -5,7 +5,7 @@
 use tree_sitter::Node;
 
 use super::parameter_names;
-use crate::text::{documentation, node_text, one_line};
+use crate::text::{documentation, node_text, squeeze};
 use crate::{MethodRef, SourceLanguage, operator_name};
 
 const TYPES: [&str; 4] =
@@ -109,7 +109,7 @@ fn declarations<'t>(node: Node<'t>, src: &str, class: &mut Vec<String>, out: &mu
     }
 }
 
-fn type_members<'t>(body: Node<'t>, src: &str, class: &[String], out: &mut Vec<Member<'t>>) {
+fn type_members<'t>(body: Node<'t>, src: &str, class: &mut Vec<String>, out: &mut Vec<Member<'t>>) {
     let mut cursor = body.walk();
     for member in body.named_children(&mut cursor) {
         match member.kind() {
@@ -128,7 +128,7 @@ fn type_members<'t>(body: Node<'t>, src: &str, class: &[String], out: &mut Vec<M
             _ => {}
         }
     }
-    declarations(body, src, &mut class.to_vec(), out);
+    declarations(body, src, class, out);
 }
 
 /// A method, constructor, finalizer or operator with a body.
@@ -198,9 +198,9 @@ fn accessors<'t>(node: Node<'t>, src: &str, class: &[String], out: &mut Vec<Memb
         node.child_by_field_name("name").map(|n| node_text(n, src).to_owned()).unwrap_or_default()
     };
     let indices = parameter_names(node.child_by_field_name("parameters"), src);
-    let type_text = node.child_by_field_name("type").map(|t| one_line(node_text(t, src)));
+    let type_text = node.child_by_field_name("type").map(|t| squeeze(node_text(t, src)));
     let type_text = type_text.unwrap_or_default();
-    let bracketed = node.child_by_field_name("parameters").map(|p| one_line(node_text(p, src)));
+    let bracketed = node.child_by_field_name("parameters").map(|p| squeeze(node_text(p, src)));
     // The indexer's `[int i]` as the accessors' parameters.
     let index_parameters = bracketed
         .as_deref()
@@ -274,7 +274,7 @@ fn signature(node: Node, src: &str) -> String {
         .find(|c| !matches!(c.kind(), "attribute_list" | "modifier") && !c.is_extra())
         .map_or(node.start_byte(), |c| c.start_byte());
     let end = node.child_by_field_name("parameters").map_or(node.end_byte(), |p| p.end_byte());
-    one_line(&src[start..end.max(start)])
+    squeeze(&src[start..end.max(start)])
 }
 
 fn modifiers(node: Node, src: &str) -> Vec<String> {

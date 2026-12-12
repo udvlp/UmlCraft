@@ -126,3 +126,45 @@ fn the_break_that_ends_a_case_goes_with_a_comment_after_it() {
     assert_eq!(jumps, 0, "{:?}", case.branches[0].elements);
     assert_eq!(kinds(&report), []);
 }
+
+/// A function declared in a body (`int helper(int);`) is no object made there.
+#[test]
+fn a_local_prototype_is_no_construction() {
+    let text = "void f(int x, int y) {\n  int helper(int);\n  void log();\n  Foo obj(x, y);\n  Bar one(x);\n}\n";
+    let (d, _) = first(SourceLanguage::Cpp, text);
+    assert_eq!(texts(&d), [vec!["obj := Foo(x, y)"], vec!["one := Bar(x)"]]);
+}
+
+/// A comment in a block without statements stays, on an empty instruction.
+#[test]
+fn a_comment_in_an_empty_block_is_kept() {
+    let cpp = "void f(int x) {\n  if (x) { /* TODO */ }\n  try { g(); } catch (E& e) {\n    // ignored\n  }\n}\n";
+    let java = "class A {\n  void f(int x) {\n    if (x > 0) { /* TODO */ }\n    try { g(); } catch (E e) {\n      // ignored\n    }\n  }\n}\n";
+    let python = "def f(x):\n    if x:\n        # TODO\n        pass\n    try:\n        g()\n    except E as e:\n        # ignored\n        pass\n";
+    for (language, text) in
+        [(SourceLanguage::Cpp, cpp), (SourceLanguage::Java, java), (SourceLanguage::Python, python)]
+    {
+        let (d, _) = first(language, text);
+        let alt = &d.children.elements[0];
+        let [todo] = alt.branches[0].elements.as_slice() else { panic!("{language:?}: {alt:?}") };
+        assert_eq!(
+            (todo.kind, todo.text(), todo.comment()),
+            (ElementKind::Instruction, vec![], vec!["TODO".to_owned()])
+        );
+        let caught = &d.children.elements[1].branches[1].elements;
+        let [ignored] = caught.as_slice() else { panic!("{language:?}: {caught:?}") };
+        assert_eq!(ignored.comment(), ["ignored"], "{language:?}");
+    }
+}
+
+/// Python's parser puts the comments that open a block before the block: they go with its
+/// first statement all the same.
+#[test]
+fn a_comment_that_opens_a_python_block_is_kept() {
+    let text = "def f(x):\n    # first\n    if x:\n        # then\n        g()\n    else:\n        # otherwise\n        h()\n";
+    let (d, _) = first(SourceLanguage::Python, text);
+    let alt = &d.children.elements[0];
+    assert_eq!(alt.comment(), ["first"]);
+    assert_eq!(alt.branches[0].elements[0].comment(), ["then"]);
+    assert_eq!(alt.branches[1].elements[0].comment(), ["otherwise"]);
+}

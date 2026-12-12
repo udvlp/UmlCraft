@@ -10,7 +10,7 @@ use super::Python;
 use super::methods::Member;
 use crate::core::{Builder, Catch, Grammar, Group, append_comment};
 use crate::pseudo;
-use crate::text::{condition, lines, lines_at, node_text, one_line};
+use crate::text::{condition, lines, lines_at, node_text, squeeze};
 use crate::{Made, NoteKind, Report, Unbuilt};
 
 /// The diagram of `member`; `own` are the names of the functions the file defines
@@ -61,7 +61,7 @@ impl Grammar for Python {
             "for_statement" => {
                 let left = node.child_by_field_name("left");
                 let right = node.child_by_field_name("right");
-                let name = left.map(|l| one_line(node_text(l, src))).unwrap_or_default();
+                let name = left.map(|l| squeeze(node_text(l, src))).unwrap_or_default();
                 let counting = left
                     .filter(|l| l.kind() == "identifier")
                     .zip(right)
@@ -96,12 +96,9 @@ impl Grammar for Python {
 
     /// An expression without its statement: one instruction per assignment, other
     /// expressions as written.
-    fn simple(b: &Builder<'_, Self>, node: Node) -> Vec<Element> {
-        let texts = match node.kind() {
-            "assignment" => assignments(node, b.src),
-            _ => vec![pseudo::assignment(node, b.src).unwrap_or_else(|| lines(node, b.src))],
-        };
-        texts.iter().map(|text| b.element(ElementKind::Instruction, text)).collect()
+    /// An assignment's assignments: `a = b = 0` → `a := 0`, `b := 0`.
+    fn declared(node: Node, src: &str) -> Option<Vec<Vec<String>>> {
+        (node.kind() == "assignment").then(|| assignments(node, src))
     }
 }
 
@@ -112,7 +109,7 @@ fn assignments(node: Node, src: &str) -> Vec<Vec<String>> {
     let mut at = node;
     loop {
         if let Some(left) = at.child_by_field_name("left") {
-            targets.push(one_line(node_text(left, src)));
+            targets.push(squeeze(node_text(left, src)));
         }
         match at.child_by_field_name("right") {
             Some(right) if right.kind() == "assignment" => at = right,
@@ -151,10 +148,10 @@ fn range_counting(keywords: Keywords, var: &str, call: Node, src: &str) -> Optio
     }
     let (start, bound, step) = match args.as_slice() {
         [bound] => ("0".to_owned(), *bound, 1),
-        [start, bound] => (one_line(node_text(*start, src)), *bound, 1),
+        [start, bound] => (squeeze(node_text(*start, src)), *bound, 1),
         [start, bound, step] => {
             let step: i64 = node_text(*step, src).replace(' ', "").parse().ok()?;
-            (one_line(node_text(*start, src)), *bound, step)
+            (squeeze(node_text(*start, src)), *bound, step)
         }
         _ => return None,
     };
@@ -174,7 +171,7 @@ fn plus_one(bound: Node, op: &str, src: &str) -> Option<String> {
     if bound.kind() != "binary_operator" || operator != Some(op) || right != Some("1") {
         return None;
     }
-    Some(one_line(node_text(bound.child_by_field_name("left")?, src)))
+    Some(squeeze(node_text(bound.child_by_field_name("left")?, src)))
 }
 
 impl Builder<'_, Python> {
@@ -193,8 +190,7 @@ impl Builder<'_, Python> {
                         .is_some_and(|o| matches!(node_text(o, src), "self" | "cls")),
                     _ => false,
                 });
-                let kind = if own { ElementKind::Call } else { ElementKind::Instruction };
-                vec![self.element(kind, &lines(expr, src))]
+                vec![self.call(expr, own)]
             }
             "yield" => {
                 self.note(expr, NoteKind::Yield);
@@ -248,7 +244,7 @@ impl Builder<'_, Python> {
         let mut cursor = node.walk();
         let subjects: Vec<Node> = node.children_by_field_name("subject", &mut cursor).collect();
         let discriminator = match (subjects.first(), subjects.last()) {
-            (Some(a), Some(b)) => one_line(&src[a.start_byte()..b.end_byte()]),
+            (Some(a), Some(b)) => squeeze(&src[a.start_byte()..b.end_byte()]),
             _ => String::new(),
         };
         let mut groups = Vec::new();
@@ -260,7 +256,7 @@ impl Builder<'_, Python> {
                 let start = tokens.iter().find(|t| t.kind() == "case").map(|t| t.end_byte());
                 let end = tokens.iter().rfind(|t| t.kind() == ":").map(|t| t.start_byte());
                 let label = match (start, end) {
-                    (Some(a), Some(b)) if a < b => one_line(&src[a..b]),
+                    (Some(a), Some(b)) if a < b => squeeze(&src[a..b]),
                     _ => String::new(),
                 };
                 let statements = clause
@@ -285,48 +281,38 @@ impl Builder<'_, Python> {
 
     fn try_statement(&mut self, node: Node) -> Element {
         let src = self.src;
-        let mut tried = node.child_by_field_name("body").map(|b| self.block(b)).unwrap_or_default();
-        let mut catches = Vec::new();
-        let mut finally = None;
+        let mut tried = self.body(node).elements;
         let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "except_clause" | "except_group_clause" => {
-                    let mut c = child.walk();
-                    let parts: Vec<Node> = child
-                        .named_children(&mut c)
-                        .filter(|p| !matches!(p.kind(), "block" | "comment"))
-                        .collect();
-                    let mut c = child.walk();
-                    let body = child.named_children(&mut c).find(|p| p.kind() == "block");
-                    let (types, name) = match parts.first() {
-                        Some(p) if p.kind() == "as_pattern" => {
-                            let mut c = p.walk();
-                            let target =
-                                p.named_children(&mut c).find(|t| t.kind() == "as_pattern_target");
-                            let name = target.map(|t| one_line(node_text(t, src)));
-                            (p.named_child(0).map(|t| types(t, src)), name)
-                        }
-                        Some(p) => (Some(types(*p, src)), None),
-                        None => (None, None),
-                    };
-                    catches.push(Catch {
-                        name: name.unwrap_or_default(),
-                        // A bare `except:` catches every exception.
-                        types: types.unwrap_or_else(|| vec!["BaseException".to_owned()]),
-                        filter: None,
-                        body,
-                    });
-                }
-                "else_clause" => {
-                    self.note(child, NoteKind::TryElse);
-                    tried.extend(self.body(child).elements);
-                }
-                "finally_clause" => finally = Some(child),
-                _ => {}
-            }
+        for child in node.named_children(&mut cursor).filter(|c| c.kind() == "else_clause") {
+            self.note(child, NoteKind::TryElse);
+            tried.extend(self.body(child).elements);
         }
-        self.try_element(tried, catches, finally)
+        self.try_from(node, tried, &["except_clause", "except_group_clause"], |clause| {
+            let mut c = clause.walk();
+            let parts: Vec<Node> = clause
+                .named_children(&mut c)
+                .filter(|p| !matches!(p.kind(), "block" | "comment"))
+                .collect();
+            let mut c = clause.walk();
+            let body = clause.named_children(&mut c).find(|p| p.kind() == "block");
+            let (types, name) = match parts.first() {
+                Some(p) if p.kind() == "as_pattern" => {
+                    let mut c = p.walk();
+                    let target = p.named_children(&mut c).find(|t| t.kind() == "as_pattern_target");
+                    let name = target.map(|t| squeeze(node_text(t, src)));
+                    (p.named_child(0).map(|t| types(t, src)), name)
+                }
+                Some(p) => (Some(types(*p, src)), None),
+                None => (None, None),
+            };
+            Catch {
+                name: name.unwrap_or_default(),
+                // A bare `except:` catches every exception.
+                types: types.unwrap_or_else(|| vec!["BaseException".to_owned()]),
+                filter: None,
+                body,
+            }
+        })
     }
 
     /// `with open(p) as f, lock:`: `f := open(p)` and `lock` (with `with` as a comment), then
@@ -348,7 +334,7 @@ impl Builder<'_, Python> {
                             value.named_children(&mut c).find(|t| t.kind() == "as_pattern_target");
                         match (value.named_child(0), target) {
                             (Some(v), Some(t)) => pseudo::assign(
-                                &one_line(node_text(t, src)),
+                                &squeeze(node_text(t, src)),
                                 lines_at(v, src, column),
                             ),
                             _ => lines(value, src),
@@ -376,11 +362,11 @@ fn types(expr: Node, src: &str) -> Vec<String> {
         let items: Vec<String> = expr
             .named_children(&mut cursor)
             .filter(|i| i.kind() != "comment")
-            .map(|i| one_line(node_text(i, src)))
+            .map(|i| squeeze(node_text(i, src)))
             .collect();
         if !items.is_empty() {
             return items;
         }
     }
-    vec![one_line(node_text(expr, src))]
+    vec![squeeze(node_text(expr, src))]
 }

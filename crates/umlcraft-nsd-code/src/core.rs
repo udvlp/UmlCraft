@@ -49,9 +49,23 @@ pub trait Grammar: Sized {
     /// Appends the elements of one statement.
     fn statement(b: &mut Builder<'_, Self>, node: Node, out: &mut Vec<Element>);
 
+    /// The texts of what the language reads on its own among simple statements: one per
+    /// assignment of a declaration (`int a = 1, b;` → `a := 1`); `None` for other nodes.
+    fn declared(node: Node, src: &str) -> Option<Vec<Vec<String>>>;
+
     /// A declaration or expression without its statement (a for loop's initialization or
     /// update): one instruction per assignment, other expressions as written.
-    fn simple(b: &Builder<'_, Self>, node: Node) -> Vec<Element>;
+    fn simple(b: &Builder<'_, Self>, node: Node) -> Vec<Element> {
+        let texts = simple_texts::<Self>(node, b.src);
+        texts.iter().map(|text| b.element(ElementKind::Instruction, text)).collect()
+    }
+}
+
+/// The texts of [`Grammar::simple`]: a declaration's assignments, an assignment as `x := v`,
+/// another expression as written.
+pub fn simple_texts<G: Grammar>(node: Node, src: &str) -> Vec<Vec<String>> {
+    G::declared(node, src)
+        .unwrap_or_else(|| vec![pseudo::assignment(node, src).unwrap_or_else(|| lines(node, src))])
 }
 
 /// Where the values of a `switch` expression go.
@@ -214,11 +228,13 @@ impl<'a, G: Grammar> Builder<'a, G> {
         self.stand_in(node)
     }
 
-    /// A block's statements, or a single statement where a block could be.
+    /// A block's statements, or a single statement where a block could be. Comments right
+    /// before a block (Python's parser puts a block's first comments there) start it.
     pub fn block(&mut self, node: Node) -> Vec<Element> {
         if G::BLOCKS.contains(&node.kind()) {
+            let mut children = comments_before(node, G::COMMENTS);
             let mut cursor = node.walk();
-            let children: Vec<Node> = node.named_children(&mut cursor).collect();
+            children.extend(node.named_children(&mut cursor));
             self.statements(&children)
         } else {
             self.statements(&[node])
@@ -232,8 +248,9 @@ impl<'a, G: Grammar> Builder<'a, G> {
 
     /// Statements with their comments: a comment goes to the element made of the next
     /// statement; one on the line a statement ends on goes to that statement's element; at
-    /// the end of a block to its last element. Every nested statement list is read through
-    /// here, one level deeper ([`Builder::deeper`]).
+    /// the end of a block to its last element, in a block without one to an empty
+    /// instruction. Every nested statement list is read through here, one level deeper
+    /// ([`Builder::deeper`]).
     pub fn statements(&mut self, nodes: &[Node]) -> Vec<Element> {
         self.deeper(|b| b.statements_in_place(nodes))
     }
@@ -271,10 +288,15 @@ impl<'a, G: Grammar> Builder<'a, G> {
                 last_row = Some((node.end_position().row, out.len() - 1));
             }
         }
-        if !pending.is_empty()
-            && let Some(last) = out.last_mut()
-        {
-            append_comment(last, &pending);
+        if !pending.is_empty() {
+            // Comments in a block without statements (`{ /* TODO */ }`) go on an empty
+            // instruction, which a structogram draws for an empty branch anyway.
+            if out.is_empty() {
+                out.push(self.element(ElementKind::Instruction, &[]));
+            }
+            if let Some(last) = out.last_mut() {
+                append_comment(last, &pending);
+            }
         }
         out
     }
@@ -331,7 +353,7 @@ impl<'a, G: Grammar> Builder<'a, G> {
             out.push(e);
             return;
         }
-        let (inits, updates) = for_parts(node);
+        let (inits, updates) = pseudo::for_parts(node);
         for init in inits {
             out.extend(G::simple(self, init));
         }
@@ -521,11 +543,41 @@ impl<'a, G: Grammar> Builder<'a, G> {
         }
     }
 
+    /// A call as a statement: a call element when it calls the program's own function or
+    /// method (`own`), else an instruction.
+    pub fn call(&self, expr: Node, own: bool) -> Element {
+        let kind = if own { ElementKind::Call } else { ElementKind::Instruction };
+        self.element(kind, &lines(expr, self.src))
+    }
+
+    /// A try statement as a try element (see [`Builder::try_element`]): `tried` before the
+    /// catches, which are its children of the `catch_kinds` read by `catch`, and its
+    /// `finally_clause`.
+    pub fn try_from<'t>(
+        &mut self,
+        node: Node<'t>,
+        tried: Vec<Element>,
+        catch_kinds: &[&str],
+        catch: impl Fn(Node<'t>) -> Catch<'t>,
+    ) -> Element {
+        let mut catches = Vec::new();
+        let mut finally = None;
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if catch_kinds.contains(&child.kind()) {
+                catches.push(catch(child));
+            } else if child.kind() == "finally_clause" {
+                finally = Some(child);
+            }
+        }
+        self.try_element(tried, catches, finally)
+    }
+
     /// A try element from its parts. One catch of one type names the exception as the try's
     /// text (none for a catch of everything); one catch of several types, or of one type
     /// without a name, becomes a case on the exception's type; several catches become one
     /// case on `exception`, each branch naming it as its catch does.
-    pub fn try_element(
+    fn try_element(
         &mut self,
         tried: Vec<Element>,
         catches: Vec<Catch>,
@@ -593,19 +645,14 @@ pub fn assigned_switch<'t>(expr: Node<'t>, src: &str) -> Option<(Sink, Node<'t>)
         .then(|| (Sink::Assign(node_text(left, src).to_owned()), right))
 }
 
-/// A for loop's initializations and updates (`init` in Java, `initializer` in C#), without
-/// the commas between them.
-fn for_parts(node: Node) -> (Vec<Node>, Vec<Node>) {
-    let mut cursor = node.walk();
-    let inits = ["init", "initializer"]
-        .iter()
-        .flat_map(|field| node.children_by_field_name(field, &mut cursor).collect::<Vec<_>>())
-        .filter(|n| n.is_named())
-        .collect();
-    let mut cursor = node.walk();
-    let updates =
-        node.children_by_field_name("update", &mut cursor).filter(|n| n.is_named()).collect();
-    (inits, updates)
+/// The switch expression `return switch …` returns (Java's and C#'s).
+pub fn returned_switch(node: Node) -> Option<Node> {
+    node.named_child(0).filter(|v| v.kind() == "switch_expression")
+}
+
+/// A node's last named child.
+pub fn last_named(node: Node) -> Option<Node> {
+    node.named_child(node.named_child_count().checked_sub(1)?.try_into().ok()?)
 }
 
 /// A case's statements with a closing block opened up (`case 1: { f(); break; }`, also
@@ -657,6 +704,18 @@ fn ends_case<G: Grammar>(statements: &[Node]) -> bool {
         .rev()
         .find(|s| !G::COMMENTS.contains(&s.kind()))
         .is_some_and(|s| G::ENDS_CASE.contains(&s.kind()))
+}
+
+/// The comments (of the `comments` kinds) right before `node` among its siblings, in order.
+pub fn comments_before<'t>(node: Node<'t>, comments: &[&str]) -> Vec<Node<'t>> {
+    let mut found = Vec::new();
+    let mut before = node.prev_named_sibling();
+    while let Some(c) = before.filter(|c| comments.contains(&c.kind())) {
+        found.push(c);
+        before = c.prev_named_sibling();
+    }
+    found.reverse();
+    found
 }
 
 pub fn append_comment(e: &mut Element, lines: &[String]) {

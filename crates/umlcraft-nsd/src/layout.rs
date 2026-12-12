@@ -1,7 +1,7 @@
 //! Where Structorizer puts every element, in whole pixels, worked out from its images.
 //!
 //! Layout runs in two passes: `measure` finds each element's natural size from the inside out,
-//! `place` hands every element its box, which may be larger than its natural size: a sequence
+//! once, into a tree of sizes ([`Measured`]); `place` hands every element its box, which may be larger than its natural size: a sequence
 //! is stretched to the width of its parent and its last element takes up spare height (the
 //! branches of a structured last element take it in turn). A box is given by its lines: an
 //! element at `x` of width `w` draws its left line at `x` and its right line at `x + w`, which
@@ -240,12 +240,7 @@ impl Layout {
 
     /// The box of the sequence at `seq` (an even-length path; the body for `[]`).
     pub fn sequence(&self, seq: &[usize]) -> Option<&SeqBox> {
-        let mut s = &self.body;
-        for pair in seq.chunks(2) {
-            let [e, b] = pair else { return None };
-            s = s.elements.get(*e)?.branches.get(*b)?;
-        }
-        Some(s)
+        crate::path::descend(&self.body, seq, |s, e, b| s.elements.get(e)?.branches.get(b))
     }
 
     /// Where the empty `finally` at `seq` (`[.., try, 2]`) would go, which is not drawn, as
@@ -285,6 +280,14 @@ struct Size {
     h: i32,
 }
 
+/// The natural size of a sequence or element and those of its parts: the elements of a
+/// sequence, the branches of an element. Placing reads it instead of measuring a subtree again
+/// on every level.
+struct Measured {
+    size: Size,
+    parts: Vec<Measured>,
+}
+
 struct Layouter<'a> {
     m: &'a Metrics,
     /// The labels of an alternative's branches (`T` and `F`, or `ja` and `nein`).
@@ -295,6 +298,17 @@ struct Layouter<'a> {
 fn text_of(m: &Metrics, e: &Element) -> (usize, i32) {
     let lines = e.text();
     (lines.len(), m.max_width(&lines, false))
+}
+
+fn forever_size(branches: &[Measured]) -> Size {
+    let body = branches[0].size;
+    Size { w: body.w + PADDING, h: PADDING + body.h + BAND }
+}
+
+fn parallel_size(branches: &[Measured]) -> Size {
+    let w = (branches.iter().map(|b| b.size.w).sum::<i32>() + 1).max(PARALLEL_MIN);
+    let h = branches.iter().map(|b| b.size.h).max().unwrap_or(EMPTY.1);
+    Size { w, h: BAND + h + BAND }
 }
 
 /// Java's `Math.round` of `a / b` for positive numbers.
@@ -327,7 +341,8 @@ impl Layouter<'_> {
         let title = d.text();
         let n = title.len().max(1) as i32;
         let title_w = self.m.title_width(&title);
-        let body = self.sequence_size(&d.children, false);
+        let measured = self.measure_sequence(&d.children, false);
+        let body = measured.size;
         let framed = d.style() == RootStyle::Nice;
         let includes = if d.header("includeList").is_some_and(|l| !l.is_empty()) {
             self.m.includes().height + INCLUDES.1
@@ -342,14 +357,14 @@ impl Layouter<'_> {
                 w = w.max(self.m.includes().caption + 26 + 2 * PADDING);
             }
             let body_rect = Rect::new(PADDING, header, w - 2 * PADDING, body.h);
-            let body = self.place_sequence(&d.children, body_rect, &[], false);
+            let body = self.place_sequence(&d.children, &measured, body_rect, &[], false);
             Layout { size: (w, header + body_rect.h + PADDING), header, body }
         } else {
             // Unframed: a grey head over the body, which fills the width.
             let header = self.m.title_line() * n + PADDING;
             let w = body.w.max(title_w + PADDING);
             let body_rect = Rect::new(0, header, w, body.h);
-            let body = self.place_sequence(&d.children, body_rect, &[], false);
+            let body = self.place_sequence(&d.children, &measured, body_rect, &[], false);
             let margin = if d.kind() == RootKind::Program { 0 } else { 10 };
             Layout { size: (w, header + body_rect.h + margin), header, body }
         }
@@ -357,17 +372,25 @@ impl Layouter<'_> {
 
     // ---- natural sizes ----
 
-    fn sequence_size(&self, seq: &Sequence, rotate: bool) -> Size {
+    /// A sequence's natural size with its elements'; `rotate` in a case with many branches.
+    fn measure_sequence(&self, seq: &Sequence, rotate: bool) -> Measured {
         if seq.elements.is_empty() {
-            return Size { w: EMPTY.0, h: EMPTY.1 };
+            return Measured { size: Size { w: EMPTY.0, h: EMPTY.1 }, parts: Vec::new() };
         }
-        let mut size = Size { w: 0, h: 0 };
-        for e in &seq.elements {
-            let s = self.element_size(e, rotate && seq.elements.len() == 1);
-            size.w = size.w.max(s.w);
-            size.h += s.h;
-        }
-        size
+        let one = rotate && seq.elements.len() == 1;
+        let parts: Vec<Measured> = seq.elements.iter().map(|e| self.measure(e, one)).collect();
+        let w = parts.iter().map(|p| p.size.w).max().unwrap_or(0);
+        let h = parts.iter().map(|p| p.size.h).sum();
+        Measured { size: Size { w, h }, parts }
+    }
+
+    /// An element's natural size with its branches'.
+    fn measure(&self, e: &Element, rotate: bool) -> Measured {
+        let rotate_branches = e.kind == ElementKind::Case && e.branches.len() > ROTATE_ABOVE;
+        let parts: Vec<Measured> =
+            e.branches.iter().map(|b| self.measure_sequence(b, rotate_branches)).collect();
+        let size = self.element_size(e, rotate, &parts);
+        Measured { size, parts }
     }
 
     /// The unturned size of an instruction, call or jump.
@@ -385,17 +408,20 @@ impl Layouter<'_> {
     // function of its own, so that a level costs only the stack that kind needs (an unoptimized
     // build gives every local of a function its own slot).
 
-    fn element_size(&self, e: &Element, rotate: bool) -> Size {
+    /// An element's natural size from the sizes of its `branches`.
+    fn element_size(&self, e: &Element, rotate: bool, branches: &[Measured]) -> Size {
         match e.kind {
             ElementKind::Instruction | ElementKind::Call | ElementKind::Jump => {
                 self.turned_size(e, rotate)
             }
-            ElementKind::Alternative => self.alternative_size(e),
-            ElementKind::Case => self.case_size(e),
-            ElementKind::For | ElementKind::While | ElementKind::Repeat => self.loop_size(e),
-            ElementKind::Forever => self.forever_size(e),
-            ElementKind::Try => self.try_size(e),
-            ElementKind::Parallel => self.parallel_size(e),
+            ElementKind::Alternative => self.alternative_size(e, branches),
+            ElementKind::Case => self.case_size(e, branches),
+            ElementKind::For | ElementKind::While | ElementKind::Repeat => {
+                self.loop_size(e, branches)
+            }
+            ElementKind::Forever => forever_size(branches),
+            ElementKind::Try => self.try_size(e, branches),
+            ElementKind::Parallel => parallel_size(branches),
         }
     }
 
@@ -414,51 +440,33 @@ impl Layouter<'_> {
         }
     }
 
-    #[inline(never)]
-    fn alternative_size(&self, e: &Element) -> Size {
-        let (n, _) = text_of(self.m, e);
-        let (head, min_w, l, r) = self.alternative_parts(e, n);
+    fn alternative_size(&self, e: &Element, branches: &[Measured]) -> Size {
+        let (head, min_w, l, r) = self.alternative_parts(e, branches);
         Size { w: min_w.max(l.w + r.w), h: head + l.h.max(r.h) }
     }
 
-    #[inline(never)]
-    fn case_size(&self, e: &Element) -> Size {
-        let (columns, head, w, _) = self.case_columns(e);
+    fn case_size(&self, e: &Element, branches: &[Measured]) -> Size {
+        let (columns, head, w, _) = self.case_columns(e, branches);
         let h = columns.iter().map(|(_, s)| s.h).max().unwrap_or(0);
         Size { w, h: head + h }
     }
 
     /// For, while and repeat loops: the text above the body, or below it (repeat).
-    #[inline(never)]
-    fn loop_size(&self, e: &Element) -> Size {
+    fn loop_size(&self, e: &Element, branches: &[Measured]) -> Size {
         let (n, tw) = text_of(self.m, e);
-        let body = self.sequence_size(&e.branches[0], false);
+        let body = branches[0].size;
         Size { w: (tw + PADDING).max(body.w + PADDING), h: self.text_box(n) + body.h }
     }
 
-    #[inline(never)]
-    fn forever_size(&self, e: &Element) -> Size {
-        let body = self.sequence_size(&e.branches[0], false);
-        Size { w: body.w + PADDING, h: PADDING + body.h + BAND }
-    }
-
-    #[inline(never)]
-    fn try_size(&self, e: &Element) -> Size {
-        let (rows, w) = self.try_parts(e);
+    fn try_size(&self, e: &Element, branches: &[Measured]) -> Size {
+        let (rows, w) = self.try_parts(e, branches);
         Size { w, h: rows.iter().sum::<i32>() + BAND }
     }
 
-    #[inline(never)]
-    fn parallel_size(&self, e: &Element) -> Size {
-        let sizes: Vec<Size> = e.branches.iter().map(|b| self.sequence_size(b, false)).collect();
-        let w = (sizes.iter().map(|s| s.w).sum::<i32>() + 1).max(PARALLEL_MIN);
-        let h = sizes.iter().map(|s| s.h).max().unwrap_or(EMPTY.1);
-        Size { w, h: BAND + h + BAND }
-    }
-
     /// Head height, the head's minimum width (the condition fits into the triangle) and the
-    /// branches' sizes, at least as wide as their labels need.
-    fn alternative_parts(&self, e: &Element, n: usize) -> (i32, i32, Size, Size) {
+    /// branches' sizes (of `branches`), at least as wide as their labels need.
+    fn alternative_parts(&self, e: &Element, branches: &[Measured]) -> (i32, i32, Size, Size) {
+        let (n, _) = text_of(self.m, e);
         let head = self.line() * n.max(1) as i32 + 2 * PADDING - 1;
         // Each line of the condition fits between the diagonals at its baseline (19 px below
         // the top for the first, a line further for each next), as Structorizer has it; the
@@ -474,8 +482,7 @@ impl Layouter<'_> {
             })
             .max()
             .unwrap_or(0);
-        let mut l = self.sequence_size(&e.branches[0], false);
-        let mut r = self.sequence_size(&e.branches[1], false);
+        let (mut l, mut r) = (branches[0].size, branches[1].size);
         let (yes, no) = (self.m.width(self.labels.0, false), self.m.width(self.labels.1, false));
         // Structorizer's rule for its one-letter `T` and `F`, and columns wide enough that the
         // diagonals pass above the labels, which that rule does not ensure for a narrow column.
@@ -511,15 +518,18 @@ impl Layouter<'_> {
         ((need + free - 1) / free) as i32
     }
 
-    /// The shown branches with their natural column sizes, the head's height, the total width
-    /// and whether a default column is shown.
-    fn case_columns(&self, e: &Element) -> (Vec<(usize, Size)>, i32, i32, bool) {
+    /// The shown branches with their natural column sizes (from `branches`), the head's
+    /// height, the total width and whether a default column is shown.
+    fn case_columns(
+        &self,
+        e: &Element,
+        branches: &[Measured],
+    ) -> (Vec<(usize, Size)>, i32, i32, bool) {
         let (discriminator, labels, default) = case_parts(e);
-        let rotate = e.branches.len() > ROTATE_ABOVE;
         let shown = if default { e.branches.len() } else { e.branches.len().saturating_sub(1) };
         let columns: Vec<(usize, Size)> = (0..shown)
             .map(|i| {
-                let mut s = self.sequence_size(&e.branches[i], rotate);
+                let mut s = branches[i].size;
                 let label = labels.get(i).map_or(0, |l| self.m.width(l, false));
                 s.w = s.w.max(label + PADDING / 2);
                 (i, s)
@@ -531,11 +541,11 @@ impl Layouter<'_> {
         (columns, head, w, default)
     }
 
-    /// Label row and body heights of a try element in order, and its width.
-    fn try_parts(&self, e: &Element) -> (Vec<i32>, i32) {
+    /// Label row and body heights of a try element in order (its bodies' of `branches`), and
+    /// its width.
+    fn try_parts(&self, e: &Element, branches: &[Measured]) -> (Vec<i32>, i32) {
         let label = self.text_box(1);
-        let body = self.sequence_size(&e.branches[0], false);
-        let catch = self.sequence_size(&e.branches[1], false);
+        let (body, catch) = (branches[0].size, branches[1].size);
         let variable = e.text().first().cloned().unwrap_or_default();
         let catch_label = self.m.width(&format!("{CATCH_LABEL} {variable}"), false);
         let mut rows = vec![label, body.h, label, catch.h];
@@ -543,7 +553,7 @@ impl Layouter<'_> {
             .max(catch.w + CATCH_INDENT + TRY_INDENT)
             .max(catch_label + 30);
         if !e.branches[2].elements.is_empty() {
-            let finally = self.sequence_size(&e.branches[2], false);
+            let finally = branches[2].size;
             rows.extend([label, finally.h]);
             w = w.max(finally.w + 2 * TRY_INDENT);
         }
@@ -552,29 +562,44 @@ impl Layouter<'_> {
 
     // ---- placing ----
 
-    fn place_sequence(&self, seq: &Sequence, rect: Rect, path: &[usize], rotate: bool) -> SeqBox {
+    /// `seq` (measured as `m`) in `rect`.
+    fn place_sequence(
+        &self,
+        seq: &Sequence,
+        m: &Measured,
+        rect: Rect,
+        path: &[usize],
+        rotate: bool,
+    ) -> SeqBox {
         let mut elements = Vec::new();
         let mut y = rect.y;
         let count = seq.elements.len();
-        for (i, e) in seq.elements.iter().enumerate() {
-            let natural = self.element_size(e, rotate && count == 1);
-            let h = if i + 1 == count { rect.bottom() - y } else { natural.h };
+        for (i, (e, m)) in seq.elements.iter().zip(&m.parts).enumerate() {
+            let h = if i + 1 == count { rect.bottom() - y } else { m.size.h };
             let mut p = path.to_vec();
             p.push(i);
             let rect = Rect::new(rect.x, y, rect.w, h);
-            elements.push(self.place_element(e, rect, p, rotate && count == 1));
+            elements.push(self.place_element(e, m, rect, p, rotate && count == 1));
             y += h;
         }
         SeqBox { rect, elements }
     }
 
-    fn branch(&self, seq: &Sequence, rect: Rect, path: &[usize], b: usize) -> SeqBox {
+    /// Branch `b` of the element at `path` (whose branches are measured as `m`) in `rect`.
+    fn branch(&self, e: &Element, m: &Measured, rect: Rect, path: &[usize], b: usize) -> SeqBox {
         let mut p = path.to_vec();
         p.push(b);
-        self.place_sequence(seq, rect, &p, false)
+        self.place_sequence(&e.branches[b], &m.parts[b], rect, &p, false)
     }
 
-    fn place_element(&self, e: &Element, r: Rect, path: Path, rotate: bool) -> ElementBox {
+    fn place_element(
+        &self,
+        e: &Element,
+        m: &Measured,
+        r: Rect,
+        path: Path,
+        rotate: bool,
+    ) -> ElementBox {
         let mut branches = Vec::new();
         let b = &mut branches;
         let shape = match e.kind {
@@ -583,13 +608,13 @@ impl Layouter<'_> {
                 let s = self.plain_size(e);
                 Shape::Plain { rotated: rotate && s.h < s.w }
             }
-            ElementKind::Alternative => self.place_alternative(e, r, &path, b),
-            ElementKind::Case => self.place_case(e, r, &path, b),
-            ElementKind::For | ElementKind::While => self.place_head_loop(e, r, &path, b),
-            ElementKind::Repeat => self.place_repeat(e, r, &path, b),
-            ElementKind::Forever => self.place_forever(e, r, &path, b),
-            ElementKind::Try => self.place_try(e, r, &path, b),
-            ElementKind::Parallel => self.place_parallel(e, r, &path, b),
+            ElementKind::Alternative => self.place_alternative(e, m, r, &path, b),
+            ElementKind::Case => self.place_case(e, m, r, &path, b),
+            ElementKind::For | ElementKind::While => self.place_head_loop(e, m, r, &path, b),
+            ElementKind::Repeat => self.place_repeat(e, m, r, &path, b),
+            ElementKind::Forever => self.place_forever(e, m, r, &path, b),
+            ElementKind::Try => self.place_try(e, m, r, &path, b),
+            ElementKind::Parallel => self.place_parallel(e, m, r, &path, b),
         };
         ElementBox { path, kind: e.kind, rect: r, shape, branches }
     }
@@ -598,23 +623,30 @@ impl Layouter<'_> {
     fn place_alternative(
         &self,
         e: &Element,
+        m: &Measured,
         r: Rect,
         path: &[usize],
         b: &mut Vec<SeqBox>,
     ) -> Shape {
-        let (n, _) = text_of(self.m, e);
-        let (head, _, _, right) = self.alternative_parts(e, n);
+        let (head, _, _, right) = self.alternative_parts(e, &m.parts);
         let split = r.right() - right.w - 1;
         let h = r.h - head;
-        b.push(self.branch(&e.branches[0], Rect::new(r.x, r.y + head, split - r.x, h), path, 0));
+        b.push(self.branch(e, m, Rect::new(r.x, r.y + head, split - r.x, h), path, 0));
         let rect = Rect::new(split, r.y + head, r.right() - split, h);
-        b.push(self.branch(&e.branches[1], rect, path, 1));
+        b.push(self.branch(e, m, rect, path, 1));
         Shape::Alternative { head, split }
     }
 
     #[inline(never)]
-    fn place_case(&self, e: &Element, r: Rect, path: &[usize], b: &mut Vec<SeqBox>) -> Shape {
-        let (columns, head, _, default) = self.case_columns(e);
+    fn place_case(
+        &self,
+        e: &Element,
+        m: &Measured,
+        r: Rect,
+        path: &[usize],
+        b: &mut Vec<SeqBox>,
+    ) -> Shape {
+        let (columns, head, _, default) = self.case_columns(e, &m.parts);
         let rotate = e.branches.len() > ROTATE_ABOVE;
         let mut x = r.x;
         let mut lefts = Vec::new();
@@ -624,7 +656,7 @@ impl Layouter<'_> {
             let mut p = path.to_vec();
             p.push(*i);
             let rect = Rect::new(x, r.y + head, w, r.h - head);
-            b.push(self.place_sequence(&e.branches[*i], rect, &p, rotate));
+            b.push(self.place_sequence(&e.branches[*i], &m.parts[*i], rect, &p, rotate));
             x += w;
         }
         let apex = if default { *lefts.last().unwrap_or(&r.x) } else { r.right() };
@@ -633,33 +665,61 @@ impl Layouter<'_> {
 
     /// For and while loops: the text above the body.
     #[inline(never)]
-    fn place_head_loop(&self, e: &Element, r: Rect, path: &[usize], b: &mut Vec<SeqBox>) -> Shape {
+    fn place_head_loop(
+        &self,
+        e: &Element,
+        m: &Measured,
+        r: Rect,
+        path: &[usize],
+        b: &mut Vec<SeqBox>,
+    ) -> Shape {
         let (n, _) = text_of(self.m, e);
         let head = self.text_box(n);
         let rect = Rect::new(r.x + BAR, r.y + head - 1, r.w - BAR, r.h - head + 1);
-        b.push(self.branch(&e.branches[0], rect, path, 0));
+        b.push(self.branch(e, m, rect, path, 0));
         Shape::Head { head: head - 1 }
     }
 
     #[inline(never)]
-    fn place_repeat(&self, e: &Element, r: Rect, path: &[usize], b: &mut Vec<SeqBox>) -> Shape {
+    fn place_repeat(
+        &self,
+        e: &Element,
+        m: &Measured,
+        r: Rect,
+        path: &[usize],
+        b: &mut Vec<SeqBox>,
+    ) -> Shape {
         let (n, _) = text_of(self.m, e);
         let foot = r.bottom() - self.text_box(n);
         let rect = Rect::new(r.x + BAR, r.y, r.w - BAR, foot - r.y);
-        b.push(self.branch(&e.branches[0], rect, path, 0));
+        b.push(self.branch(e, m, rect, path, 0));
         Shape::Foot { foot }
     }
 
     #[inline(never)]
-    fn place_forever(&self, e: &Element, r: Rect, path: &[usize], b: &mut Vec<SeqBox>) -> Shape {
+    fn place_forever(
+        &self,
+        e: &Element,
+        m: &Measured,
+        r: Rect,
+        path: &[usize],
+        b: &mut Vec<SeqBox>,
+    ) -> Shape {
         let rect = Rect::new(r.x + BAR, r.y + BAR, r.w - BAR, r.h - BAR - BAND);
-        b.push(self.branch(&e.branches[0], rect, path, 0));
+        b.push(self.branch(e, m, rect, path, 0));
         Shape::Forever
     }
 
     #[inline(never)]
-    fn place_try(&self, e: &Element, r: Rect, path: &[usize], b: &mut Vec<SeqBox>) -> Shape {
-        let (heights, natural) = self.try_parts(e);
+    fn place_try(
+        &self,
+        e: &Element,
+        m: &Measured,
+        r: Rect,
+        path: &[usize],
+        b: &mut Vec<SeqBox>,
+    ) -> Shape {
+        let (heights, natural) = self.try_parts(e, &m.parts);
         // Spare height goes to the bottom band. Given more width, the bodies end a pixel closer
         // to the right line.
         let right = if r.w > natural { TRY_INDENT - 1 } else { TRY_INDENT };
@@ -672,22 +732,28 @@ impl Layouter<'_> {
             // Bodies in order: try, catch (indented further), finally.
             let left = if k == 1 { CATCH_INDENT } else { TRY_INDENT };
             let rect = Rect::new(r.x + left, y, r.w - left - right, h);
-            b.push(self.branch(&e.branches[k], rect, path, k));
+            b.push(self.branch(e, m, rect, path, k));
             y += h;
         }
         Shape::Try { rows, band: y }
     }
 
     #[inline(never)]
-    fn place_parallel(&self, e: &Element, r: Rect, path: &[usize], b: &mut Vec<SeqBox>) -> Shape {
-        let sizes: Vec<Size> = e.branches.iter().map(|b| self.sequence_size(b, false)).collect();
+    fn place_parallel(
+        &self,
+        e: &Element,
+        m: &Measured,
+        r: Rect,
+        path: &[usize],
+        b: &mut Vec<SeqBox>,
+    ) -> Shape {
         let mut x = r.x;
         let mut lefts = Vec::new();
-        for (i, s) in sizes.iter().enumerate() {
-            let w = if i + 1 == sizes.len() { r.right() - x } else { s.w };
+        for (i, s) in m.parts.iter().enumerate() {
+            let w = if i + 1 == m.parts.len() { r.right() - x } else { s.size.w };
             lefts.push(x);
             let rect = Rect::new(x, r.y + BAND, w, r.h - 2 * BAND);
-            b.push(self.branch(&e.branches[i], rect, path, i));
+            b.push(self.branch(e, m, rect, path, i));
             x += w;
         }
         Shape::Parallel { columns: lefts }

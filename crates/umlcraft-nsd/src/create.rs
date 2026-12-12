@@ -207,8 +207,8 @@ impl Element {
     /// `lines`: the discriminator, one line per case, then the default label (`%` = none).
     /// Gets a branch per case and one for the default.
     pub fn case(lines: &[String]) -> Element {
-        let branches = lines.len().saturating_sub(1).max(2);
-        Self::with(ElementKind::Case, Some(lines), branches)
+        let lines = case_lines(lines);
+        Self::with(ElementKind::Case, Some(&lines), lines.len() - 1)
     }
 
     pub fn for_loop(text: &[String], header: ForLoop) -> Element {
@@ -276,6 +276,14 @@ pub(crate) fn test_diagram(elements: Vec<Element>) -> Diagram {
     let mut d = Diagram::new(RootKind::Program, &lines(&["t"]), &made);
     d.children = Sequence::new(elements);
     d
+}
+
+/// A case element's lines with at least a selector, one case and the default, empty where
+/// missing: a line for each branch and one more.
+pub(crate) fn case_lines(text: &[String]) -> Vec<String> {
+    let mut lines = text.to_vec();
+    lines.resize(lines.len().max(3), String::new());
+    lines
 }
 
 #[cfg(test)]
@@ -418,6 +426,18 @@ mod tests {
         assert!(codes.contains(&"de") && codes.contains(&"en") && codes.contains(&"fr"));
         assert_eq!(Keywords::by_code("xx"), None);
         assert_eq!(Keywords::by_code("xx-YY"), None);
+    }
+
+    /// A case has a line for its selector, one per case and one for the default: too few
+    /// lines are padded with empty ones, as the editor does.
+    #[test]
+    fn a_case_of_too_few_lines_gets_a_line_per_branch() {
+        for given in [&[][..], &["x"], &["x", "1"]] {
+            let case = Element::case(&lines(given));
+            assert_eq!(case.branches.len(), 2);
+            assert_eq!(case.text().len(), case.branches.len() + 1, "{given:?}");
+            assert_eq!(case.text()[..given.len()], *given);
+        }
     }
 
     #[test]

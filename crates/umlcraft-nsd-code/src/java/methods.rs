@@ -3,7 +3,7 @@
 use tree_sitter::Node;
 
 use crate::MethodRef;
-use crate::text::{node_text, one_line};
+use crate::text::{node_text, squeeze};
 
 const TYPES: [&str; 4] =
     ["class_declaration", "interface_declaration", "enum_declaration", "record_declaration"];
@@ -66,7 +66,7 @@ pub fn signature(node: Node, src: &str) -> String {
     let parts = ["type_parameters", "type", "name", "parameters"]
         .iter()
         .filter_map(|field| node.child_by_field_name(field))
-        .map(|n| one_line(node_text(n, src)))
+        .map(|n| squeeze(node_text(n, src)))
         .collect::<Vec<_>>();
     // No space between the name and its parameters.
     let mut s = String::new();

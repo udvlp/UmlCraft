@@ -125,6 +125,12 @@ impl Metrics {
     }
 }
 
+/// The number after `key` among a table line's `words` (`height 15`).
+fn number(words: &[&str], key: &str) -> i32 {
+    let at = words.iter().position(|w| *w == key).expect("metrics key");
+    words[at + 1].parse().expect("metrics number")
+}
+
 fn parse(table: &str, family: &'static str) -> Metrics {
     let mut faces: [Option<Face>; 2] = [None, None];
     let mut includes = Includes::default();
@@ -135,15 +141,11 @@ fn parse(table: &str, family: &'static str) -> Metrics {
             Some("bold") => 1,
             Some("includes") => {
                 let rest: Vec<&str> = words.collect();
-                let number = |key: &str| -> i32 {
-                    let at = rest.iter().position(|w| *w == key).expect("includes key");
-                    rest[at + 1].parse().expect("includes number")
-                };
                 includes = Includes {
-                    height: number("height"),
-                    caption: number("caption"),
-                    baseline: number("baseline"),
-                    line: number("line"),
+                    height: number(&rest, "height"),
+                    caption: number(&rest, "caption"),
+                    baseline: number(&rest, "baseline"),
+                    line: number(&rest, "line"),
                 };
                 continue;
             }
@@ -158,12 +160,8 @@ fn parse(table: &str, family: &'static str) -> Metrics {
         });
         match rest.first() {
             Some(&"ascent") => {
-                let number = |key: &str| {
-                    let at = rest.iter().position(|w| *w == key).expect("metrics key");
-                    rest[at + 1].parse().expect("metrics number")
-                };
-                face.ascent = number("ascent");
-                face.height = number("height");
+                face.ascent = number(&rest, "ascent");
+                face.height = number(&rest, "height");
             }
             Some(&"extra") => {
                 for item in &rest[1..] {

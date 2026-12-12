@@ -56,6 +56,8 @@
   alternative
     | value > 0?
     -
+      instruction
+        # a comment in an otherwise empty branch
     -
 
 == Edge.broken (line 41)

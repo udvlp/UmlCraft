@@ -4,7 +4,7 @@ use tree_sitter::Node;
 use umlcraft_nsd::{Diagram, Element, ElementKind};
 
 use super::{Java, declaration, title};
-use crate::core::{Builder, Catch, Grammar, Group, Sink, assigned_switch};
+use crate::core::{Builder, Catch, Grammar, Group, Sink, assigned_switch, returned_switch};
 use crate::pseudo;
 use crate::text::{condition, documentation, lines, lines_at, node_text};
 use crate::{Made, NoteKind, Report, SourceLanguage, Unbuilt};
@@ -67,13 +67,10 @@ impl Grammar for Java {
             }
             "while_statement" => out.push(b.while_statement(node)),
             "do_statement" => out.push(b.do_statement(node)),
-            "return_statement"
-                if node.named_child(0).is_some_and(|v| v.kind() == "switch_expression") =>
-            {
-                let switch = node.named_child(0).expect("checked above");
-                out.extend(b.switch(switch, Some(Sink::Return)));
-            }
-            "return_statement" => out.push(b.returned(node)),
+            "return_statement" => match returned_switch(node) {
+                Some(switch) => out.extend(b.switch(switch, Some(Sink::Return))),
+                None => out.push(b.returned(node)),
+            },
             "throw_statement" | "break_statement" => out.push(b.jump(node)),
             "yield_statement" => {
                 let value = node.named_child(0).map(|v| lines(v, src)).unwrap_or_default();
@@ -94,33 +91,18 @@ impl Grammar for Java {
         }
     }
 
-    /// A declaration or expression without its statement: one instruction per assignment
-    /// (`x := 1`, none for `int x;`), other expressions as written.
-    fn simple(b: &Builder<'_, Self>, node: Node) -> Vec<Element> {
-        let texts = match node.kind() {
-            "local_variable_declaration" => declaration(node, b.src),
-            _ => vec![pseudo::assignment(node, b.src).unwrap_or_else(|| lines(node, b.src))],
-        };
-        texts.iter().map(|text| b.element(ElementKind::Instruction, text)).collect()
+    /// A declaration's assignments (`x := 1`, none for `int x;`).
+    fn declared(node: Node, src: &str) -> Option<Vec<Vec<String>>> {
+        (node.kind() == "local_variable_declaration").then(|| declaration(node, src))
     }
 }
 
 /// The variable a for loop counts and its start: `int i = 0` or `i = 0` as its only
 /// initialization.
 fn counted<'t>(node: Node<'t>, src: &str) -> Option<(Node<'t>, Node<'t>)> {
-    let mut cursor = node.walk();
-    let inits: Vec<Node> = node.children_by_field_name("init", &mut cursor).collect();
-    match inits.as_slice() {
-        [init] if init.kind() == "local_variable_declaration" => {
-            let mut cursor = init.walk();
-            let declarators: Vec<Node> =
-                init.children_by_field_name("declarator", &mut cursor).collect();
-            let [d] = declarators.as_slice() else { return None };
-            Some((d.child_by_field_name("name")?, d.child_by_field_name("value")?))
-        }
-        [init] if init.kind() == "assignment_expression" => pseudo::counted_assignment(*init, src),
-        _ => None,
-    }
+    pseudo::counted(node, src, "local_variable_declaration", |d| {
+        Some((d.child_by_field_name("name")?, d.child_by_field_name("value")?))
+    })
 }
 
 impl Builder<'_, Java> {
@@ -132,9 +114,8 @@ impl Builder<'_, Java> {
         match expr.kind() {
             "method_invocation" => {
                 let object = expr.child_by_field_name("object");
-                let own = object.is_none_or(|o| o.kind() == "this");
-                if own {
-                    return vec![self.element(ElementKind::Call, &lines(expr, src))];
+                if object.is_none_or(|o| o.kind() == "this") {
+                    return vec![self.call(expr, true)];
                 }
             }
             "assignment_expression" => {
@@ -172,21 +153,6 @@ impl Builder<'_, Java> {
 
     fn try_statement(&mut self, node: Node) -> Element {
         let src = self.src;
-        let mut catches = Vec::new();
-        let mut finally = None;
-        let mut cursor = node.walk();
-        for child in node.named_children(&mut cursor) {
-            match child.kind() {
-                "catch_clause" => catches.push(Catch {
-                    name: catch_name(child, src),
-                    types: catch_type(child, src).split('|').map(|t| t.trim().to_owned()).collect(),
-                    filter: None,
-                    body: child.child_by_field_name("body"),
-                }),
-                "finally_clause" => finally = Some(child),
-                _ => {}
-            }
-        }
         let mut tried = Vec::new();
         if let Some(resources) = node.child_by_field_name("resources") {
             let mut cursor = resources.walk();
@@ -202,10 +168,13 @@ impl Builder<'_, Java> {
                 tried.push(self.element(ElementKind::Instruction, &text));
             }
         }
-        if let Some(body) = node.child_by_field_name("body") {
-            tried.extend(self.block(body));
-        }
-        self.try_element(tried, catches, finally)
+        tried.extend(self.body(node).elements);
+        self.try_from(node, tried, &["catch_clause"], |clause| Catch {
+            name: catch_name(clause, src),
+            types: catch_type(clause, src).split('|').map(|t| t.trim().to_owned()).collect(),
+            filter: None,
+            body: clause.child_by_field_name("body"),
+        })
     }
 }
 
@@ -219,7 +188,7 @@ fn group<'t>(node: Node<'t>, src: &str) -> Group<'t> {
         if child.kind() == "switch_label" {
             let label = node_text(child, src).trim();
             match label.strip_prefix("case") {
-                Some(rest) => labels.push(crate::text::one_line(rest)),
+                Some(rest) => labels.push(crate::text::squeeze(rest)),
                 None => default = true,
             }
         } else {
@@ -249,7 +218,7 @@ fn catch_type(clause: Node, src: &str) -> String {
     let mut cursor = clause.walk();
     let t =
         parameter.and_then(|p| p.named_children(&mut cursor).find(|c| c.kind() == "catch_type"));
-    t.map(|t| crate::text::one_line(node_text(t, src))).unwrap_or_default()
+    t.map(|t| crate::text::squeeze(node_text(t, src))).unwrap_or_default()
 }
 
 fn catch_name(clause: Node, src: &str) -> String {

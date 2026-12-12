@@ -48,7 +48,7 @@ pub fn new_element(d: &Diagram, kind: ElementKind, text: &[String]) -> Element {
         ElementKind::Call => Element::call(text),
         ElementKind::Jump => Element::jump(text),
         ElementKind::Alternative => Element::alternative(text),
-        ElementKind::Case => Element::case(&case_lines(text)),
+        ElementKind::Case => Element::case(text),
         ElementKind::For => Element::for_loop(text, crate::ForLoop::Free),
         ElementKind::While => Element::while_loop(text),
         ElementKind::Repeat => Element::repeat_loop(text),
@@ -60,13 +60,6 @@ pub fn new_element(d: &Diagram, kind: ElementKind, text: &[String]) -> Element {
         fit_for(d, &mut e);
     }
     e
-}
-
-/// A case element needs a selector, at least one case and the default line.
-fn case_lines(text: &[String]) -> Vec<String> {
-    let mut lines = text.to_vec();
-    lines.resize(lines.len().max(3), String::new());
-    lines
 }
 
 fn parallel_count(text: &[String]) -> usize {
@@ -171,7 +164,7 @@ pub fn set_text(d: &mut Diagram, at: &[usize], text: &[String]) -> Result<Select
     let kind = path::element(d, at).ok_or(EditError::NoSuchPlace)?.kind;
     match kind {
         ElementKind::Case => {
-            let lines = case_lines(text);
+            let lines = crate::create::case_lines(text);
             let e = path::element_mut(d, at).ok_or(EditError::NoSuchPlace)?;
             let cases = lines.len() - 2;
             while e.branches.len() - 1 > cases {
@@ -196,9 +189,8 @@ pub fn set_text(d: &mut Diagram, at: &[usize], text: &[String]) -> Result<Select
         }
     }
     if kind == ElementKind::For {
-        let mut e = path::element(d, at).cloned().ok_or(EditError::NoSuchPlace)?;
-        fit_for(d, &mut e);
-        *path::element_mut(d, at).ok_or(EditError::NoSuchPlace)? = e;
+        let keywords = ForKeywords::of(d);
+        keywords.fit(path::element_mut(d, at).ok_or(EditError::NoSuchPlace)?);
     }
     Ok(Selection::element(at))
 }
@@ -318,42 +310,68 @@ pub fn set_root(
 /// Fits a for loop's attributes to its text as Structorizer does on loading: `for i <- a to b
 /// by s` counts, `foreach x in c` traverses, anything else is free text.
 pub fn fit_for(d: &Diagram, e: &mut Element) {
-    let keyword = |name: &str, default: &str| {
-        d.header(name).map(str::trim).filter(|k| !k.is_empty()).unwrap_or(default).to_owned()
-    };
-    let (pre_for, post_for, step_for) =
-        (keyword("preFor", "for"), keyword("postFor", "to"), keyword("stepFor", "by"));
-    let (pre_for_in, post_for_in) = (keyword("preForIn", "foreach"), keyword("postForIn", "in"));
-    let ignore_case = d.header("ignoreCase") != Some("false");
-    let text = e.text().join(" ");
-    let text = text.trim();
+    ForKeywords::of(d).fit(e);
+}
 
-    for name in ["counterVar", "startValue", "endValue", "stepConst", "style", "insep"] {
-        e.attrs.remove(name);
-    }
-    if let Some(rest) = after_keyword(text, &pre_for_in, ignore_case)
-        && let Some((var, _)) = split_word(rest, &post_for_in, ignore_case)
-    {
-        e.set_traversal(var.trim(), &post_for_in);
-        return;
-    }
-    let rest = after_keyword(text, &pre_for, ignore_case);
-    let counting = rest.and_then(|rest| {
-        let (var, rest) = rest.split_once("<-").or_else(|| rest.split_once(":="))?;
-        let (start, rest) = split_word(rest, &post_for, ignore_case)?;
-        let (end, step) = match split_word(rest, &step_for, ignore_case) {
-            Some((end, step)) => (end, step.trim()),
-            None => (rest, "1"),
+/// The keywords of a diagram's for loops, which [`fit_for`] reads a loop's text with.
+struct ForKeywords {
+    pre_for: String,
+    post_for: String,
+    step_for: String,
+    pre_for_in: String,
+    post_for_in: String,
+    ignore_case: bool,
+}
+
+impl ForKeywords {
+    fn of(d: &Diagram) -> ForKeywords {
+        let keyword = |name: &str, default: &str| {
+            d.header(name).map(str::trim).filter(|k| !k.is_empty()).unwrap_or(default).to_owned()
         };
-        Some((var.trim(), start.trim(), end.trim(), step))
-    });
-    match counting {
-        Some((var, start, end, step)) if !var.is_empty() => e.set_counting(var, start, end, step),
-        _ => {
-            e.set_attr("counterVar", "dummy_counter");
-            e.set_attr("startValue", rest.unwrap_or(text).trim());
-            e.set_attr("stepConst", "1");
-            e.set_attr("style", "FREETEXT");
+        ForKeywords {
+            pre_for: keyword("preFor", "for"),
+            post_for: keyword("postFor", "to"),
+            step_for: keyword("stepFor", "by"),
+            pre_for_in: keyword("preForIn", "foreach"),
+            post_for_in: keyword("postForIn", "in"),
+            ignore_case: d.header("ignoreCase") != Some("false"),
+        }
+    }
+
+    fn fit(&self, e: &mut Element) {
+        let ignore_case = self.ignore_case;
+        let text = e.text().join(" ");
+        let text = text.trim();
+
+        for name in ["counterVar", "startValue", "endValue", "stepConst", "style", "insep"] {
+            e.attrs.remove(name);
+        }
+        if let Some(rest) = after_keyword(text, &self.pre_for_in, ignore_case)
+            && let Some((var, _)) = split_word(rest, &self.post_for_in, ignore_case)
+        {
+            e.set_traversal(var.trim(), &self.post_for_in);
+            return;
+        }
+        let rest = after_keyword(text, &self.pre_for, ignore_case);
+        let counting = rest.and_then(|rest| {
+            let (var, rest) = rest.split_once("<-").or_else(|| rest.split_once(":="))?;
+            let (start, rest) = split_word(rest, &self.post_for, ignore_case)?;
+            let (end, step) = match split_word(rest, &self.step_for, ignore_case) {
+                Some((end, step)) => (end, step.trim()),
+                None => (rest, "1"),
+            };
+            Some((var.trim(), start.trim(), end.trim(), step))
+        });
+        match counting {
+            Some((var, start, end, step)) if !var.is_empty() => {
+                e.set_counting(var, start, end, step)
+            }
+            _ => {
+                e.set_attr("counterVar", "dummy_counter");
+                e.set_attr("startValue", rest.unwrap_or(text).trim());
+                e.set_attr("stepConst", "1");
+                e.set_attr("style", "FREETEXT");
+            }
         }
     }
 }
@@ -419,7 +437,7 @@ fn keyword_end(text: &str, keyword: &str, ignore_case: bool) -> Option<usize> {
 
 /// The path of the element that holds the sequence `seq`, if it is a branch.
 pub fn owner(seq: &[usize]) -> Option<Path> {
-    (!seq.is_empty()).then(|| seq[..seq.len() - 1].to_vec())
+    seq.split_last().map(|(_, owner)| owner.to_vec())
 }
 
 /// Whether the element at `path` has text the editor shows (all but forever loops).

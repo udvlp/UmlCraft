@@ -3,15 +3,9 @@
 use tree_sitter::Node;
 use umlcraft_reverse::SourceLanguage;
 use umlcraft_reverse::comment;
-
-pub fn node_text<'s>(node: Node, src: &'s str) -> &'s str {
-    &src[node.byte_range()]
-}
-
-/// Whitespace runs (line breaks included) as single spaces.
-pub fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+/// A node's source text, and whitespace runs (line breaks included) as single spaces: as the
+/// class import reads them.
+pub use umlcraft_reverse::lang::{node_text, squeeze};
 
 /// A node's text as lines: the first as it starts, the following ones without the
 /// indentation the node's first line has in the file, trailing blanks removed.

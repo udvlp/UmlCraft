@@ -100,11 +100,7 @@ fn normal_element(root: &Diagram, e: &Element) -> Element {
         ElementKind::Instruction => n.set_attr("rotated", bit(flag("rotated"))),
         ElementKind::Call => n.set_attr("ismethoddecl", bit(flag("ismethoddecl"))),
         ElementKind::Alternative | ElementKind::Case => {
-            let mut colors: Vec<String> = e
-                .branch_colors()
-                .into_iter()
-                .map(|c| c.map(Color::to_hex).unwrap_or_default())
-                .collect();
+            let mut colors = branch_hexes(e);
             colors.resize(n.branches.len().max(1), String::new());
             n.set_attr("branch_colors", colors.join(","));
         }
@@ -113,6 +109,11 @@ fn normal_element(root: &Diagram, e: &Element) -> Element {
     }
     n.set_disabled(e.disabled());
     n
+}
+
+/// The colours of an element's branches as written, empty for none.
+fn branch_hexes(e: &Element) -> Vec<String> {
+    e.branch_colors().into_iter().map(|c| c.map(Color::to_hex).unwrap_or_default()).collect()
 }
 
 fn bit(on: bool) -> &'static str {
@@ -221,11 +222,7 @@ mod records {
             disabled: e.disabled(),
             rotated: flag("rotated"),
             method_declaration: flag("ismethoddecl"),
-            branch_colors: e
-                .branch_colors()
-                .into_iter()
-                .map(|c| c.map(Color::to_hex).unwrap_or_default())
-                .collect(),
+            branch_colors: branch_hexes(e),
             branches: e.branches.iter().map(|b| b.elements.iter().map(item).collect()).collect(),
         }
     }

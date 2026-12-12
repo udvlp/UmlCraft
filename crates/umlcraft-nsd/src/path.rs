@@ -8,10 +8,20 @@ pub use crate::layout::Path;
 
 /// The sequence at `seq` (an even-length path).
 pub fn sequence<'a>(d: &'a Diagram, seq: &[usize]) -> Option<&'a Sequence> {
-    let mut s = &d.children;
+    descend(&d.children, seq, |s, e, b| s.elements.get(e)?.branches.get(b))
+}
+
+/// The sequence at `seq` below `root`, of the model or of a layout: `branch(s, e, b)` is
+/// branch `b` of element `e` of `s`.
+pub(crate) fn descend<'a, S>(
+    root: &'a S,
+    seq: &[usize],
+    branch: impl Fn(&'a S, usize, usize) -> Option<&'a S>,
+) -> Option<&'a S> {
+    let mut s = root;
     for pair in seq.chunks(2) {
         let [e, b] = pair else { return None };
-        s = s.elements.get(*e)?.branches.get(*b)?;
+        s = branch(s, *e, *b)?;
     }
     Some(s)
 }
