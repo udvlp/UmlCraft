@@ -15,19 +15,18 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 use umlcraft_model::{
-    ActivityNodeKind, Aggregation, AssociationEnd, AssociationProps, Color, DfdNotation,
-    DiagramKind, ElementData, ElementKind, ErAction, ErDisplay, ErIndex, ErKey, ErNotation, Id,
-    InstanceKind, InstanceProps, InteractionOperator, LifelineProps, LinkEnd, LinkProps,
-    MessageSort, Model, Multiplicity, Navigability, ObjectEffect, ObjectOrdering,
-    ParameterDirections, Presentation, Shape, Style, TableOrder, TemplateParameterKind, TypeRef,
-    Visibility,
+    ActivityNodeKind, AssociationEnd, AssociationProps, Color, DfdNotation, DiagramKind,
+    ElementData, ElementKind, ErAction, ErDisplay, ErIndex, ErKey, ErNotation, Id, InstanceKind,
+    InstanceProps, InteractionOperator, LifelineProps, LinkEnd, LinkProps, MessageSort, Model,
+    Multiplicity, ObjectEffect, ObjectOrdering, ParameterDirections, Presentation, Shape, Style,
+    TableOrder, TemplateParameterKind, TypeRef, Visibility,
 };
 use umlcraft_notation::er::CardinalityReading;
 use umlcraft_notation::member::{self, member_text};
 use umlcraft_notation::object;
 use umlcraft_notation::sequence::operator_keyword;
 
-use crate::labels::{self, VISIBILITIES};
+use crate::labels::{self, AGGREGATIONS, NAVIGABILITIES, VISIBILITIES};
 use crate::nsd::{NsdProperties, NsdView};
 use crate::workspace::Workspace;
 
@@ -74,10 +73,6 @@ macro_rules! kind_flag {
     };
 }
 
-const NAVIGABILITIES: [Navigability; 3] =
-    [Navigability::Unspecified, Navigability::Navigable, Navigability::NonNavigable];
-const AGGREGATIONS: [Aggregation; 3] =
-    [Aggregation::None, Aggregation::Shared, Aggregation::Composite];
 const SORTS: [MessageSort; 5] = [
     MessageSort::Synchronous,
     MessageSort::Asynchronous,
@@ -300,15 +295,11 @@ pub struct PropertiesPanel {
 }
 
 fn navigability_items() -> Vec<SharedString> {
-    ["navigability.unspecified", "navigability.navigable", "navigability.non_navigable"]
-        .map(|k| t!(k).to_string().into())
-        .to_vec()
+    NAVIGABILITIES.iter().map(|(_, k)| t!(*k).to_string().into()).collect()
 }
 
 fn aggregation_items() -> Vec<SharedString> {
-    ["aggregation.none", "aggregation.shared", "aggregation.composite"]
-        .map(|k| t!(k).to_string().into())
-        .to_vec()
+    AGGREGATIONS.iter().map(|(_, k)| t!(*k).to_string().into()).collect()
 }
 
 fn visibility_items() -> Vec<SharedString> {
@@ -912,7 +903,7 @@ impl PropertiesPanel {
                 cx,
                 &end.navigability,
                 move |this, ix, cx| {
-                    let Some(n) = NAVIGABILITIES.get(ix).copied() else { return };
+                    let Some(&(n, _)) = NAVIGABILITIES.get(ix) else { return };
                     this.apply_shown(cx, move |data| match &mut data.kind {
                         ElementKind::Association(p) => p.ends[i].navigability = n,
                         ElementKind::Link(p) => p.ends[i].navigability = n,
@@ -921,7 +912,7 @@ impl PropertiesPanel {
                 },
             ));
             subscriptions.push(Self::on_pick(window, cx, &end.aggregation, move |this, ix, cx| {
-                let Some(a) = AGGREGATIONS.get(ix).copied() else { return };
+                let Some(&(a, _)) = AGGREGATIONS.get(ix) else { return };
                 this.apply_shown(cx, move |data| match &mut data.kind {
                     ElementKind::Association(p) => p.ends[i].aggregation = a,
                     ElementKind::Link(p) => p.ends[i].aggregation = a,
@@ -1845,9 +1836,9 @@ impl PropertiesPanel {
                 self.association_ids = references;
                 for (i, end) in p.ends.iter().enumerate() {
                     set(&self.ends[i].role, end.role.clone(), window, cx);
-                    let n = NAVIGABILITIES.iter().position(|&x| x == end.navigability);
+                    let n = NAVIGABILITIES.iter().position(|&(x, _)| x == end.navigability);
                     choose(&self.ends[i].navigability, n, window, cx);
-                    let a = AGGREGATIONS.iter().position(|&x| x == end.aggregation);
+                    let a = AGGREGATIONS.iter().position(|&(x, _)| x == end.aggregation);
                     choose(&self.ends[i].aggregation, a, window, cx);
                 }
             }
@@ -2011,9 +2002,9 @@ impl PropertiesPanel {
                 let m = end.multiplicity.map(|m| m.to_string()).unwrap_or_default();
                 set(&self.ends[i].multiplicity, m, window, cx);
                 set(&self.ends[i].constraints, end.constraints.join(", "), window, cx);
-                let n = NAVIGABILITIES.iter().position(|&x| x == end.navigability);
+                let n = NAVIGABILITIES.iter().position(|&(x, _)| x == end.navigability);
                 choose(&self.ends[i].navigability, n, window, cx);
-                let a = AGGREGATIONS.iter().position(|&x| x == end.aggregation);
+                let a = AGGREGATIONS.iter().position(|&(x, _)| x == end.aggregation);
                 choose(&self.ends[i].aggregation, a, window, cx);
             }
         }
@@ -2218,9 +2209,18 @@ impl Render for PropertiesPanel {
                         t!("prop.type"),
                         div().text_sm().child(t!("tool.line").to_string()),
                     ))
-                    .child(flag("line-dashed", t!("prop.dashed").into(), dashed, 0))
-                    .child(flag("line-start-arrow", t!("prop.start_arrow").into(), start_arrow, 1))
-                    .child(flag("line-end-arrow", t!("prop.end_arrow").into(), end_arrow, 2));
+                    .children(
+                        [
+                            ("line-dashed", "prop.dashed", dashed),
+                            ("line-start-arrow", "prop.start_arrow", start_arrow),
+                            ("line-end-arrow", "prop.end_arrow", end_arrow),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(which, (id, key, checked))| {
+                            flag(id, t!(key).into(), checked, which)
+                        }),
+                    );
             }
             Some((topic, Shape::Topic { text, parent, folded, boundary, left, .. })) => {
                 let (folded, boundary, left) = (*folded, *boundary, *left);
@@ -2243,18 +2243,27 @@ impl Render for PropertiesPanel {
                         },
                     )
                 };
-                let mut body = body
+                let body = body
                     .child(field(
                         muted,
                         t!("prop.type"),
                         div().text_sm().child(t!("kind.topic").to_string()),
                     ))
                     .child(div().text_sm().whitespace_normal().child(text.clone()))
-                    .child(flag("topic-folded", t!("prop.topic_folded").into(), folded, 0))
-                    .child(flag("topic-cloud", t!("prop.topic_cloud").into(), boundary, 1));
-                if main {
-                    body = body.child(flag("topic-left", t!("prop.topic_left").into(), left, 2));
-                }
+                    .children(
+                        [
+                            ("topic-folded", "prop.topic_folded", folded),
+                            ("topic-cloud", "prop.topic_cloud", boundary),
+                            ("topic-left", "prop.topic_left", left),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        // Only main topics choose their side.
+                        .take(if main { 3 } else { 2 })
+                        .map(|(which, (id, key, checked))| {
+                            flag(id, t!(key).into(), checked, which)
+                        }),
+                    );
                 return body;
             }
             _ => {}

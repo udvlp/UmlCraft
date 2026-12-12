@@ -35,11 +35,9 @@ pub fn set_props(
     diagram: Id,
     f: impl FnOnce(&mut TraceabilityProps),
 ) -> umlcraft_model::Result<()> {
-    tx.update(diagram, |data| {
-        if let ElementKind::Diagram(p) = &mut data.kind {
-            f(&mut p.trace);
-            p.trace.depth = p.trace.depth.clamp(1, umlcraft_model::trace::MAX_DEPTH);
-        }
+    tx.update_diagram(diagram, |p| {
+        f(&mut p.trace);
+        p.trace.depth = p.trace.depth.clamp(1, umlcraft_model::trace::MAX_DEPTH);
     })
 }
 
@@ -271,7 +269,7 @@ pub fn root_at(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use umlcraft_model::{Document, ElementData};
+    use umlcraft_model::{DiagramProps, Document, ElementData, TraceabilityProps};
 
     #[test]
     fn a_map_shows_what_its_root_depends_on_left_and_what_depends_on_it_right() {
@@ -297,10 +295,10 @@ mod tests {
                     ),
                 )?;
             }
-            let mut kind = ElementKind::diagram(DiagramKind::TraceabilityMap);
-            if let ElementKind::Diagram(p) = &mut kind {
-                p.trace.root = Some(ids["Order"]);
-            }
+            let kind = ElementKind::Diagram(DiagramProps {
+                trace: TraceabilityProps { root: Some(ids["Order"]), ..Default::default() },
+                ..DiagramProps::new(DiagramKind::TraceabilityMap)
+            });
             ids.insert("map", tx.create(root, ElementData::new("Trace", kind))?);
             Ok(())
         })
@@ -347,11 +345,10 @@ mod tests {
                 });
                 tx.create(owner, ElementData::new("", kind))?;
             }
-            let mut kind = ElementKind::diagram(DiagramKind::TraceabilityMap);
-            if let ElementKind::Diagram(p) = &mut kind {
-                p.trace.root = Some(ids[root]);
-                p.trace.depth = depth;
-            }
+            let kind = ElementKind::Diagram(DiagramProps {
+                trace: TraceabilityProps { root: Some(ids[root]), depth, ..Default::default() },
+                ..DiagramProps::new(DiagramKind::TraceabilityMap)
+            });
             ids.insert("map", tx.create(owner, ElementData::new("Trace", kind))?);
             Ok(())
         })

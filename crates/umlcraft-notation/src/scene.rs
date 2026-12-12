@@ -746,6 +746,26 @@ pub struct Row {
     pub color: Option<Color>,
 }
 
+impl Row {
+    /// `text` in `rect`, left-aligned in a plain font of `size`, as a name of no element; the
+    /// rest is set with struct update syntax.
+    pub fn plain(text: String, rect: Rect, size: f32) -> Self {
+        Self {
+            text,
+            rect,
+            size,
+            bold: false,
+            italic: false,
+            underline: false,
+            align: LabelAlign::Left,
+            role: RowRole::Name,
+            element: None,
+            hinted: false,
+            color: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineStyle {
     Solid,
@@ -3854,7 +3874,7 @@ fn layout_use_case(
 /// out of them (a vertex belongs to the state its center lies in). Moving a container moves its
 /// contents.
 pub fn with_contents(model: &Model, scene: &Scene, ids: &[Id]) -> Vec<Id> {
-    let nodes: HashMap<Id, &NodeShape> = scene.nodes.iter().map(|n| (n.id, n)).collect();
+    let nodes = scene.nodes_by_id();
     let mut result: Vec<Id> = ids.to_vec();
     let mut taken: HashSet<Id> = result.iter().copied().collect();
     let mut i = 0;

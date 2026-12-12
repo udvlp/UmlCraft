@@ -11,10 +11,10 @@ use std::collections::HashMap;
 use umlcraft_model::Refusal;
 
 use umlcraft_model::{
-    ElementKind, Id, Model, ModelError, Point, Presentation, Rect, Result, Size, Tx, View,
+    Element, ElementKind, Id, Model, ModelError, Point, Presentation, Rect, Result, Size, Tx, View,
 };
 
-use crate::composite::{border_distance, snap};
+use crate::composite::{innermost_at, nearest_border, snap};
 use crate::palette::{NodeTool, owner_for, unique_name};
 use crate::scene::{self, EXCEPTION_GAP, EXCEPTION_HEIGHT, EXCEPTION_WIDTH, PIN_SIZE, TextMeasure};
 
@@ -26,23 +26,15 @@ const NEAR_ACTION: f32 = 20.0;
 const FRAME_TOP: f32 = 40.0;
 const FRAME_MARGIN: f32 = 20.0;
 
-fn is_action(model: &Model, p: &Presentation) -> bool {
-    p.element
-        .and_then(|e| model.get(e))
-        .is_some_and(|e| matches!(e.kind(), ElementKind::ActivityNode(n) if n.node.is_action()))
+fn is_action(e: &Element) -> bool {
+    matches!(e.kind(), ElementKind::ActivityNode(n) if n.node.is_action())
 }
 
-/// The action node of `view` a pin dropped with its center at `at` goes on: the one drawn
-/// around the point, else the one whose border is nearest, within reach.
+/// The action node of `view` a pin dropped with its center at `at` goes on: the innermost one
+/// drawn around the point, else the one whose border is nearest, within reach.
 fn action_at<'v>(model: &Model, view: &'v View, at: Point) -> Option<&'v Presentation> {
-    view.presentations()
-        .iter()
-        .filter(|p| is_action(model, p))
-        .filter_map(|p| Some((p, p.bounds()?)))
-        .map(|(p, r)| (p, if r.contains(at) { -1.0 } else { border_distance(r, at) }))
-        .filter(|(_, d)| *d <= NEAR_ACTION)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(p, _)| p)
+    innermost_at(model, view, at, is_action)
+        .or_else(|| nearest_border(model, view, at, NEAR_ACTION, |_, e| is_action(e)))
 }
 
 /// The frame of `diagram` (a node of the diagram itself), if it has one.
@@ -188,11 +180,6 @@ impl PinLabel {
         let text = self.width() / 2.0;
         let left = if self.exception { half + EXCEPTION_GAP + EXCEPTION_WIDTH } else { half };
         (text.max(left), text.max(half))
-    }
-
-    /// What it covers with its square at `square`.
-    fn cover(&self, square: Rect) -> Rect {
-        scene::pin_cover(square, self.side, &self.rows, self.exception)
     }
 }
 
@@ -474,7 +461,8 @@ pub fn place_pin(tx: &mut Tx<'_>, diagram: Id, pin: Id, measure: &dyn TextMeasur
     // How the pin on `side` at `at` runs into the others once the action has grown by `dx` to
     // the right and `dy` down; the pins on the right and bottom go along.
     let clash = |side: u8, at: f32, dx: f32, dy: f32| {
-        let cover = PinLabel { side, ..new.clone() }.cover(pin_square(grown(dx, dy), side, at));
+        let square = pin_square(grown(dx, dy), side, at);
+        let cover = scene::pin_cover(square, side, &new.rows, new.exception);
         let mut clash = Clash::None;
         for &(p, o) in &others {
             let o = match p.side {

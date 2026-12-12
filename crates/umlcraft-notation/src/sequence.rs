@@ -876,19 +876,7 @@ pub(crate) fn fitted_head(
 }
 
 fn plain_row(text: String, element: Id) -> Row {
-    Row {
-        text,
-        rect: Rect::default(),
-        size: 12.0,
-        bold: false,
-        italic: false,
-        underline: false,
-        align: LabelAlign::Left,
-        role: RowRole::Member,
-        element: Some(element),
-        hinted: false,
-        color: None,
-    }
+    Row { role: RowRole::Member, element: Some(element), ..Row::plain(text, Rect::default(), 12.0) }
 }
 
 /// The tab of a fragment or interaction use: the keyword with 10 on either side.

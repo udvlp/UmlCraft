@@ -455,11 +455,7 @@ pub fn set_notation(
     measure: &dyn crate::scene::TextMeasure,
 ) -> Result<()> {
     let before = self::notation(tx.model(), diagram);
-    tx.update(diagram, |data| {
-        if let ElementKind::Diagram(p) = &mut data.kind {
-            p.notation = notation;
-        }
-    })?;
+    tx.update_diagram(diagram, |p| p.notation = notation)?;
     if before.lists_attributes() == notation.lists_attributes() {
         return Ok(());
     }
@@ -1068,15 +1064,7 @@ mod tests {
         };
         assert_eq!(shown(&d), ("[1,1]".into(), "[0,n]".into()));
         // Read at the entity, each end shows the other's: a customer books any number.
-        d.doc
-            .edit("reading", |tx| {
-                tx.update(diagram, |data| {
-                    if let ElementKind::Diagram(p) = &mut data.kind {
-                        p.look_here = true;
-                    }
-                })
-            })
-            .unwrap();
+        d.doc.edit("reading", |tx| tx.update_diagram(diagram, |p| p.look_here = true)).unwrap();
         assert_eq!(cardinality_reading(d.doc.model(), diagram), LookHere);
         assert_eq!(shown(&d), ("(0,n)".into(), "(1,1)".into()));
         // Setting what an end shows sets the other end's cardinality.
@@ -1133,11 +1121,9 @@ mod tests {
         // Ratios win over reading at the entity.
         d.doc
             .edit("ratios", |tx| {
-                tx.update(diagram, |data| {
-                    if let ElementKind::Diagram(p) = &mut data.kind {
-                        p.ratios = true;
-                        p.look_here = true;
-                    }
+                tx.update_diagram(diagram, |p| {
+                    p.ratios = true;
+                    p.look_here = true;
                 })
             })
             .unwrap();
@@ -1175,15 +1161,7 @@ mod tests {
         d.doc.edit("none", |tx| set_shown_cardinality(tx, flight_part, None, Ratios)).unwrap();
         assert_eq!(shown(&d, &[at_flight]), [""]);
         // IE leaves ratios to Chen.
-        d.doc
-            .edit("ie", |tx| {
-                tx.update(diagram, |data| {
-                    if let ElementKind::Diagram(p) = &mut data.kind {
-                        p.notation = ErNotation::Ie;
-                    }
-                })
-            })
-            .unwrap();
+        d.doc.edit("ie", |tx| tx.update_diagram(diagram, |p| p.notation = ErNotation::Ie)).unwrap();
         assert_eq!(cardinality_reading(d.doc.model(), diagram), LookAcross);
     }
 

@@ -642,6 +642,7 @@ status:
   opening: Projekt wird geöffnet …
   nothing_to_show: Das geöffnete Diagramm zeigt davon schon alles, was es zeigen kann.
   picture_unreadable: "%{file} ist kein SVG-Bild, das UmlCraft zeichnen kann."
+  axis_full: "Die Zeitachse hat schon %{max} Zeitpunkte, mehr kann sie nicht haben."
   busy: Warte, bis der laufende Dateivorgang fertig ist.
   no_diagram_font: Weder Arial noch Liberation Sans ist installiert, deshalb nutzen Diagrammtexte eine andere Schrift und passen eventuell nicht in ihre Kästen.
   cancel: Abbrechen

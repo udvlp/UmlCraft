@@ -445,7 +445,10 @@ impl Changes {
                     return Err(if allowed.is_empty() {
                         format!("a {what} has no `{key}`")
                     } else {
-                        format!("a {what} on a timing diagram takes {}, not `{key}`", list(allowed))
+                        format!(
+                            "a {what} on a timing diagram takes {}, not `{key}`",
+                            backticked(allowed)
+                        )
                     });
                 }
                 changes.shapes.push((diagram, p.id, shape));
@@ -468,10 +471,6 @@ impl Changes {
         }
         Ok(())
     }
-}
-
-fn list(keys: &[&str]) -> String {
-    keys.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ")
 }
 
 /// Whether presentation `id` is a message or constraint drawn on a timing diagram, which

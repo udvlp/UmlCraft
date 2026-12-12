@@ -100,3 +100,34 @@ fn a_new_topic_takes_folding_cloud_and_color() {
     let ideas = view.get(r[2]["element"].diagram()).unwrap();
     assert_eq!(ideas.style.stroke.map(|c| c.to_string()).as_deref(), Some("#996633"));
 }
+
+/// A topic's place (`parent`, `index`, `side`, `floating`) on another element, such as a
+/// comment on the mind map, is refused, as its looks are, not ignored.
+#[test]
+fn topic_places_are_for_topics_only() {
+    let mut host = Headless::new();
+    let r = build(
+        &mut host,
+        json!([
+            { "tool": "create_diagram", "arguments": { "kind": "mind_map", "name": "Release" } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram", "tool": "topic", "name": "Features" } }
+        ]),
+    );
+    let d = r[0]["diagram"].clone();
+    let comment = json!({ "diagram": d, "tool": "comment", "name": "A", "side": "left" });
+    let why = refusal(&mut host, "create_element", comment);
+    assert!(why.contains("side"), "{why}");
+    let comment =
+        run(&mut host, "create_element", json!({ "diagram": d, "tool": "comment", "name": "A" }));
+    for (key, value) in [
+        ("parent", r[1]["element"].clone()),
+        ("index", json!(0)),
+        ("side", json!("left")),
+        ("floating", json!(true)),
+    ] {
+        let mut args = json!({ "id": comment["element"] });
+        args[key] = value;
+        let why = refusal(&mut host, "update_element", args);
+        assert!(why.contains(key), "{why}");
+    }
+}

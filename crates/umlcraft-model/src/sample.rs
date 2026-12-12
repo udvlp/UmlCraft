@@ -4,19 +4,21 @@
 //! Used by tests and the format round trip; the app's sample project is its own
 //! (`umlcraft-mcp/src/sample.rs`).
 
-use crate::crud::{Crud, CrudAccessProps, CrudGroup};
+use crate::crud::{Crud, CrudAccessProps, CrudGroup, CrudMatrixProps};
 use crate::diagram::{Color, DiagramKind, Presentation, Shape};
 use crate::document::Document;
 use crate::element::{
-    ActivityNodeKind, Aggregation, ClassifierProps, CombinedFragmentProps, DirectedProps,
-    ElementData, ElementKind, InstanceKind, InstanceProps, InteractionOperandProps,
-    InteractionOperator, LifelineProps, MessageSort, Multiplicity, PseudostateKind,
-    RequirementProps, RequirementRelation, SlotProps, StateProps, TestCaseProps, TransitionProps,
-    TypeRef, Visibility,
+    ActivityEdgeProps, ActivityNodeKind, Aggregation, AssociationProps, ClassifierProps,
+    CombinedFragmentProps, DiagramProps, DirectedProps, ElementData, ElementKind, InstanceKind,
+    InstanceProps, InteractionOperandProps, InteractionOperator, LifelineProps, LinkEnd, LinkProps,
+    MessageProps, MessageSort, Multiplicity, PseudostateKind, RequirementProps,
+    RequirementRelation, SlotProps, StateProps, TestCaseProps, TransitionProps, TypeRef,
+    Visibility,
 };
 use crate::geometry::{Point, Rect};
 use crate::id::Id;
 use crate::model::Model;
+use crate::trace::TraceabilityProps;
 
 /// Ids of the interesting elements in [`order_system`].
 #[derive(Clone, Copy, Debug)]
@@ -70,14 +72,13 @@ pub fn order_system() -> (Document, OrderSystem) {
             let premium =
                 tx.create(domain, ElementData::new("PremiumCustomer", ElementKind::class()))?;
 
-            let mut association = ElementKind::association(order, customer);
-            if let ElementKind::Association(p) = &mut association {
-                p.ends[0].multiplicity = Some(Multiplicity::MANY);
-                p.ends[1].multiplicity = Some(Multiplicity::ONE);
-                p.ends[1].role = "customer".into();
-                p.ends[0].aggregation = Aggregation::None;
-            }
-            let order_customer = tx.create(domain, ElementData::new("", association))?;
+            let mut association = AssociationProps::new(order, customer);
+            association.ends[0].multiplicity = Some(Multiplicity::MANY);
+            association.ends[1].multiplicity = Some(Multiplicity::ONE);
+            association.ends[1].role = "customer".into();
+            association.ends[0].aggregation = Aggregation::None;
+            let order_customer =
+                tx.create(domain, ElementData::new("", ElementKind::Association(association)))?;
             let premium_generalization = tx.create(
                 domain,
                 ElementData::new("", ElementKind::generalization(premium, customer)),
@@ -167,17 +168,20 @@ pub fn order_system() -> (Document, OrderSystem) {
                     }),
                 ),
             )?;
-            let add_item = tx.create(each_item, {
-                let mut kind = ElementKind::message(
-                    MessageSort::Synchronous,
-                    customer_lifeline,
-                    order_lifeline,
-                );
-                if let ElementKind::Message(p) = &mut kind {
-                    p.arguments = "item".into();
-                }
-                ElementData::new("addItem", kind)
-            })?;
+            let add_item = tx.create(
+                each_item,
+                ElementData::new(
+                    "addItem",
+                    ElementKind::Message(MessageProps {
+                        arguments: "item".into(),
+                        ..MessageProps::new(
+                            MessageSort::Synchronous,
+                            customer_lifeline,
+                            order_lifeline,
+                        )
+                    }),
+                ),
+            )?;
             let submit = tx.create(
                 interaction,
                 ElementData::new(
@@ -189,14 +193,16 @@ pub fn order_system() -> (Document, OrderSystem) {
                     ),
                 ),
             )?;
-            let confirmation = tx.create(interaction, {
-                let mut kind =
-                    ElementKind::message(MessageSort::Reply, order_lifeline, customer_lifeline);
-                if let ElementKind::Message(p) = &mut kind {
-                    p.return_value = "confirmation".into();
-                }
-                ElementData::new("", kind)
-            })?;
+            let confirmation = tx.create(
+                interaction,
+                ElementData::new(
+                    "",
+                    ElementKind::Message(MessageProps {
+                        return_value: "confirmation".into(),
+                        ..MessageProps::new(MessageSort::Reply, order_lifeline, customer_lifeline)
+                    }),
+                ),
+            )?;
             // Laid out as Astah would: the frame, lifeline heads 110 × 30, the loop around the
             // first call, bars of 25 for the calls, the reply at the end of the second one. Each
             // call has its own bar on the customer too: a bar started inside the loop ends there.
@@ -267,10 +273,11 @@ pub fn order_system() -> (Document, OrderSystem) {
                 (ship, shipped, "", vec![]),
                 (cancel, cancelled, "", vec![]),
             ] {
-                let mut kind = ElementKind::flow(from.0, to.0);
-                if let ElementKind::ActivityEdge(p) = &mut kind {
-                    p.guard = guard.into();
-                }
+                let kind = ElementKind::ActivityEdge(ActivityEdgeProps {
+                    source: from.0,
+                    target: to.0,
+                    guard: guard.into(),
+                });
                 let flow = tx.create(activity, ElementData::new("", kind))?;
                 tx.add_edge(activity_diagram, Some(flow), from.1, to.1, waypoints)?;
             }
@@ -395,12 +402,17 @@ pub fn order_system() -> (Document, OrderSystem) {
             slot(tx, ada, name, "\"Ada\"")?;
             let total = attribute(tx, order);
             slot(tx, o1, total, "120")?;
-            let mut link = ElementKind::link(o1, ada);
-            if let ElementKind::Link(p) = &mut link {
-                p.ends[1].role = "customer".into();
-                p.association = Some(order_customer);
-                p.ends[1].navigability = crate::Navigability::Navigable;
-            }
+            let link = ElementKind::Link(LinkProps {
+                ends: [
+                    LinkEnd::new(o1),
+                    LinkEnd {
+                        role: "customer".into(),
+                        navigability: crate::Navigability::Navigable,
+                        ..LinkEnd::new(ada)
+                    },
+                ],
+                association: Some(order_customer),
+            });
             let placed = tx.create(domain, ElementData::new("", link))?;
             let object_diagram = tx.create(
                 domain,
@@ -545,11 +557,10 @@ pub fn order_system() -> (Document, OrderSystem) {
                 ),
             )?;
             // What the order depends on and what depends on it, computed from the model.
-            let mut trace = ElementKind::diagram(DiagramKind::TraceabilityMap);
-            if let ElementKind::Diagram(p) = &mut trace {
-                p.trace.root = Some(order);
-                p.trace.depth = 2;
-            }
+            let trace = ElementKind::Diagram(DiagramProps {
+                trace: TraceabilityProps { root: Some(order), depth: 2, ..Default::default() },
+                ..DiagramProps::new(DiagramKind::TraceabilityMap)
+            });
             tx.create(domain, ElementData::new("Order trace", trace))?;
             // An order's states along a time axis: the customer submits it, the order is
             // checked, then shipped within a bound.
@@ -590,10 +601,10 @@ pub fn order_system() -> (Document, OrderSystem) {
                     }),
                 ),
             )?;
-            let mut kind = ElementKind::diagram(DiagramKind::Timing);
-            if let ElementKind::Diagram(p) = &mut kind {
-                p.timing = crate::timing::TimingProps::numbered(8);
-            }
+            let kind = ElementKind::Diagram(DiagramProps {
+                timing: crate::timing::TimingProps::numbered(8),
+                ..DiagramProps::new(DiagramKind::Timing)
+            });
             let timing_diagram = tx.create(life, ElementData::new("Order life", kind))?;
             let lane = Rect::new(10.0, 50.0, 0.0, 40.0);
             let shopper_lane = tx.add_node(timing_diagram, Some(shopper), lane)?;
@@ -641,15 +652,20 @@ pub fn order_system() -> (Document, OrderSystem) {
             )?;
             // What placing an order does with the classes: it reads the customer and creates
             // the order.
-            let mut matrix = ElementKind::diagram(DiagramKind::CrudMatrix);
-            if let ElementKind::Diagram(p) = &mut matrix {
-                p.crud.rows =
-                    vec![CrudGroup { diagram: Some(use_case_diagram), members: vec![place_order] }];
-                p.crud.columns = vec![CrudGroup {
-                    diagram: Some(class_diagram),
-                    members: vec![customer, order, premium],
-                }];
-            }
+            let matrix = ElementKind::Diagram(DiagramProps {
+                crud: CrudMatrixProps {
+                    rows: vec![CrudGroup {
+                        diagram: Some(use_case_diagram),
+                        members: vec![place_order],
+                    }],
+                    columns: vec![CrudGroup {
+                        diagram: Some(class_diagram),
+                        members: vec![customer, order, premium],
+                    }],
+                    ..Default::default()
+                },
+                ..DiagramProps::new(DiagramKind::CrudMatrix)
+            });
             tx.create(domain, ElementData::new("CRUD", matrix))?;
             for (data, access) in [(customer, "R"), (order, "C")] {
                 let kind = ElementKind::CrudAccess(CrudAccessProps {
@@ -742,10 +758,11 @@ pub fn order_system() -> (Document, OrderSystem) {
                 (paid, remind, "no"),
                 (print, end, ""),
             ] {
-                let mut kind = ElementKind::flow(from.0, to.0);
-                if let ElementKind::ActivityEdge(p) = &mut kind {
-                    p.guard = guard.into();
-                }
+                let kind = ElementKind::ActivityEdge(ActivityEdgeProps {
+                    source: from.0,
+                    target: to.0,
+                    guard: guard.into(),
+                });
                 let flow = tx.create(billing_activity, ElementData::new("", kind))?;
                 tx.add_edge(flowchart, Some(flow), from.1, to.1, vec![])?;
             }

@@ -246,6 +246,16 @@ impl Workspace {
         self.report(result)
     }
 
+    /// [`Workspace::change`] on the active diagram, which `f` gets; nothing without one.
+    pub(crate) fn change_active<R>(
+        &mut self,
+        label: &str,
+        f: impl FnOnce(&mut Tx<'_>, Id) -> Result<R, ModelError>,
+    ) -> Option<R> {
+        let diagram = self.active_diagram?;
+        self.change(label, |tx| f(tx, diagram))
+    }
+
     pub(crate) fn report<T>(&mut self, result: Result<T, ModelError>) -> Option<T> {
         match result {
             Ok(value) => {
@@ -359,9 +369,8 @@ impl Workspace {
 
     /// Draws a link from topic `source` to topic `target` and selects it.
     pub fn link_topics(&mut self, source: Id, target: Id) {
-        let Some(diagram) = self.active_diagram else { return };
-        if let Some(id) =
-            self.change("edit.create", |tx| mindmap::link(tx, diagram, source, target))
+        if let Some(id) = self
+            .change_active("edit.create", |tx, diagram| mindmap::link(tx, diagram, source, target))
         {
             self.select(vec![id]);
         }
@@ -370,8 +379,7 @@ impl Workspace {
     /// Changes whether `topic` is folded, has a cloud and (as a main topic) stands on the
     /// left.
     pub fn update_topic(&mut self, topic: Id, f: impl FnOnce(&mut bool, &mut bool, &mut bool)) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.properties", |tx| {
+        self.change_active("edit.properties", |tx, diagram| {
             tx.update_presentation(diagram, topic, |p| {
                 if let Shape::Topic { folded, boundary, left, .. } = &mut p.shape {
                     f(folded, boundary, left);
@@ -382,10 +390,9 @@ impl Workspace {
 
     /// Adds a free line from `from` to `to` to the active diagram and selects it.
     pub fn create_free_line(&mut self, from: Point, to: Point) {
-        let Some(diagram) = self.active_diagram else { return };
-        if let Some(id) = self
-            .change("edit.create", |tx| tx.add_presentation(diagram, Presentation::line(from, to)))
-        {
+        if let Some(id) = self.change_active("edit.create", |tx, diagram| {
+            tx.add_presentation(diagram, Presentation::line(from, to))
+        }) {
             self.select(vec![id]);
         }
     }
@@ -447,8 +454,7 @@ impl Workspace {
         presentation: Id,
         f: impl FnOnce(&mut bool, &mut bool, &mut bool),
     ) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.properties", |tx| {
+        self.change_active("edit.properties", |tx, diagram| {
             tx.update_presentation(diagram, presentation, |p| {
                 if let Shape::Line { dashed, start_arrow, end_arrow, .. } = &mut p.shape {
                     f(dashed, start_arrow, end_arrow);
@@ -460,9 +466,8 @@ impl Workspace {
     /// Draws a line with `tool` and selects it. Lines but note anchors are routed around the
     /// nodes and kept routed, except on use case diagrams (see [`autoroute::route_new_lines`]).
     pub fn connect(&mut self, tool: EdgeTool, source: Id, target: Id) {
-        let Some(diagram) = self.active_diagram else { return };
         let base = name_base("tool.associationClass", false);
-        if let Some(edge) = self.change("edit.connect", |tx| {
+        if let Some(edge) = self.change_active("edit.connect", |tx, diagram| {
             let edge = palette::connect(tx, diagram, tool, source, target)?;
             if tool != EdgeTool::NoteAnchor {
                 autoroute::route_new_lines(tx, diagram, &[edge])?;
@@ -493,8 +498,7 @@ impl Workspace {
         slot: Option<Slot>,
         toward: Option<f32>,
     ) {
-        let Some(diagram) = self.active_diagram else { return };
-        if let Some(edge) = self.change("edit.connect", |tx| {
+        if let Some(edge) = self.change_active("edit.connect", |tx, diagram| {
             palette::connect_message_toward(tx, diagram, tool, source, target, slot, toward)
         }) {
             self.select(vec![edge]);
@@ -510,8 +514,7 @@ impl Workspace {
         covered: Vec<Id>,
         origin: Point,
     ) {
-        let Some(diagram) = self.active_diagram else { return };
-        if let Some((fragment, node)) = self.change("edit.create", |tx| {
+        if let Some((fragment, node)) = self.change_active("edit.create", |tx, diagram| {
             palette::create_fragment(tx, diagram, tool, slot, covered, Some(origin))
         }) {
             self.selection = vec![node];
@@ -623,8 +626,7 @@ impl Workspace {
     /// Moves line `index` between the regions of a state on the active diagram to `offset`
     /// from the state's edge.
     pub fn move_region_line(&mut self, presentation: Id, index: usize, offset: f32) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.move", |tx| {
+        self.change_active("edit.move", |tx, diagram| {
             state_edit::move_region_line(tx, diagram, presentation, index, offset)
         });
     }
@@ -692,8 +694,7 @@ impl Workspace {
 
     /// Changes the display options of one presentation on the active diagram.
     pub fn update_style(&mut self, presentation: Id, f: impl FnOnce(&mut Style)) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.properties", |tx| {
+        self.change_active("edit.properties", |tx, diagram| {
             tx.update_presentation(diagram, presentation, |p| f(&mut p.style))
         });
     }
@@ -764,9 +765,8 @@ impl Workspace {
 
     /// Gives an edge a route drawn by hand; the router leaves it alone from then on.
     pub fn set_route(&mut self, edge: Id, route: Route) {
-        let Some(diagram) = self.active_diagram else { return };
         let anchors = (route.source_anchor, route.target_anchor);
-        self.change("edit.waypoints", |tx| {
+        self.change_active("edit.waypoints", |tx, diagram| {
             let old = match tx.model().view(diagram).and_then(|v| v.get(edge)).map(|p| &p.shape) {
                 Some(Shape::Edge { waypoints, .. }) => waypoints.clone(),
                 _ => Vec::new(),
@@ -781,17 +781,15 @@ impl Workspace {
     /// Gives the generalizations to the general element of `edge` Astah's shared style (the
     /// realizations of its supplier, for a realization), or separate lines again.
     pub fn set_shared_style(&mut self, edge: Id, style: SharedStyle) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.shared_style", |tx| {
+        self.change_active("edit.shared_style", |tx, diagram| {
             umlcraft_notation::shared::set_style(tx, diagram, edge, style)
         });
     }
 
     /// Turns the association shown by `edge` into an association class and selects the class.
     pub fn make_association_class(&mut self, edge: Id) {
-        let Some(diagram) = self.active_diagram else { return };
         let base = name_base("tool.associationClass", false);
-        if let Some((class, node)) = self.change("edit.association_class", |tx| {
+        if let Some((class, node)) = self.change_active("edit.association_class", |tx, diagram| {
             let model = tx.model();
             let element = model.view(diagram).and_then(|v| v.get(edge)).and_then(|p| p.element);
             let owner = element.and_then(|e| model.get(e)).and_then(|e| e.owner());
@@ -806,8 +804,7 @@ impl Workspace {
 
     /// Lets the given edges aim at the centers of their nodes again, without the router.
     pub fn reset_line_ends(&mut self, edges: &[Id]) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.line_ends", |tx| {
+        self.change_active("edit.line_ends", |tx, diagram| {
             edges.iter().try_for_each(|&edge| {
                 tx.update_presentation(diagram, edge, |p| {
                     if let Shape::Edge { source_anchor, target_anchor, .. } = &mut p.shape {
@@ -889,8 +886,7 @@ impl Workspace {
 
     /// Puts the labels of the given edges and messages back where the layout puts them.
     pub fn reset_labels(&mut self, edges: &[Id]) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.labels", |tx| {
+        self.change_active("edit.labels", |tx, diagram| {
             edges.iter().try_for_each(|&edge| {
                 tx.update_presentation(diagram, edge, |p| {
                     p.style.constraint_offsets.clear();
@@ -983,16 +979,14 @@ impl Workspace {
 
     /// Lets a lifeline of the active diagram end at `bottom`.
     pub fn set_lifeline_end(&mut self, presentation: Id, bottom: f32) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.resize", |tx| {
+        self.change_active("edit.resize", |tx, diagram| {
             umlcraft_notation::sequence_edit::set_lifeline_end(tx, diagram, presentation, bottom)
         });
     }
 
     /// Puts the open end of the found or lost message `message` of the active diagram at `x`.
     pub fn set_gate(&mut self, message: Id, x: f32) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.resize", |tx| {
+        self.change_active("edit.resize", |tx, diagram| {
             umlcraft_notation::sequence_edit::set_gate(tx, diagram, message, x)
         });
     }
@@ -1000,10 +994,9 @@ impl Workspace {
     /// Turns the relationship the edge `edge` of the active diagram shows into one `tool`
     /// makes, as one undo step.
     pub fn change_relationship(&mut self, edge: Id, tool: EdgeTool) {
-        let Some(diagram) = self.active_diagram else { return };
-        if let Some(new) = self
-            .change("edit.change_kind", |tx| palette::change_relationship(tx, diagram, edge, tool))
-        {
+        if let Some(new) = self.change_active("edit.change_kind", |tx, diagram| {
+            palette::change_relationship(tx, diagram, edge, tool)
+        }) {
             // The panel shows the new element, which the line now stands for.
             self.selected_element = Some(new);
         }
@@ -1136,7 +1129,6 @@ impl Workspace {
         self.change("edit.properties", |tx| sequence_edit::set_return_value(tx, message, value));
     }
 
-    /// Sets a requirement's identifier or, with `text`, its text, typed in its row.
     /// Sets what `function` does with `data`, typed into a CRUD matrix's cell (`CR`).
     pub fn set_crud(&mut self, function: Id, data: Id, text: &str) {
         self.change("edit.properties", |tx| {
@@ -1262,13 +1254,13 @@ impl Workspace {
             return;
         }
         // A CRUD matrix takes a diagram or element dropped on it onto its axes.
-        if self.doc.model().diagram_kind(diagram) == Some(DiagramKind::CrudMatrix) {
-            let model = self.doc.model().clone();
-            let mut added = false;
-            self.change("edit.show", |tx| {
-                crud::set_props(tx, diagram, |p| added = crud::add_to_axes(&model, p, element))
-            });
-            if added {
+        if let Some(props) = crud::props(self.doc.model(), diagram) {
+            let mut props = props.clone();
+            if crud::add_to_axes(self.doc.model(), &mut props, element)
+                && self
+                    .change("edit.show", |tx| crud::set_props(tx, diagram, |p| *p = props))
+                    .is_some()
+            {
                 self.select(vec![element]);
             }
             return;
@@ -1317,18 +1309,16 @@ impl Workspace {
 
     /// Pastes `clip` into the active diagram and selects the result.
     pub fn paste(&mut self, clip: &Clip, offset: Point, as_reference: bool) {
-        let Some(diagram) = self.active_diagram else { return };
-        if let Some(created) = self
-            .change("edit.paste", |tx| clipboard::paste(tx, diagram, clip, offset, as_reference))
-        {
+        if let Some(created) = self.change_active("edit.paste", |tx, diagram| {
+            clipboard::paste(tx, diagram, clip, offset, as_reference)
+        }) {
             self.select(created);
         }
     }
 
     /// Puts a message's label where the user dragged it.
     pub fn place_message_label(&mut self, presentation: Id, top_left: Point) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.move", |tx| {
+        self.change_active("edit.move", |tx, diagram| {
             umlcraft_notation::sequence_edit::place_label(tx, diagram, presentation, top_left)
         });
     }
@@ -1340,16 +1330,14 @@ impl Workspace {
             self.move_timing(&[presentation], by.x, by.y);
             return;
         }
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.move", |tx| {
+        self.change_active("edit.move", |tx, diagram| {
             umlcraft_notation::sequence_edit::move_constraint_label(tx, diagram, presentation, by)
         });
     }
 
     /// Moves the constraint labels of a line by `by`, all together, as the user dragged one.
     pub fn shift_line_constraints(&mut self, presentation: Id, by: Point) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.move", |tx| {
+        self.change_active("edit.move", |tx, diagram| {
             umlcraft_notation::edit::shift_line_constraints(tx, diagram, presentation, by)
         });
     }
@@ -1357,8 +1345,7 @@ impl Workspace {
     /// Puts an edge's «include» or «extend» where the user dragged it, `offset` from the middle
     /// of the line.
     pub fn place_keyword_label(&mut self, presentation: Id, offset: Point) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.move", |tx| {
+        self.change_active("edit.move", |tx, diagram| {
             tx.update_presentation(diagram, presentation, |p| {
                 if let Shape::Edge { labels, .. } = &mut p.shape {
                     labels.keyword = Some(offset);
@@ -1368,8 +1355,7 @@ impl Workspace {
     }
 
     pub fn set_bounds(&mut self, presentation: Id, bounds: Rect) {
-        let Some(diagram) = self.active_diagram else { return };
-        self.change("edit.resize", |tx| {
+        self.change_active("edit.resize", |tx, diagram| {
             // A box sized by hand keeps that size, as in Astah.
             tx.update_presentation(diagram, presentation, |p| p.style.auto_size = false)?;
             // A fragment grown over messages takes them in; a state resized may now lie in

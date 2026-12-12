@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use umlcraft_model::Refusal;
 
 use umlcraft_model::{
-    ActivityNodeKind, ConnectorEnd, DiagramKind, ElementData, ElementKind, Id, Model, ModelError,
-    Point, Presentation, Rect, Result, Tx, TypeRef, View, Visibility,
+    ActivityNodeKind, ConnectorEnd, DiagramKind, Element, ElementData, ElementKind, Id, Model,
+    ModelError, Point, Presentation, Rect, Result, Tx, TypeRef, View, Visibility,
 };
 
 use crate::labels::overlap_area;
@@ -61,15 +61,15 @@ pub fn part_type(model: &Model, part: Id) -> Option<Id> {
 }
 
 /// The innermost node of `view` of an element `pick` accepts whose bounds contain `at`.
-fn innermost_at<'v>(
+pub(crate) fn innermost_at<'v>(
     model: &Model,
     view: &'v View,
     at: Point,
-    pick: impl Fn(&ElementKind) -> bool,
+    pick: impl Fn(&Element) -> bool,
 ) -> Option<&'v Presentation> {
     view.presentations()
         .iter()
-        .filter(|p| element_kind(model, p).is_some_and(&pick))
+        .filter(|p| p.element.and_then(|e| model.get(e)).is_some_and(&pick))
         .filter_map(|p| Some((p, p.bounds()?)))
         .filter(|(_, r)| r.contains(at))
         .min_by(|(_, a), (_, b)| (a.width * a.height).total_cmp(&(b.width * b.height)))
@@ -88,8 +88,7 @@ pub(crate) fn border_distance(r: Rect, c: Point) -> f32 {
 }
 
 /// The host (structured class or part) of `view` that `accept` takes whose border is nearest to
-/// `c`, if one is within `reach` of it; ties go to the smaller one, so a port on a part sticking
-/// out of its class stays on the part.
+/// `c`, if one is within `reach` of it ([`nearest_border`]).
 fn nearest_host<'v>(
     model: &Model,
     view: &'v View,
@@ -97,9 +96,22 @@ fn nearest_host<'v>(
     reach: f32,
     accept: impl Fn(&Presentation) -> bool,
 ) -> Option<&'v Presentation> {
+    nearest_border(model, view, c, reach, |p, e| is_host(e.kind()) && accept(p))
+}
+
+/// The node of `view` of an element that `pick` takes, with the node, whose border is nearest
+/// to `c`, if one is within `reach` of it; ties go to the smaller one, so a port on a part
+/// sticking out of its class stays on the part.
+pub(crate) fn nearest_border<'v>(
+    model: &Model,
+    view: &'v View,
+    c: Point,
+    reach: f32,
+    pick: impl Fn(&Presentation, &Element) -> bool,
+) -> Option<&'v Presentation> {
     view.presentations()
         .iter()
-        .filter(|p| element_kind(model, p).is_some_and(is_host) && accept(p))
+        .filter(|p| p.element.and_then(|e| model.get(e)).is_some_and(|e| pick(p, e)))
         .filter_map(|p| Some((p, p.bounds()?)))
         .map(|(p, r)| (p, border_distance(r, c), r.width * r.height))
         .filter(|(_, d, _)| *d <= reach)
@@ -277,7 +289,7 @@ pub fn create_node(
     let mut grow = None;
     let owner = match tool {
         NodeTool::Part => {
-            let class = innermost_at(model, view, at, is_structured)
+            let class = innermost_at(model, view, at, |e| is_structured(e.kind()))
                 .ok_or(ModelError::Refused(Refusal::PartOutside))?;
             if let Some(r) = class.bounds() {
                 let around = r.union(&bounds.inflate(MARGIN));
@@ -289,7 +301,7 @@ pub fn create_node(
             // A border near the point first, so a port dropped on the edge of a part goes on
             // the part and not on the class around it.
             let host = nearest_host(model, view, at, NEAR_BORDER, |_| true)
-                .or_else(|| innermost_at(model, view, at, is_host))
+                .or_else(|| innermost_at(model, view, at, |e| is_host(e.kind())))
                 .or_else(|| nearest_host(model, view, at, f32::INFINITY, |_| true))
                 .ok_or(ModelError::Refused(Refusal::PortOutside))?;
             let element = host.element.ok_or(ModelError::NotFound(host.id))?;

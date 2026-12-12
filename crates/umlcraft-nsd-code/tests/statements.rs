@@ -47,7 +47,7 @@ fn a_python_statement_of_several_expressions_keeps_each() {
 fn a_conversion_operator_is_named_by_its_keyword() {
     let text = "class A {\n  public static explicit operator B(A a) { var implicitly = 1; return null; }\n}\n";
     let methods = Source::parse(SourceLanguage::CSharp, text).methods();
-    assert_eq!(methods[0].name, "op_Explicit");
+    assert_eq!(methods[0].name, "op_Explicit_B");
 }
 
 /// The file changed between listing and building: another method at the same place is not

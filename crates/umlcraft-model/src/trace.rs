@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::id::Id;
+use crate::serde_util::yes;
 
 /// Which element a traceability map starts at and how far it follows the relationships.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,10 +26,6 @@ pub struct TraceabilityProps {
     /// Show the diagrams an element owns, as something it depends on.
     #[serde(default = "yes")]
     pub diagrams: bool,
-}
-
-fn yes() -> bool {
-    true
 }
 
 fn one() -> u8 {

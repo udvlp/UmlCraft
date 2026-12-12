@@ -2805,6 +2805,12 @@ impl Render for MainView {
         let theme = cx.theme();
         let canvas = self.canvas.clone();
         let (c1, c2, c3, c4) = (canvas.clone(), canvas.clone(), canvas.clone(), canvas.clone());
+        // Commands that each call one method of the view with their own argument.
+        macro_rules! bind {
+            ($element:expr, $($action:ty => $method:ident($arg:expr)),* $(,)?) => {
+                $element$(.on_action(cx.listener(|this, _: &$action, _, cx| this.$method($arg, cx))))*
+            };
+        }
         v_flex()
             .id("main")
             .key_context("UmlCraft")
@@ -2879,26 +2885,21 @@ impl Render for MainView {
                 this.with_workspace(cx, Workspace::wrap_selection_in_fragment)
             }))
             .on_action(cx.listener(Self::insert_picture))
-            .on_action(cx.listener(|this, _: &BringToFront, _, cx| this.order(ZOrder::Front, cx)))
-            .on_action(cx.listener(|this, _: &BringForward, _, cx| this.order(ZOrder::Forward, cx)))
-            .on_action(
-                cx.listener(|this, _: &SendBackward, _, cx| this.order(ZOrder::Backward, cx)),
-            )
-            .on_action(cx.listener(|this, _: &SendToBack, _, cx| this.order(ZOrder::Back, cx)))
-            .on_action(cx.listener(|this, _: &AlignLeft, _, cx| this.align(Alignment::Left, cx)))
-            .on_action(cx.listener(|this, _: &AlignCenter, _, cx| {
-                this.align(Alignment::HorizontalCenter, cx)
-            }))
-            .on_action(cx.listener(|this, _: &AlignRight, _, cx| this.align(Alignment::Right, cx)))
-            .on_action(cx.listener(|this, _: &AlignTop, _, cx| this.align(Alignment::Top, cx)))
-            .on_action(
-                cx.listener(|this, _: &AlignMiddle, _, cx| {
-                    this.align(Alignment::VerticalCenter, cx)
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &AlignBottom, _, cx| this.align(Alignment::Bottom, cx)),
-            )
+            .map(|element| {
+                bind!(
+                    element,
+                    BringToFront => order(ZOrder::Front),
+                    BringForward => order(ZOrder::Forward),
+                    SendBackward => order(ZOrder::Backward),
+                    SendToBack => order(ZOrder::Back),
+                    AlignLeft => align(Alignment::Left),
+                    AlignCenter => align(Alignment::HorizontalCenter),
+                    AlignRight => align(Alignment::Right),
+                    AlignTop => align(Alignment::Top),
+                    AlignMiddle => align(Alignment::VerticalCenter),
+                    AlignBottom => align(Alignment::Bottom),
+                )
+            })
             // Zoom commands from outside the view (the tree has the focus) go to what is shown.
             .on_action(move |_: &ZoomIn, _, cx| c1.update(cx, |c, cx| c.zoom_by(1.2, cx)))
             .on_action(move |_: &ZoomOut, _, cx| c2.update(cx, |c, cx| c.zoom_by(1.0 / 1.2, cx)))

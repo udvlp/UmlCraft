@@ -178,7 +178,14 @@ impl Workspace {
     /// Inserts a tick before tick `index` of `diagram` (at the end past the last), or with
     /// `remove` removes tick `index`. An axis numbered 0, 1, 2, … stays numbered so.
     pub fn edit_tick(&mut self, diagram: Id, index: usize, remove: bool) {
-        let numbered = timing::props(self.doc.model(), diagram).is_some_and(|p| numbered(&p.ticks));
+        let Some(props) = timing::props(self.doc.model(), diagram) else { return };
+        let max = umlcraft_model::timing::MAX_TICKS;
+        // `timing::insert_tick` leaves a full axis as it is: say so instead.
+        if !remove && props.ticks.len() >= max {
+            self.message = Some(t!("status.axis_full", max = max).to_string());
+            return;
+        }
+        let numbered = numbered(&props.ticks);
         self.change("edit.properties", |tx| {
             if remove {
                 timing::remove_tick(tx, diagram, index)?;
@@ -441,6 +448,22 @@ mod tests {
         ws.set_timing_unit(diagram, Some("ms".into()), Some(true));
         let props = timing::props(ws.doc.model(), diagram).unwrap();
         assert_eq!((props.unit.as_str(), props.unit_visible), ("ms", true));
+    }
+
+    /// A tick inserted into a full axis changes nothing, records no undo step and says why.
+    #[test]
+    fn a_full_axis_takes_no_tick() {
+        let (mut ws, diagram) = workspace();
+        let max = umlcraft_model::timing::MAX_TICKS;
+        ws.set_tick_labels(diagram, (0..max).map(|i| i.to_string()).collect());
+        let before = timing::props(ws.doc.model(), diagram).unwrap().ticks.clone();
+        assert_eq!(before.len(), max);
+        let depth = ws.doc.undo_depth();
+        ws.message = None;
+        ws.edit_tick(diagram, 3, false);
+        assert_eq!(timing::props(ws.doc.model(), diagram).unwrap().ticks, before);
+        assert_eq!(ws.doc.undo_depth(), depth, "no empty undo step");
+        assert!(ws.message.is_some(), "a hint why nothing happened");
     }
 
     #[test]

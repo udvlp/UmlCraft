@@ -19,8 +19,7 @@ use umlcraft_model::{
 };
 
 use crate::scene::{
-    EdgeShape, EndMarker, Figure, LabelAlign, LineStyle, NodeShape, Row, RowRole, TextMeasure,
-    line_height, text_lines,
+    EdgeShape, EndMarker, Figure, LineStyle, NodeShape, Row, TextMeasure, line_height, text_lines,
 };
 
 /// The central topic's fill and border.
@@ -656,19 +655,8 @@ pub fn topic_layout(
         .enumerate()
         .map(|(i, line)| {
             let width = measure.width(&line, font_size, bold);
-            Row {
-                text: line,
-                rect: Rect::new(bounds.x + INSET, top + i as f32 * height, width, height),
-                size: font_size,
-                bold,
-                italic: false,
-                underline: false,
-                align: LabelAlign::Left,
-                role: RowRole::Name,
-                element,
-                hinted: false,
-                color: style.font_color,
-            }
+            let rect = Rect::new(bounds.x + INSET, top + i as f32 * height, width, height);
+            Row { bold, element, color: style.font_color, ..Row::plain(line, rect, font_size) }
         })
         .collect();
     (bounds, Figure::Topic { level, branch: None, fold: None }, rows)

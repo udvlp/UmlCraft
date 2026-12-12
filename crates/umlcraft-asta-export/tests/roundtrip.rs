@@ -210,11 +210,7 @@ fn sample() -> Document {
             p.style.hide_parameter_types = true;
             p.style.show_return_type = true;
         })?;
-        tx.update(pay_diagram, |data| {
-            if let ElementKind::Diagram(p) = &mut data.kind {
-                p.hide_message_numbers = true;
-            }
-        })?;
+        tx.update_diagram(pay_diagram, |p| p.hide_message_numbers = true)?;
 
         // A fragment with two operands below everything, a call in each.
         let submit_element =
@@ -1224,11 +1220,9 @@ fn display_settings_through_astah() {
     let class_node = doc.model().view(ids.class_diagram).unwrap().presentations()[0].id;
     doc.edit("settings", |tx| {
         tx.update_presentation(ids.class_diagram, class_node, |p| p.style.font_size = Some(14.0))?;
-        tx.update(ids.sequence_diagram, |data| {
-            if let ElementKind::Diagram(p) = &mut data.kind {
-                p.flat_message_numbers = true;
-                p.hide_frame = true;
-            }
+        tx.update_diagram(ids.sequence_diagram, |p| {
+            p.flat_message_numbers = true;
+            p.hide_frame = true;
         })?;
         let owner = tx.model().get(ids.use_case_diagram).unwrap().owner().unwrap();
         let boundary = tx.create(owner, ElementData::new("Shop", ElementKind::SystemBoundary))?;

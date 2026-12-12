@@ -644,6 +644,7 @@ status:
   opening: Opening the project …
   nothing_to_show: The open diagram already shows all of it that it can show.
   picture_unreadable: "%{file} is no SVG picture that UmlCraft can draw."
+  axis_full: "The time axis already has %{max} ticks, as many as it can have."
   busy: Wait until the running file operation has finished.
   no_diagram_font: Neither Arial nor Liberation Sans is installed, so diagram texts use another font and may not fit their boxes.
   cancel: Cancel

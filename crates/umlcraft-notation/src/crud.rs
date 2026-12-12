@@ -46,11 +46,7 @@ pub fn set_props(
     diagram: Id,
     f: impl FnOnce(&mut CrudMatrixProps),
 ) -> umlcraft_model::Result<()> {
-    tx.update(diagram, |data| {
-        if let ElementKind::Diagram(p) = &mut data.kind {
-            f(&mut p.crud);
-        }
-    })
+    tx.update_diagram(diagram, |p| f(&mut p.crud))
 }
 
 /// What a line of the matrix stands for, a row or a column alike.
@@ -453,19 +449,7 @@ fn cell_text(
             Rect::new(cell.x + PAD, top, width.min(cell.width - PAD), height)
         }
     };
-    Row {
-        text,
-        rect,
-        size: FONT_SIZE,
-        bold: false,
-        italic: false,
-        underline: false,
-        align,
-        role,
-        element,
-        hinted: false,
-        color: None,
-    }
+    Row { align, role, element, ..Row::plain(text, rect, FONT_SIZE) }
 }
 
 /// The scene's leaf cells and their letters, for clients that read the matrix.

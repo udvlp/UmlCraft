@@ -5,6 +5,22 @@ today.
 
 ## Unreleased
 
+- **State machines**: a transition label whose guard, trigger or effect holds a `/` or
+  brackets (`[a/b > 1] / x = y / 2`, `after(1/2 s)`, `ev(a[1])`) keeps its trigger, guard
+  and effect apart when edited, instead of splitting at the first `/` or `[`.
+- **Colors, multiplicities and cardinalities** with a leading `+` (`#+f+f+f`, `+1..*`,
+  `[0,+2]`) are refused like other malformed values, instead of being read as numbers.
+- **Parameters**: a parameter without name and type but with a direction (`in`, `out`,
+  `inout`) shows that direction in the operation (`f(in , x)`), and the operation can be
+  edited in place again. Before, it read `f(, x)`, which was refused when edited.
+- **MCP**: `update_element` refuses where a topic goes (parent, index, side, floating) for
+  other elements on a mind map, such as comments, as it refuses folding, clouds and colors
+  there, instead of ignoring them.
+- **Code to structograms**: C# conversion operators are offered each under a name of its own
+  (`op_Implicit_int`, `op_Explicit_decimal`), as in C++; two in one class no longer share a
+  file.
+- **Timing diagrams**: adding a tick to a time axis that has as many as it can have says so
+  in the status bar instead of doing nothing.
 - **Code to structograms**: a function declared inside a C++ function (`int helper(int);`,
   `void log();`) no longer shows as an object made there (`helper := int(int)`); it is left
   out like other declarations without a value.

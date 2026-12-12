@@ -13,10 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::id::Id;
-
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
-}
+use crate::serde_util::is_default;
 
 /// How a data flow diagram draws its elements.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

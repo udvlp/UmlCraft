@@ -8,8 +8,8 @@ use umlcraft_notation::mindmap;
 const TOPIC_KEYS: [&str; 9] =
     ["id", "diagram", "name", "parent", "index", "side", "folded", "cloud", "color"];
 
-/// The settings only topics have, which other elements refuse.
-const TOPIC_ONLY: [&str; 3] = ["folded", "cloud", "color"];
+/// The settings only topics have, which other elements refuse: their place and their looks.
+const TOPIC_ONLY: [&str; 7] = ["parent", "index", "side", "floating", "folded", "cloud", "color"];
 
 /// Refuses the settings only topics have, given for `what`, another element.
 pub(super) fn refuse_topic_settings(args: &Value, what: &str) -> Result<(), String> {

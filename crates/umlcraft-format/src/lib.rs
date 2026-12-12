@@ -177,12 +177,24 @@ pub fn to_string_checked(model: &Model) -> Result<String, FormatError> {
     on_large_stack(|| checked(write_json(model)))?
 }
 
-/// `json` if it loads, else why not.
+/// `json` if it loads, else why not. The text was just written in the current version and is
+/// no deeper than the model, so it is read straight into its records, without the depth and
+/// header passes [`read_json`] makes over a file from elsewhere.
 fn checked(json: String) -> Result<String, FormatError> {
-    match read_json(&json) {
+    let model = parse::<ProjectFile>(&json).map_err(FormatError::from).and_then(model_of);
+    match model {
         Ok(_) => Ok(json),
         Err(err) => Err(FormatError::NotReadable(Box::new(err))),
     }
+}
+
+/// The model `file` holds, validated.
+fn model_of(file: ProjectFile) -> Result<Model, FormatError> {
+    Ok(Model::from_records(ModelRecords {
+        root: file.root,
+        elements: file.elements,
+        views: file.views,
+    })?)
 }
 
 fn write_json(model: &Model) -> String {
@@ -276,12 +288,7 @@ fn read_json(json: &str) -> Result<(Model, u32), FormatError> {
         }
         serde_json::from_value(value)?
     };
-    let model = Model::from_records(ModelRecords {
-        root: file.root,
-        elements: file.elements,
-        views: file.views,
-    })?;
-    Ok((model, version))
+    Ok((model_of(file)?, version))
 }
 
 /// Refuses JSON that nests deeper than [`MAX_JSON_DEPTH`], counting brackets and braces

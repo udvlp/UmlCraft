@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::mem::discriminant;
 
 use indexmap::{IndexMap, IndexSet};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::diagram::{DiagramKind, Presentation, Shape, View};
 use crate::element::{ElementData, ElementKind, RefRole};
@@ -47,14 +47,14 @@ impl Element {
     }
 }
 
-/// Flat, serializable snapshot of a model, see [`Model::to_records`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// Flat snapshot of a model, see [`Model::to_records`]; what a project file holds per element.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ElementRecord {
     pub id: Id,
     #[serde(flatten)]
     pub data: ElementData,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub children: Vec<Id>,
 }
 

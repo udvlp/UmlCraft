@@ -14,8 +14,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 use umlcraft_model::{
-    Aggregation, AssociationEnd, Cardinality, CardinalityMax, Color, ElementKind, Id, LineShape,
-    Model, Multiplicity, Navigability, Point as MPoint, Rect, Shape, SharedStyle, TypeRef,
+    AssociationEnd, Cardinality, CardinalityMax, Color, ElementKind, Id, LineShape, Model,
+    Multiplicity, Point as MPoint, Rect, Shape, SharedStyle, TypeRef,
 };
 use umlcraft_notation::draw::{self, Paint, Primitive};
 use umlcraft_notation::er;
@@ -164,25 +164,17 @@ fn association_ends(
 type EndChoices = fn(&AssociationEnd) -> Vec<(String, bool, EndChange)>;
 
 fn navigability_choices(end: &AssociationEnd) -> Vec<(String, bool, EndChange)> {
-    [
-        (Navigability::Unspecified, "navigability.unspecified"),
-        (Navigability::Navigable, "navigability.navigable"),
-        (Navigability::NonNavigable, "navigability.non_navigable"),
-    ]
-    .into_iter()
-    .map(|(n, key)| (t!(key).to_string(), end.navigability == n, EndChange::Navigability(n)))
-    .collect()
+    crate::labels::NAVIGABILITIES
+        .into_iter()
+        .map(|(n, key)| (t!(key).to_string(), end.navigability == n, EndChange::Navigability(n)))
+        .collect()
 }
 
 fn aggregation_choices(end: &AssociationEnd) -> Vec<(String, bool, EndChange)> {
-    [
-        (Aggregation::None, "aggregation.none"),
-        (Aggregation::Shared, "aggregation.shared"),
-        (Aggregation::Composite, "aggregation.composite"),
-    ]
-    .into_iter()
-    .map(|(a, key)| (t!(key).to_string(), end.aggregation == a, EndChange::Aggregation(a)))
-    .collect()
+    crate::labels::AGGREGATIONS
+        .into_iter()
+        .map(|(a, key)| (t!(key).to_string(), end.aggregation == a, EndChange::Aggregation(a)))
+        .collect()
 }
 
 fn multiplicity_choices(end: &AssociationEnd) -> Vec<(String, bool, EndChange)> {
@@ -861,17 +853,25 @@ impl DiagramCanvas {
         cx.notify();
     }
 
+    /// What the canvas shows, in diagram units: the structogram shown, else the diagram's
+    /// scene; and whether it is a structogram.
+    fn content_rect(&self, cx: &App) -> Option<(Rect, bool)> {
+        match self.shown_structogram() {
+            Some(e) => {
+                let (width, height) = e.read(cx).size();
+                Some((Rect::new(0.0, 0.0, width, height), true))
+            }
+            None => self.scene.bounds().map(|r| (r, false)),
+        }
+    }
+
     /// Fits the whole diagram into the canvas (at most 150 %).
     pub fn zoom_to_fit(&mut self, cx: &mut Context<Self>) {
         let area = self.view_area();
         let (w, h) = (f32::from(area.size.width), f32::from(area.size.height));
-        let structogram = self.shown_structogram().map(|e| {
-            let (width, height) = e.read(cx).size();
-            Rect::new(0.0, 0.0, width, height)
-        });
-        let content = structogram.or_else(|| self.scene.bounds());
-        let Some(content) = content.filter(|_| w > 0.0 && h > 0.0) else { return };
-        let margin = if structogram.is_some() { STRUCTOGRAM_MARGIN } else { 40.0 };
+        let content = self.content_rect(cx);
+        let Some((content, structogram)) = content.filter(|_| w > 0.0 && h > 0.0) else { return };
+        let margin = if structogram { STRUCTOGRAM_MARGIN } else { 40.0 };
         let fit_w = (w - 2.0 * margin) / content.width.max(1.0);
         let fit_h = (h - 2.0 * margin) / content.height.max(1.0);
         self.zoom = fit_w.min(fit_h).clamp(MIN_ZOOM, 1.5);
@@ -895,7 +895,7 @@ impl DiagramCanvas {
         if self.bounds.get().contains(&mouse) {
             return snap_point(self.to_logical(mouse));
         }
-        snap_point(self.to_logical(self.view_area().center() + self.bounds.get().origin))
+        self.view_center()
     }
 
     fn zoom_at(&mut self, screen: Point<Pixels>, factor: f32, cx: &App) {
@@ -911,11 +911,7 @@ impl DiagramCanvas {
     fn keep_in_view(&mut self, cx: &App) {
         let area = self.view_area();
         let (w, h) = (f32::from(area.size.width), f32::from(area.size.height));
-        let structogram = self.shown_structogram().map(|e| {
-            let (width, height) = e.read(cx).size();
-            Rect::new(0.0, 0.0, width, height)
-        });
-        let Some(content) = structogram.or_else(|| self.scene.bounds()) else { return };
+        let Some((content, _)) = self.content_rect(cx) else { return };
         if w <= 0.0 || h <= 0.0 {
             return;
         }
@@ -2825,21 +2821,27 @@ impl DiagramCanvas {
         let select = std::mem::take(&mut self.select_when_drawn);
         // Opened by a double click, the cursor goes to the end of the text, not the start.
         let last_line = text.matches('\n').count() as u32;
+        // The same for a line and an area, whose states are of different types.
+        macro_rules! focus_when_drawn {
+            ($state:expr) => {{
+                let focus = $state.clone();
+                window.on_next_frame(move |window, cx| {
+                    focus.update(cx, |s, cx| {
+                        s.focus(window, cx);
+                        if select {
+                            s.select_all(window, cx);
+                        } else {
+                            let mut end = s.cursor_position();
+                            (end.line, end.character) = (last_line, u32::MAX);
+                            s.set_cursor_position(end, window, cx);
+                        }
+                    });
+                });
+            }};
+        }
         let editor = if multi_line {
             let state = cx.new(|cx| TextareaState::new(window, cx).default_value(text));
-            let focus = state.clone();
-            window.on_next_frame(move |window, cx| {
-                focus.update(cx, |s, cx| {
-                    s.focus(window, cx);
-                    if select {
-                        s.select_all(window, cx);
-                    } else {
-                        let mut end = s.cursor_position();
-                        (end.line, end.character) = (last_line, u32::MAX);
-                        s.set_cursor_position(end, window, cx);
-                    }
-                });
-            });
+            focus_when_drawn!(state);
             let subscription =
                 cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Blur) {
@@ -2849,19 +2851,7 @@ impl DiagramCanvas {
             (Editor::Area(state), subscription)
         } else {
             let state = cx.new(|cx| InputState::new(window, cx).default_value(text));
-            let focus = state.clone();
-            window.on_next_frame(move |window, cx| {
-                focus.update(cx, |s, cx| {
-                    s.focus(window, cx);
-                    if select {
-                        s.select_all(window, cx);
-                    } else {
-                        let mut end = s.cursor_position();
-                        (end.line, end.character) = (last_line, u32::MAX);
-                        s.set_cursor_position(end, window, cx);
-                    }
-                });
-            });
+            focus_when_drawn!(state);
             let subscription =
                 cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| match ev {
                     InputEvent::PressEnter { .. } => this.finish_edit(true, cx),
@@ -3723,6 +3713,28 @@ impl Painter<'_> {
         }
     }
 
+    /// Line labels moved by `dx`, `dy`, where a drag would put them.
+    fn label_preview<'l>(
+        &mut self,
+        labels: impl IntoIterator<Item = &'l scene::EdgeLabel>,
+        dx: f32,
+        dy: f32,
+    ) {
+        let s = self.c.selection;
+        for label in labels {
+            let moved = scene::EdgeLabel { anchor: label.anchor.offset(dx, dy), ..label.clone() };
+            self.text(
+                &moved.text,
+                draw::label_area(&moved),
+                FONT_SIZE,
+                false,
+                false,
+                s,
+                moved.align,
+            );
+        }
+    }
+
     /// Where a dragged message or fragment would land.
     fn insertion_line(&mut self, layout: &SequenceLayout, y: f32) {
         let line = [MPoint::new(layout.left - 20.0, y), MPoint::new(layout.right + 20.0, y)];
@@ -3925,9 +3937,10 @@ impl Render for DiagramCanvas {
                     dark_colors::TEXT_CONTRAST,
                 ),
             };
-            let (box_h, field) = match &edit.editor {
-                Editor::Line(state) => {
-                    let input = Input::new(state)
+            // The same look for a line and an area, which are of different types.
+            macro_rules! styled {
+                ($field:expr) => {
+                    $field
                         .xsmall()
                         .appearance(false)
                         .px_0()
@@ -3937,7 +3950,12 @@ impl Render for DiagramCanvas {
                         .font_weight(if style.bold { FontWeight::BOLD } else { FontWeight::NORMAL })
                         .when(style.italic, |this| this.italic())
                         .line_height(px(line_h))
-                        .text_color(text_color);
+                        .text_color(text_color)
+                };
+            }
+            let (box_h, field) = match &edit.editor {
+                Editor::Line(state) => {
+                    let input = styled!(Input::new(state));
                     let input = match style.align {
                         LabelAlign::Left => input.text_left(),
                         LabelAlign::Center => input.text_center(),
@@ -3949,18 +3967,7 @@ impl Render for DiagramCanvas {
                 }
                 Editor::Area(state) => {
                     let area_h = (r.height * zoom).max(line_h);
-                    let area = Textarea::new(state)
-                        .xsmall()
-                        .appearance(false)
-                        .px_0()
-                        .py_0()
-                        .h(px(area_h))
-                        .text_size(font)
-                        .font_family(diagram_font())
-                        .font_weight(if style.bold { FontWeight::BOLD } else { FontWeight::NORMAL })
-                        .when(style.italic, |this| this.italic())
-                        .line_height(px(line_h))
-                        .text_color(text_color);
+                    let area = styled!(Textarea::new(state)).h(px(area_h));
                     (area_h, area.into_any_element())
                 }
             };
@@ -4142,50 +4149,25 @@ impl Render for DiagramCanvas {
                                     // The labels where they will go: a message's together, an
                                     // edge's «include» or «extend» alone.
                                     let keyword = matches!(&drag, Some(Drag::KeywordLabel { .. }));
-                                    let (dx, dy) = (current.x - start.x, current.y - start.y);
-                                    let s = p.c.selection;
                                     let labels = scene.edge(*edge).into_iter().flat_map(|e| {
                                         e.labels.iter().filter(|l| l.keyword || !keyword)
                                     });
-                                    for label in labels {
-                                        let moved = scene::EdgeLabel {
-                                            anchor: label.anchor.offset(dx, dy),
-                                            ..label.clone()
-                                        };
-                                        let area = draw::label_area(&moved);
-                                        p.text(
-                                            &moved.text,
-                                            area,
-                                            FONT_SIZE,
-                                            false,
-                                            false,
-                                            s,
-                                            moved.align,
-                                        );
-                                    }
+                                    p.label_preview(
+                                        labels,
+                                        current.x - start.x,
+                                        current.y - start.y,
+                                    );
                                 }
                                 Some(Drag::LineConstraint { edge, start, current }) => {
                                     // The line's constraint labels where they will go.
-                                    let (dx, dy) = (current.x - start.x, current.y - start.y);
-                                    let s = p.c.selection;
                                     let labels = scene.edge(*edge).into_iter().flat_map(|e| {
                                         e.constraint_labels.iter().map(|c| &e.labels[c.index])
                                     });
-                                    for label in labels {
-                                        let moved = scene::EdgeLabel {
-                                            anchor: label.anchor.offset(dx, dy),
-                                            ..label.clone()
-                                        };
-                                        p.text(
-                                            &moved.text,
-                                            draw::label_area(&moved),
-                                            FONT_SIZE,
-                                            false,
-                                            false,
-                                            s,
-                                            moved.align,
-                                        );
-                                    }
+                                    p.label_preview(
+                                        labels,
+                                        current.x - start.x,
+                                        current.y - start.y,
+                                    );
                                 }
                                 Some(Drag::ConstraintLabel { constraint, start, current }) => {
                                     // The label where it will go.

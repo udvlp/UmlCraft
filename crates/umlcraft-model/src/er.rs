@@ -18,10 +18,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::id::Id;
-
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
-}
+use crate::serde_util::is_default;
 
 /// A rectangle; a weak entity has a second frame inside, an associative one a rhombus.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,8 +213,7 @@ impl FromStr for ErAction {
     /// The SQL words in any case, with spaces, `_` or nothing between them (`set null`,
     /// `SET_NULL`, `setNull`).
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let plain: String =
-            s.chars().filter(|c| c.is_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect();
+        let plain: String = s.chars().filter(|c| c.is_alphanumeric()).collect();
         Self::ALL
             .into_iter()
             .find(|a| a.sql().replace(' ', "").eq_ignore_ascii_case(&plain))
@@ -353,7 +349,7 @@ fn parse_max(text: &str) -> Option<CardinalityMax> {
     match (chars.next(), chars.next()) {
         (Some('*'), None) => Some(CardinalityMax::N),
         (Some(letter), None) if letter.is_ascii_alphabetic() => CardinalityMax::many(letter),
-        _ => text.parse().ok().map(CardinalityMax::Count),
+        _ => crate::parse_count(text).map(CardinalityMax::Count),
     }
 }
 
@@ -386,7 +382,7 @@ impl FromStr for Cardinality {
             .and_then(|t| t.strip_suffix(']'))
             .or_else(|| text.strip_prefix('(').and_then(|t| t.strip_suffix(')')))
             .unwrap_or(text);
-        let count = |b: &str| b.trim().parse::<u32>().map_err(|_| err());
+        let count = |b: &str| crate::parse_count(b.trim()).ok_or_else(err);
         let max = |b: &str| parse_max(b).ok_or_else(err);
         let cardinality = match text.split_once(',').or_else(|| text.split_once("..")) {
             Some((min, upper)) => {
@@ -500,7 +496,7 @@ mod tests {
         // As read at the entity, in parentheses.
         assert_eq!(read("(1,n)"), "[1,n]");
         assert_eq!(Cardinality::ZERO_MANY.parenthesized(), "(0,n)");
-        for bad in ["", "[2,1]", "[0,0]", "x", "[n,1]", "[1,2", "[*,0]"] {
+        for bad in ["", "[2,1]", "[0,0]", "x", "[n,1]", "[1,2", "[*,0]", "+1", "[+1,n]", "[0,+2]"] {
             assert!(bad.parse::<Cardinality>().is_err(), "{bad}");
         }
     }

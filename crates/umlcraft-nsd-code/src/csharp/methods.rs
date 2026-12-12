@@ -150,9 +150,13 @@ fn operation<'t>(node: Node<'t>, src: &str, class: &[String]) -> Option<Member<'
             // The keyword, not a word in the body.
             let mut cursor = node.walk();
             let implicit = node.children(&mut cursor).any(|c| c.kind() == "implicit");
-            let target = node.child_by_field_name("type").map(|t| node_text(t, src));
-            let name = if implicit { "op_Implicit" } else { "op_Explicit" };
-            (name.to_owned(), format!("operator {}({parameters})", target.unwrap_or_default()))
+            let target = node.child_by_field_name("type").map(|t| squeeze(node_text(t, src)));
+            let target = target.unwrap_or_default();
+            // .NET names them all `op_Implicit` or `op_Explicit`; the target type, as in C++,
+            // keeps two of one class apart (`op_Implicit_int`).
+            let kind = if implicit { "op_Implicit" } else { "op_Explicit" };
+            let name = format!("{kind}_{}", target.replace(' ', "_"));
+            (name, format!("operator {target}({parameters})"))
         }
         _ => {
             let name = declared?;
@@ -341,7 +345,7 @@ namespace Shop
             ("Outer", "get_Item", "int get_Item(int i)"),
             ("Outer", "set_Item", "void set_Item(int i, int value)"),
             ("Outer", "op_Addition", "Outer operator +(Outer a, Outer b)"),
-            ("Outer", "op_Implicit", "implicit operator int(Outer o)"),
+            ("Outer", "op_Implicit_int", "implicit operator int(Outer o)"),
             ("Outer.Inner", "Run", "void Run()"),
             ("Outer.IShape", "Area", "double Area()"),
             ("Outer.P", "Sum", "int Sum()"),
@@ -351,6 +355,26 @@ namespace Shop
             .map(|(c, n, s)| ((*c).to_owned(), (*n).to_owned(), (*s).to_owned()))
             .collect();
         assert_eq!(found, expected);
+    }
+
+    /// Conversion operators are named by their target type, as in C++, so that two in one
+    /// class have files of their own.
+    #[test]
+    fn conversion_operators_are_named_by_their_type() {
+        let src = "class Money {\n    \
+                   public static implicit operator int(Money m) => 0;\n    \
+                   public static implicit operator decimal(Money m) => 0;\n    \
+                   public static explicit operator Dictionary<string,  int>(Money m) => null;\n}\n";
+        let s = Source::parse(SourceLanguage::CSharp, src);
+        let names: Vec<String> = s.methods().into_iter().map(|m| m.file_name()).collect();
+        let expected = [
+            "Money.op_Implicit_int.nsd",
+            "Money.op_Implicit_decimal.nsd",
+            "Money.op_Explicit_Dictionary_string,_int_.nsd",
+        ];
+        assert_eq!(names, expected);
+        let (d, _) = s.diagram(&s.methods()[0], &crate::TEST_MADE).unwrap();
+        assert_eq!(d.text(), ["operator int(m)"]);
     }
 
     #[test]

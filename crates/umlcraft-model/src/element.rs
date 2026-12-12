@@ -13,11 +13,8 @@ use crate::er::{
     ErParticipationProps, ErRelationshipProps, ErSubtypingProps,
 };
 use crate::id::Id;
+use crate::serde_util::is_default;
 use crate::table::RequirementTableProps;
-
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
-}
 
 /// Everything about an element except its place in the ownership tree.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -161,7 +158,7 @@ impl FromStr for Multiplicity {
         let parse_bound = |b: &str| -> Result<Option<u32>, ParseMultiplicityError> {
             match b.trim() {
                 "*" => Ok(None),
-                n => n.parse().map(Some).map_err(|_| err()),
+                n => crate::parse_count(n).map(Some).ok_or_else(err),
             }
         };
         let result = match s.trim().split_once("..") {
@@ -460,6 +457,23 @@ pub struct MessageProps {
     pub activator: Option<Id>,
 }
 
+impl MessageProps {
+    /// A message of `sort` from lifeline `from` to `to`, with nothing else set.
+    pub fn new(sort: MessageSort, from: Id, to: Id) -> Self {
+        Self {
+            sort,
+            from,
+            to,
+            gate: MessageGate::None,
+            operation: None,
+            arguments: String::new(),
+            return_value: String::new(),
+            guard: String::new(),
+            activator: None,
+        }
+    }
+}
+
 /// A condition that holds on a lifeline at one point of the interaction, drawn on the lifeline
 /// as a rounded box. The condition is the element's name, as in Astah.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -636,6 +650,13 @@ pub struct AssociationProps {
     /// class's name, members and constraints on the class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub class: Option<Id>,
+}
+
+impl AssociationProps {
+    /// An association between `a` and `b` with plain ends.
+    pub fn new(a: Id, b: Id) -> Self {
+        Self { ends: [AssociationEnd::new(a), AssociationEnd::new(b)], class: None }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1006,15 +1027,36 @@ impl InternalTransitionProps {
         transition_label(&self.trigger, &self.guard, &self.effect)
     }
 
-    /// Reads `trigger [guard] / effect`; each part may be left out.
+    /// Reads `trigger [guard] / effect`; each part may be left out. The effect starts at the
+    /// first `/` outside brackets and parentheses, and the guard is the last bracket group
+    /// before it, so a guard `[a/b > 1]`, a trigger `after(1/2 s)` or `x[0]` stay whole.
     pub fn parse(text: &str) -> Self {
-        let (head, effect) = match text.split_once('/') {
-            Some((head, effect)) => (head, effect.trim()),
+        let mut depth = 0usize;
+        let mut guard_start = None;
+        let mut slash = None;
+        for (i, c) in text.char_indices() {
+            match c {
+                '[' if depth == 0 => {
+                    guard_start = Some(i);
+                    depth += 1;
+                }
+                '[' | '(' => depth += 1,
+                ']' | ')' => depth = depth.saturating_sub(1),
+                '/' if depth == 0 => {
+                    slash = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let (head, effect) = match slash {
+            Some(i) => (&text[..i], text[i + 1..].trim()),
             None => (text, ""),
         };
-        let (trigger, guard) = match head.split_once('[') {
-            Some((trigger, rest)) => {
-                (trigger.trim(), rest.rsplit_once(']').map_or(rest, |(g, _)| g).trim())
+        let (trigger, guard) = match guard_start {
+            Some(i) => {
+                let rest = &head[i + 1..];
+                (head[..i].trim(), rest.rsplit_once(']').map_or(rest, |(g, _)| g).trim())
             }
             None => (head.trim(), ""),
         };
@@ -1202,6 +1244,31 @@ pub struct DiagramProps {
     /// instead of its name above a line with nothing below (as Astah draws every state).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub simple_states: bool,
+}
+
+impl DiagramProps {
+    /// A diagram of `diagram` with every setting at its default.
+    pub fn new(diagram: DiagramKind) -> Self {
+        Self {
+            diagram,
+            hide_message_numbers: false,
+            hide_return_values: false,
+            flat_message_numbers: false,
+            hide_frame: false,
+            objects: false,
+            notation: ErNotation::default(),
+            look_here: false,
+            ratios: false,
+            er_display: ErDisplay::default(),
+            physical_names: false,
+            dfd_notation: DfdNotation::default(),
+            requirement_table: RequirementTableProps::default(),
+            crud: CrudMatrixProps::default(),
+            trace: crate::trace::TraceabilityProps::default(),
+            timing: crate::timing::TimingProps::default(),
+            simple_states: false,
+        }
+    }
 }
 
 /// A SysML requirement: what is required, with an identifier of the user's own (`REQ-1`).
@@ -1701,10 +1768,7 @@ impl ElementKind {
     }
 
     pub fn association(a: Id, b: Id) -> Self {
-        Self::Association(AssociationProps {
-            ends: [AssociationEnd::new(a), AssociationEnd::new(b)],
-            class: None,
-        })
+        Self::Association(AssociationProps::new(a, b))
     }
 
     pub fn link(a: Id, b: Id) -> Self {
@@ -1724,17 +1788,7 @@ impl ElementKind {
     }
 
     pub fn message(sort: MessageSort, from: Id, to: Id) -> Self {
-        Self::Message(MessageProps {
-            sort,
-            from,
-            to,
-            gate: MessageGate::None,
-            operation: None,
-            arguments: String::new(),
-            return_value: String::new(),
-            guard: String::new(),
-            activator: None,
-        })
+        Self::Message(MessageProps::new(sort, from, to))
     }
 
     pub fn activity_node(node: ActivityNodeKind) -> Self {
@@ -1760,33 +1814,12 @@ impl ElementKind {
     }
 
     pub fn diagram(diagram: DiagramKind) -> Self {
-        Self::Diagram(DiagramProps {
-            diagram,
-            hide_message_numbers: false,
-            flat_message_numbers: false,
-            hide_frame: false,
-            hide_return_values: false,
-            objects: false,
-            notation: ErNotation::Chen,
-            look_here: false,
-            ratios: false,
-            er_display: ErDisplay::Attributes,
-            physical_names: false,
-            dfd_notation: DfdNotation::DeMarco,
-            requirement_table: RequirementTableProps::default(),
-            crud: CrudMatrixProps::default(),
-            trace: crate::trace::TraceabilityProps::default(),
-            timing: crate::timing::TimingProps::default(),
-            simple_states: false,
-        })
+        Self::Diagram(DiagramProps::new(diagram))
     }
 
     /// An object diagram: a class diagram whose palette starts with Object and Link.
     pub fn object_diagram() -> Self {
-        match Self::diagram(DiagramKind::Class) {
-            Self::Diagram(props) => Self::Diagram(DiagramProps { objects: true, ..props }),
-            _ => unreachable!(),
-        }
+        Self::Diagram(DiagramProps { objects: true, ..DiagramProps::new(DiagramKind::Class) })
     }
 
     /// Stable, lower camel case metaclass name, as used in files.
@@ -2600,7 +2633,7 @@ mod tests {
             assert_eq!(parsed, expected, "{text}");
             assert_eq!(parsed.to_string(), canonical);
         }
-        for bad in ["", "x", "3..1", "*..2", "0", "1..", "-1"] {
+        for bad in ["", "x", "3..1", "*..2", "0", "1..", "-1", "+1", "0..+2", "+1..*"] {
             assert!(bad.parse::<Multiplicity>().is_err(), "{bad:?} should not parse");
         }
     }
@@ -2670,13 +2703,10 @@ mod tests {
                 ends: [LinkEnd::new(a), LinkEnd::new(b)],
                 association: Some(b),
             }),
-            {
-                let mut message = ElementKind::message(MessageSort::Synchronous, a, b);
-                if let ElementKind::Message(p) = &mut message {
-                    p.operation = Some(b);
-                }
-                message
-            },
+            ElementKind::Message(MessageProps {
+                operation: Some(b),
+                ..MessageProps::new(MessageSort::Synchronous, a, b)
+            }),
             ElementKind::CombinedFragment(CombinedFragmentProps {
                 covered: vec![a, b],
                 ..Default::default()
@@ -2793,12 +2823,10 @@ mod tests {
                 ..Default::default()
             }),
             {
-                let mut kind = ElementKind::association(b, a);
-                if let ElementKind::Association(p) = &mut kind {
-                    p.ends[1].qualifiers =
-                        vec![Qualifier { name: "key".into(), type_ref: Some(list_of(b, a)) }];
-                }
-                kind
+                let mut p = AssociationProps::new(b, a);
+                p.ends[1].qualifiers =
+                    vec![Qualifier { name: "key".into(), type_ref: Some(list_of(b, a)) }];
+                ElementKind::Association(p)
             },
         ]);
         let map = std::collections::HashMap::from([(a, c)]);
@@ -2998,5 +3026,27 @@ mod tests {
         let effect_only = parse("/ beep");
         assert!(effect_only.trigger.is_empty() && effect_only.effect == "beep");
         assert_eq!(parse("[a[0] > 1]").guard, "a[0] > 1");
+    }
+
+    /// A `/` in the guard or in a trigger's arguments, or a `[` in the trigger, does not end
+    /// the part it is in: parsing the label gives back what made it.
+    #[test]
+    fn transition_label_with_slashes_and_brackets_round_trips() {
+        let cases = [
+            ("", "a/b > 1", "act"),
+            ("after(1/2 s)", "", "act"),
+            ("after(1/2 s)", "", ""),
+            ("ev(a[1])", "ok", "x / 2"),
+            ("x[0]", "ready", ""),
+            ("when(a/b)", "c/d", "e/f"),
+        ];
+        for (trigger, guard, effect) in cases {
+            let props = InternalTransitionProps {
+                trigger: trigger.to_owned(),
+                guard: guard.to_owned(),
+                effect: effect.to_owned(),
+            };
+            assert_eq!(InternalTransitionProps::parse(&props.label()), props, "{}", props.label());
+        }
     }
 }

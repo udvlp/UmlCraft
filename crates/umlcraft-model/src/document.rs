@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexSet;
 
 use crate::diagram::{Presentation, Shape, View};
-use crate::element::ElementData;
+use crate::element::{DiagramProps, ElementData};
 use crate::error::{ModelError, Result};
 use crate::geometry::{Point, Rect};
 use crate::id::Id;
@@ -121,8 +121,7 @@ impl Document {
         }
     }
 
-    /// How many steps can be undone; a mark for [`Document::squash_since`] and
-    /// [`Document::roll_back_to`].
+    /// How many steps can be undone; a mark for [`Document::squash_since`].
     pub fn undo_depth(&self) -> usize {
         self.undo.len()
     }
@@ -140,7 +139,7 @@ impl Document {
 
     /// Takes back the steps done since the history was `depth` deep and forgets them; they
     /// cannot be redone.
-    pub fn roll_back_to(&mut self, depth: usize) {
+    fn roll_back_to(&mut self, depth: usize) {
         while self.undo.len() > depth {
             let t = self.undo.pop().expect("deeper than depth");
             revert(&mut self.model, t.inverse);
@@ -154,9 +153,9 @@ impl Document {
         Mark { depth: self.undo.len(), redo: self.redo.clone() }
     }
 
-    /// Takes back the steps done since `mark` was taken, like [`Document::roll_back_to`], and
-    /// brings back what could be redone then: steps that changed nothing in the end leave the
-    /// history as it was.
+    /// Takes back the steps done since `mark` was taken and forgets them, and brings back what
+    /// could be redone then: steps that changed nothing in the end leave the history as it
+    /// was.
     pub fn roll_back(&mut self, mark: Mark) {
         self.roll_back_to(mark.depth);
         if self.undo.len() == mark.depth {
@@ -223,6 +222,13 @@ fn revert(model: &mut Model, inverse: Vec<Op>) -> Vec<Op> {
         .collect()
 }
 
+/// Whether an element of `kind` refers to any element of `set`.
+fn refers_into(kind: &crate::ElementKind, set: &IndexSet<Id>) -> bool {
+    let mut hit = false;
+    kind.visit_references(&mut |t, _| hit |= set.contains(&t));
+    hit
+}
+
 /// What a try changed and took back ([`Tx::try_out_kept`]), to be made again ([`Tx::replay`]).
 #[derive(Debug)]
 pub struct Changes(Vec<Op>);
@@ -260,11 +266,7 @@ impl Tx<'_> {
     /// Runs `f` and takes back whatever it changed, returning what it returned: to try an edit
     /// out and look at the result before deciding.
     pub fn try_out<R>(&mut self, f: impl FnOnce(&mut Tx<'_>) -> R) -> R {
-        let mark = self.inverse.len();
-        let result = f(self);
-        let tail = self.inverse.split_off(mark);
-        revert(self.model, tail);
-        result
+        self.try_out_kept(f).0
     }
 
     /// Runs `f` and takes back whatever it changed, like [`Tx::try_out`], but keeps the changes:
@@ -304,6 +306,16 @@ impl Tx<'_> {
             self.apply(Op::UpdateElement { id, data })?;
         }
         Ok(())
+    }
+
+    /// Changes the settings of diagram `id` through a closure, like [`Tx::update`]; another
+    /// element stays as it is.
+    pub fn update_diagram(&mut self, id: Id, f: impl FnOnce(&mut DiagramProps)) -> Result<()> {
+        self.update(id, |data| {
+            if let crate::ElementKind::Diagram(p) = &mut data.kind {
+                f(p);
+            }
+        })
     }
 
     /// Replaces the content of structogram `id` with `structogram` in its normal form. A
@@ -372,12 +384,7 @@ impl Tx<'_> {
         let survivors_to_unlink: Vec<Id> = self
             .model
             .elements()
-            .filter(|e| !doomed.contains(&e.id()))
-            .filter(|e| {
-                let mut hit = false;
-                e.kind().visit_references(&mut |t, _| hit |= doomed.contains(&t));
-                hit
-            })
+            .filter(|e| !doomed.contains(&e.id()) && refers_into(e.kind(), &doomed))
             .map(|e| e.id())
             .collect();
         for survivor in survivors_to_unlink {
@@ -386,11 +393,9 @@ impl Tx<'_> {
         // The removal below does not look for referrers again: nothing that stays may still
         // refer to what goes (`ElementKind::unlink` covers every weak reference).
         debug_assert!(
-            self.model.elements().filter(|e| !doomed.contains(&e.id())).all(|e| {
-                let mut dangling = false;
-                e.kind().visit_references(&mut |t, _| dangling |= doomed.contains(&t));
-                !dangling
-            }),
+            self.model
+                .elements()
+                .all(|e| doomed.contains(&e.id()) || !refers_into(e.kind(), &doomed)),
             "a survivor still refers to a deleted element"
         );
 

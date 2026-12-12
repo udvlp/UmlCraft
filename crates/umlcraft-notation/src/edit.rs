@@ -3,6 +3,7 @@
 //! class or part and lines kept by the router are routed again ([`apply`]); and new diagrams with the behavior they belong to
 //! ([`create_diagram`]).
 
+use indexmap::IndexMap;
 use std::collections::HashMap;
 
 use umlcraft_model::{
@@ -97,7 +98,7 @@ pub fn apply<R>(
             (a.width - b.width).abs() < 0.01 && (a.height - b.height).abs() < 0.01
         };
         let mut sequences = Vec::new();
-        let mut states: Vec<(Id, Vec<Id>)> = Vec::new();
+        let mut states: IndexMap<Id, Vec<Id>> = IndexMap::new();
         for b in fitted_boxes(tx.model(), measure) {
             let unchanged = before.get(&b.presentation) == Some(&b.content);
             if !unchanged && !close(b.bounds.size(), b.size) {
@@ -116,10 +117,7 @@ pub fn apply<R>(
                     sequences.push(b.diagram);
                 }
                 if kind == Some(DiagramKind::StateMachine) {
-                    match states.iter_mut().find(|(d, _)| *d == b.diagram) {
-                        Some((_, grown)) => grown.push(b.presentation),
-                        None => states.push((b.diagram, vec![b.presentation])),
-                    }
+                    states.entry(b.diagram).or_default().push(b.presentation);
                 }
             }
         }

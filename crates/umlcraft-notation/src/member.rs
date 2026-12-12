@@ -223,6 +223,16 @@ fn parameter_text(model: &Model, name: &str, p: &ParameterProps, style: &Style) 
     if !p.default_value.is_empty() {
         s.push_str(&format!(" = {}", p.default_value));
     }
+    // A parameter with nothing to show would leave an empty slot (`f(, x)`), which does not
+    // read back: its direction keyword with the space after it does (`parse_parameter`).
+    if s.trim().is_empty() {
+        return match p.direction {
+            ParameterDirection::Out => "out ",
+            ParameterDirection::InOut => "inout ",
+            _ => "in ",
+        }
+        .to_owned();
+    }
     s
 }
 
@@ -1435,7 +1445,8 @@ mod tests {
         }
     }
 
-    /// An out parameter without name and type is shown as `out ` and reads back as one.
+    /// A parameter without name and type is shown as its direction keyword (`out `, `in `)
+    /// and reads back as one, in every way of showing directions, next to a named one too.
     #[test]
     fn unnamed_untyped_directions_roundtrip() {
         let mut doc = Document::new(Model::new("m"));
@@ -1454,20 +1465,23 @@ mod tests {
                 }
                 let props = ParameterProps { direction, ..Default::default() };
                 tx.create(op, ElementData::new("", ElementKind::Parameter(props)))?;
+                tx.create(op, ElementData::new("x", ElementKind::Parameter(Default::default())))?;
                 Ok(())
             })
             .unwrap();
-            let directions = if direction == In {
-                ParameterDirections::All
-            } else {
-                ParameterDirections::Explicit
-            };
-            let style = Style { parameter_directions: directions, ..Style::default() };
-            let shown = member_body(doc.model(), op, &style);
-            let parsed = parse_operation(&shown).unwrap();
-            assert_eq!(parsed.parameters.len(), 1, "{shown}");
-            assert_eq!(parsed.parameters[0].direction, direction, "{shown}");
-            assert_eq!(parsed.parameters[0].name, "", "{shown}");
+            for directions in [
+                ParameterDirections::Explicit,
+                ParameterDirections::All,
+                ParameterDirections::Hidden,
+            ] {
+                let style = Style { parameter_directions: directions, ..Style::default() };
+                let shown = member_body(doc.model(), op, &style);
+                let parsed = parse_operation(&shown).unwrap();
+                assert_eq!(parsed.parameters.len(), 2, "{shown}");
+                assert_eq!(parsed.parameters[0].direction, direction, "{shown}");
+                assert_eq!(parsed.parameters[0].name, "", "{shown}");
+                assert_eq!(parsed.parameters[1].name, "x", "{shown}");
+            }
         }
         // Without the space the word is the parameter's name, as before.
         let parsed = parse_operation("f(out)").unwrap();

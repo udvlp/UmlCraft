@@ -287,19 +287,7 @@ impl Layout {
 }
 
 fn row(text: String, rect: Rect, element: Option<Id>, align: LabelAlign) -> Row {
-    Row {
-        text,
-        rect,
-        size: FONT,
-        bold: false,
-        italic: false,
-        underline: false,
-        align,
-        role: RowRole::Name,
-        element,
-        hinted: false,
-        color: None,
-    }
+    Row { align, element, ..Row::plain(text, rect, FONT) }
 }
 
 /// What a message says on a timing diagram: `[guard] name(arguments)`, the parentheses only
@@ -491,11 +479,9 @@ pub fn start(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
 
 /// Changes the time axis of `diagram`.
 pub fn set_props(tx: &mut Tx<'_>, diagram: Id, f: impl FnOnce(&mut TimingProps)) -> Result<()> {
-    tx.update(diagram, |data| {
-        if let ElementKind::Diagram(p) = &mut data.kind {
-            f(&mut p.timing);
-            p.timing.ticks.truncate(umlcraft_model::timing::MAX_TICKS);
-        }
+    tx.update_diagram(diagram, |p| {
+        f(&mut p.timing);
+        p.timing.ticks.truncate(umlcraft_model::timing::MAX_TICKS);
     })
 }
 

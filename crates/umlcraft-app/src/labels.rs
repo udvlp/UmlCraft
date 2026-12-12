@@ -1,9 +1,26 @@
 //! Localized names for model elements.
 
 use rust_i18n::t;
-use umlcraft_model::{Element, ElementKind, Id, Model, RequirementRelation, Visibility};
+use umlcraft_model::{
+    Aggregation, Element, ElementKind, Id, Model, Navigability, RequirementRelation, Visibility,
+};
 use umlcraft_notation::palette::NodeTool;
 use umlcraft_notation::sequence::{interaction_use_text, message_text, operator_keyword};
+
+/// The navigabilities of an association or link end, in the order the canvas menu and the
+/// properties list them, with the keys of their names.
+pub const NAVIGABILITIES: [(Navigability, &str); 3] = [
+    (Navigability::Unspecified, "navigability.unspecified"),
+    (Navigability::Navigable, "navigability.navigable"),
+    (Navigability::NonNavigable, "navigability.non_navigable"),
+];
+
+/// The aggregations of an association or link end, as [`NAVIGABILITIES`].
+pub const AGGREGATIONS: [(Aggregation, &str); 3] = [
+    (Aggregation::None, "aggregation.none"),
+    (Aggregation::Shared, "aggregation.shared"),
+    (Aggregation::Composite, "aggregation.composite"),
+];
 
 /// The element's metaclass; activity nodes, pseudostates and instances say which kind they are.
 pub fn kind_label(e: &Element) -> String {

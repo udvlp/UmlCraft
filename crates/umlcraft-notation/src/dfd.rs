@@ -16,7 +16,7 @@ use umlcraft_model::{DfdNotation, DiagramKind, DiagramProps, ElementKind, Id, Mo
 
 use crate::draw::{Paint, Primitive};
 use crate::scene::{
-    FONT_SIZE, Figure, LabelAlign, LineStyle, NodeShape, Row, RowRole, TextMeasure, line_height,
+    FONT_SIZE, Figure, LineStyle, NodeShape, Row, RowRole, TextMeasure, line_height,
 };
 
 /// The side of a new process.
@@ -69,11 +69,7 @@ pub fn set_notation(
     diagram: Id,
     notation: DfdNotation,
 ) -> umlcraft_model::Result<()> {
-    tx.update(diagram, |data| {
-        if let ElementKind::Diagram(p) = &mut data.kind {
-            p.dfd_notation = notation;
-        }
-    })
+    tx.update_diagram(diagram, |p| p.dfd_notation = notation)
 }
 
 /// What the node of a data flow diagram element looks like.
@@ -95,19 +91,8 @@ fn row(
     measure: &dyn TextMeasure,
 ) -> Row {
     let width = measure.width(&text, FONT_SIZE, false);
-    Row {
-        rect: Rect::new(x, top, width, line_height(FONT_SIZE)),
-        text,
-        size: FONT_SIZE,
-        bold: false,
-        italic: false,
-        underline: false,
-        align: LabelAlign::Left,
-        role,
-        element: Some(element),
-        hinted: false,
-        color: None,
-    }
+    let rect = Rect::new(x, top, width, line_height(FONT_SIZE));
+    Row { role, element: Some(element), ..Row::plain(text, rect, FONT_SIZE) }
 }
 
 /// Breaks `text` into lines no wider than `max`, at spaces, and inside a word that is wider
@@ -286,18 +271,12 @@ pub(crate) fn mark_copies(nodes: &mut [NodeShape]) {
 
 /// A copy's mark in DeMarco's notation: an asterisk at the bottom right corner.
 pub(crate) fn copy_mark(r: Rect, element: Option<Id>, measure: &dyn TextMeasure) -> Row {
+    let rect = Rect::new(r.right(), r.bottom(), 0.0, line_height(FONT_SIZE));
     let mut mark = Row {
-        text: "*".into(),
-        rect: Rect::new(r.right(), r.bottom(), 0.0, line_height(FONT_SIZE)),
-        size: FONT_SIZE,
         bold: true,
-        italic: false,
-        underline: false,
-        align: LabelAlign::Left,
         role: RowRole::Stereotype,
         element,
-        hinted: false,
-        color: None,
+        ..Row::plain("*".into(), rect, FONT_SIZE)
     };
     mark.rect.width = measure.width("*", FONT_SIZE, true);
     mark.rect.x = r.right() - mark.rect.width - 2.0;

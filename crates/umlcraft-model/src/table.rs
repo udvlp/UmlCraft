@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::serde_util::yes;
+
 /// Which requirements a requirement table lists, in what order and with which columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,10 +23,6 @@ pub struct RequirementTableProps {
     /// How many levels of requirements nested in requirements to list; `None` lists all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub levels: Option<u8>,
-}
-
-fn yes() -> bool {
-    true
 }
 
 impl Default for RequirementTableProps {

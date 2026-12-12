@@ -16,6 +16,7 @@ mod id;
 mod model;
 mod op;
 pub mod sample;
+mod serde_util;
 pub mod table;
 pub mod timing;
 pub mod trace;
@@ -59,3 +60,11 @@ pub use trace::TraceabilityProps;
 /// stop at a nesting limit of their own (serde_json: 128, about 40 levels of types), and no real
 /// type comes near either.
 pub const MAX_TYPE_DEPTH: usize = 32;
+
+/// A count written in ASCII digits only: `str::parse` alone would take `+1` too.
+pub(crate) fn parse_count(text: &str) -> Option<u32> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}

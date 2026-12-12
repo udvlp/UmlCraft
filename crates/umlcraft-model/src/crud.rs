@@ -12,14 +12,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::id::Id;
-
-fn yes() -> bool {
-    true
-}
-
-fn is_true(b: &bool) -> bool {
-    *b
-}
+use crate::serde_util::{is_true, yes};
 
 /// What a function does with data: any of create, read, update and delete.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]

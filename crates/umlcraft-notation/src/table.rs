@@ -6,7 +6,7 @@
 //! Sizes follow Astah's table: columns 150, 200 and 350 wide, a 20 px header on grey, rows 16 px
 //! a line plus 4.
 
-use std::cmp::Ordering;
+use std::cmp::Reverse;
 
 use umlcraft_model::{
     Color, DiagramKind, ElementKind, Id, Model, Rect, RequirementTableProps, TableOrder,
@@ -83,11 +83,7 @@ pub fn set_props(
     diagram: Id,
     f: impl FnOnce(&mut RequirementTableProps),
 ) -> umlcraft_model::Result<()> {
-    tx.update(diagram, |data| {
-        if let ElementKind::Diagram(p) = &mut data.kind {
-            f(&mut p.requirement_table);
-        }
-    })
+    tx.update_diagram(diagram, |p| f(&mut p.requirement_table))
 }
 
 /// The columns shown, left to right.
@@ -118,14 +114,14 @@ pub fn requirements(model: &Model, diagram: Id) -> Vec<(Id, usize)> {
             _ => (name, identifier),
         }
     };
-    let compare = |a: &(Id, usize), b: &(Id, usize)| -> Ordering { key(a.0).cmp(&key(b.0)) };
     match props.order {
         TableOrder::Structure => {}
         TableOrder::IdAscending | TableOrder::NameAscending | TableOrder::TextAscending => {
-            rows.sort_by(compare)
+            rows.sort_by_cached_key(|r| key(r.0))
         }
+        // `Reverse` keeps equal rows in their order, as a stable sort does.
         TableOrder::IdDescending | TableOrder::NameDescending | TableOrder::TextDescending => {
-            rows.sort_by(|a, b| compare(b, a))
+            rows.sort_by_cached_key(|r| Reverse(key(r.0)))
         }
     }
     rows
@@ -160,17 +156,16 @@ pub fn scene(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Scene {
     let Some(props) = props(model, diagram) else { return Scene::empty() };
     let columns = columns(&props);
     let width: f32 = columns.iter().map(|c| c.width()).sum();
-    let separators = |x0: f32| -> Vec<f32> {
-        let mut x = x0;
-        columns
-            .iter()
-            .take(columns.len().saturating_sub(1))
-            .map(|c| {
-                x += c.width();
-                x
-            })
-            .collect()
-    };
+    // The column lines, which run through the header and every row.
+    let mut x = ORIGIN;
+    let separators: Vec<f32> = columns
+        .iter()
+        .take(columns.len().saturating_sub(1))
+        .map(|c| {
+            x += c.width();
+            x
+        })
+        .collect();
     let mut nodes = Vec::new();
     // The header: the diagram's own node, so a click on it shows the table's settings.
     let header = Rect::new(ORIGIN, ORIGIN, width, HEADER_HEIGHT);
@@ -187,7 +182,7 @@ pub fn scene(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Scene {
         id: diagram,
         element: None,
         rect: header,
-        figure: Figure::TableRow { separators: Vec::new(), see_through: false },
+        figure: Figure::TableRow { separators: separators.clone(), see_through: false },
         rows: header_rows,
         fill: Some(HEADER_FILL),
         stroke: None,
@@ -245,16 +240,12 @@ pub fn scene(model: &Model, diagram: Id, measure: &dyn TextMeasure) -> Scene {
             id,
             element: Some(id),
             rect,
-            figure: Figure::TableRow { separators: separators(ORIGIN), see_through: false },
+            figure: Figure::TableRow { separators: separators.clone(), see_through: false },
             rows,
             fill: None,
             stroke: None,
         });
         y += height;
-    }
-    // The header's column lines run through the rows below too; the header draws its own.
-    if let Some(first) = nodes.first_mut() {
-        first.figure = Figure::TableRow { separators: separators(ORIGIN), see_through: false };
     }
     Scene { nodes, edges: Vec::new(), sequence: None }
 }
@@ -276,19 +267,7 @@ fn text_row(
         LabelAlign::Center => cell.x + (cell.width - width) / 2.0,
         LabelAlign::Right => cell.right() - CELL_PAD - width,
     };
-    Row {
-        text,
-        rect: Rect::new(x, top, width, height),
-        size: FONT_SIZE,
-        bold: false,
-        italic: false,
-        underline: false,
-        align: LabelAlign::Left,
-        role,
-        element,
-        hinted: false,
-        color: None,
-    }
+    Row { role, element, ..Row::plain(text, Rect::new(x, top, width, height), FONT_SIZE) }
 }
 
 #[cfg(test)]

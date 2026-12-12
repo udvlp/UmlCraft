@@ -220,8 +220,16 @@ pub fn groups(tab: RibbonTab, state: &State) -> Vec<Group> {
                 let numbering = (p.diagram == DiagramKind::Sequence)
                     .then_some((!p.hide_message_numbers, p.flat_message_numbers));
                 let notation = match p.diagram {
-                    DiagramKind::EntityRelationship => notation_items(p.notation),
-                    DiagramKind::DataFlow => dfd_notation_items(p.dfd_notation),
+                    DiagramKind::EntityRelationship => {
+                        notation_menu(&ER_NOTATIONS, p.notation, |notation| crate::SetErNotation {
+                            notation,
+                        })
+                    }
+                    DiagramKind::DataFlow => {
+                        notation_menu(&DFD_NOTATIONS, p.dfd_notation, |notation| {
+                            crate::SetDfdNotation { notation }
+                        })
+                    }
                     _ => Vec::new(),
                 };
                 let palette = umlcraft_notation::palette::diagram_palette(p);
@@ -519,47 +527,40 @@ fn diagram_with_tips(
     .collect()
 }
 
-/// The notations an ER diagram can be drawn in, the current one checked.
-fn notation_items(current: ErNotation) -> Vec<Item> {
-    [
-        (ErNotation::Chen, "chen", "notationChen"),
-        (ErNotation::Ie, "ie", "notationIe"),
-        (ErNotation::Idef1x, "idef1x", "notationIdef1x"),
-    ]
-    .into_iter()
-    .map(|(notation, key, icon)| {
-        Item::new(
-            format!("notation-{key}"),
-            icons::own_icon(icon),
-            t!(format!("ribbon.notation.{key}")),
-        )
-        .tooltip(t!(format!("tool_tip.notation_{key}")))
-        .action(crate::SetErNotation { notation })
-        .size(Size::Small)
-        .selected(notation == current)
-    })
-    .collect()
-}
+/// The notations an ER diagram can be drawn in: notation, key and icon.
+const ER_NOTATIONS: [(ErNotation, &str, &str); 3] = [
+    (ErNotation::Chen, "chen", "notationChen"),
+    (ErNotation::Ie, "ie", "notationIe"),
+    (ErNotation::Idef1x, "idef1x", "notationIdef1x"),
+];
 
-/// The notations a data flow diagram can be drawn in, the current one checked.
-fn dfd_notation_items(current: DfdNotation) -> Vec<Item> {
-    [
-        (DfdNotation::DeMarco, "demarco", "notationDemarco"),
-        (DfdNotation::GaneSarson, "gane_sarson", "notationGaneSarson"),
-    ]
-    .into_iter()
-    .map(|(notation, key, icon)| {
-        Item::new(
-            format!("notation-{key}"),
-            icons::own_icon(icon),
-            t!(format!("ribbon.notation.{key}")),
-        )
-        .tooltip(t!(format!("tool_tip.notation_{key}")))
-        .action(crate::SetDfdNotation { notation })
-        .size(Size::Small)
-        .selected(notation == current)
-    })
-    .collect()
+/// The notations a data flow diagram can be drawn in, as [`ER_NOTATIONS`].
+const DFD_NOTATIONS: [(DfdNotation, &str, &str); 2] = [
+    (DfdNotation::DeMarco, "demarco", "notationDemarco"),
+    (DfdNotation::GaneSarson, "gane_sarson", "notationGaneSarson"),
+];
+
+/// A button for each of `notations`, the `current` one checked, whose click runs the action
+/// `action` makes of its notation.
+fn notation_menu<N: std::marker::Copy + PartialEq, A: Action>(
+    notations: &[(N, &str, &str)],
+    current: N,
+    action: impl Fn(N) -> A,
+) -> Vec<Item> {
+    notations
+        .iter()
+        .map(|&(notation, key, icon)| {
+            Item::new(
+                format!("notation-{key}"),
+                icons::own_icon(icon),
+                t!(format!("ribbon.notation.{key}")),
+            )
+            .tooltip(t!(format!("tool_tip.notation_{key}")))
+            .action(action(notation))
+            .size(Size::Small)
+            .selected(notation == current)
+        })
+        .collect()
 }
 
 /// Inserting elements after the selection (before it with Shift in the context menu), and
@@ -1331,7 +1332,10 @@ mod tests {
         });
         for p in every {
             let tools = palette::diagram_palette(&p);
-            let groups = diagram(&tools, Tool::Select, None, super::notation_items(p.notation));
+            let notations = super::notation_menu(&super::ER_NOTATIONS, p.notation, |notation| {
+                crate::SetErNotation { notation }
+            });
+            let groups = diagram(&tools, Tool::Select, None, notations);
             for tool in tools {
                 let id = format!("tool-{}", tool.key());
                 let found = groups.iter().flat_map(|g| &g.items).filter(|i| i.id == id).count();

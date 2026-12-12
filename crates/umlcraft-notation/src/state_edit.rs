@@ -10,11 +10,11 @@ use std::collections::{HashMap, HashSet};
 use umlcraft_model::Refusal;
 
 use umlcraft_model::{
-    ElementData, ElementKind, Id, InternalTransitionProps, Model, ModelError, Point,
+    Element, ElementData, ElementKind, Id, InternalTransitionProps, Model, ModelError, Point,
     PseudostateKind, Rect, Regions, Result, Shape, Tx, View,
 };
 
-use crate::composite::{border_distance, snap};
+use crate::composite::{innermost_at, nearest_border, snap};
 use crate::palette::{NodeTool, unique_name};
 use crate::scene::{self, MIN_REGION};
 
@@ -60,29 +60,14 @@ fn is_stub(kind: &ElementKind) -> bool {
 /// one whose border is nearest, within reach (of two as near, the smaller one); else the
 /// innermost state drawn around the point.
 fn border_state_at(model: &Model, diagram: Id, at: Point) -> Option<(Id, Id, Rect)> {
-    let states: Vec<(Id, Id, Rect)> = model
-        .view(diagram)?
-        .presentations()
-        .iter()
-        .filter_map(|p| Some((p.id, p.element?, p.bounds()?)))
-        .filter(|(_, e, _)| {
-            model.get(*e).is_some_and(|e| matches!(e.kind(), ElementKind::State(_)))
-        })
-        .collect();
-    let area = |r: &Rect| r.width * r.height;
-    states
-        .iter()
-        .map(|&(p, e, r)| (p, e, r, border_distance(r, at)))
-        .filter(|(.., d)| *d <= NEAR_STATE)
-        .min_by(|a, b| a.3.total_cmp(&b.3).then(area(&a.2).total_cmp(&area(&b.2))))
-        .map(|(p, e, r, _)| (p, e, r))
-        .or_else(|| {
-            states
-                .iter()
-                .filter(|(.., r)| r.contains(at))
-                .min_by(|a, b| area(&a.2).total_cmp(&area(&b.2)))
-                .copied()
-        })
+    let view = model.view(diagram)?;
+    let p = nearest_border(model, view, at, NEAR_STATE, |_, e| is_state(e))
+        .or_else(|| innermost_at(model, view, at, is_state))?;
+    Some((p.id, p.element?, p.bounds()?))
+}
+
+fn is_state(e: &Element) -> bool {
+    matches!(e.kind(), ElementKind::State(_))
 }
 
 /// Creates an entry point, an exit point or a stub state with `tool` at `origin` on the state
@@ -148,18 +133,9 @@ pub fn vertex_owner_at(
     p: Point,
     excluded: &dyn Fn(Id) -> bool,
 ) -> Option<Id> {
-    let (presentation, state) = model
-        .view(diagram)?
-        .presentations()
-        .iter()
-        .filter_map(|pr| Some((pr, pr.element?, pr.bounds()?)))
-        .filter(|(_, e, b)| {
-            b.contains(p)
-                && !excluded(*e)
-                && model.get(*e).is_some_and(|e| matches!(e.kind(), ElementKind::State(_)))
-        })
-        .min_by(|(_, _, a), (_, _, b)| (a.width * a.height).total_cmp(&(b.width * b.height)))
-        .map(|(pr, e, _)| (pr, e))?;
+    let view = model.view(diagram)?;
+    let presentation = innermost_at(model, view, p, |e| is_state(e) && !excluded(e.id()))?;
+    let state = presentation.element?;
     let regions = scene::state_regions(model, presentation);
     if let Some(region) = regions.iter().find(|r| r.rect.contains(p)) {
         return Some(region.region);
@@ -542,6 +518,7 @@ fn redistribute(tx: &mut Tx<'_>, diagram: Id, state: Id) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::composite::border_distance;
     use crate::palette::{NodeTool, create_node};
     use umlcraft_model::sample::order_system;
     use umlcraft_model::{Document, Rect};

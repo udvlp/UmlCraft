@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::element::Visibility;
 use crate::geometry::{Point, Rect};
 use crate::id::Id;
+use crate::serde_util::is_default;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,7 +97,7 @@ pub struct Presentation {
     pub element: Option<Id>,
     #[serde(flatten)]
     pub shape: Shape,
-    #[serde(default, skip_serializing_if = "Style::is_empty")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub style: Style,
 }
 
@@ -337,7 +338,7 @@ pub enum Shape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target_anchor: Option<Point>,
         /// Labels placed by hand instead of by the layout.
-        #[serde(default, skip_serializing_if = "EdgeLabels::is_empty")]
+        #[serde(default, skip_serializing_if = "is_default")]
         labels: EdgeLabels,
     },
     /// Sequence diagrams: the head of a lifeline and the length of its dashed line, which
@@ -387,7 +388,7 @@ pub enum Shape {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         loop_x: Option<f32>,
         /// The name label, if placed by hand.
-        #[serde(default, skip_serializing_if = "EdgeLabels::is_empty")]
+        #[serde(default, skip_serializing_if = "is_default")]
         labels: EdgeLabels,
     },
     /// Communication diagrams: a message's arrow beside the link presentation `link` it runs
@@ -400,7 +401,7 @@ pub enum Shape {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         backward: bool,
         /// The name label, if placed by hand.
-        #[serde(default, skip_serializing_if = "EdgeLabels::is_empty")]
+        #[serde(default, skip_serializing_if = "is_default")]
         labels: EdgeLabels,
     },
     /// A text of its own on the diagram, not tied to a model element (Astah's free text). It
@@ -439,7 +440,7 @@ pub enum Shape {
         send: f32,
         receive: f32,
         /// The name label, if placed by hand.
-        #[serde(default, skip_serializing_if = "EdgeLabels::is_empty")]
+        #[serde(default, skip_serializing_if = "is_default")]
         labels: EdgeLabels,
     },
     /// Timing diagrams: a duration constraint's line at height `y` from time `from` to `to`.
@@ -562,7 +563,7 @@ pub struct Style {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shared_chosen: bool,
     /// Classifier boxes: which parameter directions the operations show.
-    #[serde(default, skip_serializing_if = "ParameterDirections::is_default")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub parameter_directions: ParameterDirections,
     /// Classifier boxes: the attributes of these visibilities are left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -633,12 +634,6 @@ pub struct Style {
     pub auto_route: bool,
 }
 
-impl Style {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
 /// Which parameter directions an operation shows in a classifier box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -650,12 +645,6 @@ pub enum ParameterDirections {
     Hidden,
     /// All, `in` as well, as Astah shows them when told to.
     All,
-}
-
-impl ParameterDirections {
-    pub fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
 }
 
 /// Whether generalizations to one element (or realizations of one supplier) share their
@@ -744,7 +733,8 @@ impl FromStr for Color {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let err = || ParseColorError(s.to_owned());
         let hex = s.strip_prefix('#').ok_or_else(err)?;
-        if !(hex.len() == 6 || hex.len() == 8) || !hex.is_ascii() {
+        // Hex digits only: `u8::from_str_radix` takes a leading `+` too.
+        if !(hex.len() == 6 || hex.len() == 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(err());
         }
         let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| err());
@@ -962,5 +952,8 @@ mod tests {
         assert!("ff8000".parse::<Color>().is_err());
         assert!("#ff80".parse::<Color>().is_err());
         assert!("#gg0000".parse::<Color>().is_err());
+        // `u8::from_str_radix` alone would take `+f` as 15.
+        assert!("#+f+f+f".parse::<Color>().is_err());
+        assert!("#ff+f00".parse::<Color>().is_err());
     }
 }
