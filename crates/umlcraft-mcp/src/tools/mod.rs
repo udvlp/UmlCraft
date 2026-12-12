@@ -72,6 +72,8 @@ pub enum Content {
     Text(String),
     /// A PNG image.
     Image(Vec<u8>),
+    /// A PNG image in base64, as the app sent it: the CLI passes it on as it is.
+    EncodedImage(String),
 }
 
 /// What a tool returns: MCP's `CallToolResult`.
@@ -100,14 +102,14 @@ impl Reply {
     }
 
     pub fn to_json(&self) -> Value {
+        let image = |data: &str| json!({ "type": "image", "data": data, "mimeType": "image/png" });
         let content: Vec<Value> = self
             .content
             .iter()
             .map(|c| match c {
                 Content::Text(text) => json!({ "type": "text", "text": text }),
-                Content::Image(png) => {
-                    json!({ "type": "image", "data": base64::encode(png), "mimeType": "image/png" })
-                }
+                Content::Image(png) => image(&base64::encode(png)),
+                Content::EncodedImage(data) => image(data),
             })
             .collect();
         json!({ "content": content, "isError": self.is_error })
@@ -119,7 +121,7 @@ impl Reply {
                 .iter()
                 .filter_map(|c| match c["type"].as_str()? {
                     "text" => Some(Content::Text(c["text"].as_str()?.to_owned())),
-                    "image" => Some(Content::Image(base64::decode(c["data"].as_str()?)?)),
+                    "image" => Some(Content::EncodedImage(c["data"].as_str()?.to_owned())),
                     _ => None,
                 })
                 .collect()
@@ -148,9 +150,16 @@ tools; a `diagram` may also be given by its name (a structogram by its title).";
 
 type Outcome = Result<Reply, String>;
 
+/// Why `args` do not suit tool `name`: an argument its schema does not name, one of another
+/// JSON type, or a text its `enum` does not list. [`call`] checks this first; the app checks it
+/// for the tools it answers itself.
+pub fn check_arguments(name: &str, args: &Value) -> Option<String> {
+    unknown_arguments(name, args).or_else(|| wrong_arguments(name, args))
+}
+
 /// Runs tool `name` with `args` against `host`; files only in the folders `access` allows.
 pub fn call(host: &mut dyn Host, access: &Access, name: &str, args: &Value) -> Reply {
-    if let Some(why) = unknown_arguments(name, args).or_else(|| wrong_arguments(name, args)) {
+    if let Some(why) = check_arguments(name, args) {
         return Reply::error(why);
     }
     let outcome: Outcome = match name {

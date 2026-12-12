@@ -450,7 +450,14 @@ impl MainView {
         if matches!(request.name.as_str(), "save_file" | "open_file" | "new_document") {
             self.flush_edits(window, cx);
         }
-        // These need the window, not the project; the first two answer later.
+        // These need the window, not the project; the first two answer later. Their arguments
+        // are checked here as `tools::call` checks the others.
+        if matches!(request.name.as_str(), "screenshot" | "set_window" | "set_view")
+            && let Some(why) =
+                umlcraft_mcp::tools::check_arguments(&request.name, &request.arguments)
+        {
+            return request.answer(umlcraft_mcp::Reply::error(why));
+        }
         match request.name.as_str() {
             "screenshot" => return crate::live::screenshot(request, window, cx),
             "set_window" => return crate::live::set_window(request, window, cx),

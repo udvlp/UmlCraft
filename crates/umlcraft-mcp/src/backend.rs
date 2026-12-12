@@ -44,24 +44,25 @@ impl Auto {
     pub fn connect(access: Access, port: u16) -> Self {
         Self { connect: Some(port), ..Self::new(access) }
     }
+}
 
-    fn find_app(&mut self) -> Option<&mut LiveClient> {
-        if self.live.is_none() {
-            self.live = match self.connect {
-                Some(port) => LiveClient::at_port(port),
-                None => LiveClient::discover(),
-            };
-        }
-        self.live.as_mut()
+/// The app `live` is connected to, else the one at `connect` or, without a port, the one that
+/// announced itself last.
+fn find_app(live: &mut Option<LiveClient>, connect: Option<u16>) -> Option<&mut LiveClient> {
+    if live.is_none() {
+        *live = match connect {
+            Some(port) => LiveClient::at_port(port),
+            None => LiveClient::discover(),
+        };
     }
+    live.as_mut()
 }
 
 impl Backend for Auto {
     fn call(&mut self, name: &str, args: &Value) -> Reply {
         if self.mode != Mode::Headless {
-            let access = self.access.clone();
-            if let Some(app) = self.find_app() {
-                match app.call(name, args, &access) {
+            if let Some(app) = find_app(&mut self.live, self.connect) {
+                match app.call(name, args, &self.access) {
                     Ok(mut reply) => {
                         // An app of another version: said once, with the first reply.
                         if let Some(note) = app.take_note() {

@@ -23,6 +23,10 @@ use crate::tools::{Content, Reply};
 /// short enough to report a dialog that blocks the app.
 const ANSWER: Duration = Duration::from_secs(120);
 
+/// How long the CLI waits for the app's answer to its first request, which the app gives
+/// without its main thread.
+const PING: Duration = Duration::from_secs(2);
+
 /// Where the running app leaves its port and token. On Windows a folder in the user's profile
 /// (`%USERPROFILE%\.umlcraft`), not in `%LOCALAPPDATA%`: clients installed as MSIX packages
 /// (and the MCP servers they start) see a private copy of that. There no access rights are set;
@@ -276,6 +280,14 @@ fn read_line(reader: &mut impl BufRead, limit: u64) -> Option<String> {
     String::from_utf8(bytes).ok().map(|line| line.trim_end_matches(['\r', '\n']).to_owned())
 }
 
+/// Sends `value` as one line, in one write: written as it is formatted, each piece would go
+/// out on its own.
+fn send(writer: &mut impl Write, value: &Value) -> io::Result<()> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    writer.write_all(&line)
+}
+
 /// Answers the requests of one connection.
 fn serve(
     stream: TcpStream,
@@ -284,13 +296,14 @@ fn serve(
     mut unknown: Waiting,
     answer: Duration,
 ) {
+    let _ = stream.set_nodelay(true);
     let Ok(mut writer) = stream.try_clone() else { return };
     let mut reader = BufReader::new(Timed { stream, until: Some(Instant::now() + FIRST_WAIT) });
     let mut limit = FIRST_LINE;
     while let Some(line) = read_line(&mut reader, limit) {
         let Ok(request) = umlcraft_format::parse_value(&line) else { return };
         if request["token"].as_str() != Some(secrets.token.as_str()) {
-            let _ = writeln!(writer, "{}", Reply::error("wrong token").to_json());
+            let _ = send(&mut writer, &Reply::error("wrong token").to_json());
             return;
         }
         if limit == FIRST_LINE {
@@ -322,7 +335,7 @@ fn serve(
             });
             wait_for(&rx, &state, answer)
         };
-        if writeln!(writer, "{}", reply.to_json()).is_err() {
+        if send(&mut writer, &reply.to_json()).is_err() {
             return;
         }
     }
@@ -376,11 +389,23 @@ impl LiveClient {
     fn open(port: u16, token: &str, proof: Option<&str>) -> io::Result<Self> {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let stream = TcpStream::connect_timeout(&address, Duration::from_millis(500))?;
-        // The app waits up to `ANSWER` for a call to be taken up and as long for it to run.
-        stream.set_read_timeout(Some(2 * ANSWER + Duration::from_secs(10)))?;
+        stream.set_nodelay(true)?;
+        // The app answers the ping on the connection's thread, at once: a program that does not
+        // holds the port of an app that was killed.
+        stream.set_read_timeout(Some(PING))?;
         let reader = BufReader::new(stream.try_clone()?);
         let mut client = Self { writer: stream, reader, token: token.to_owned(), note: None };
-        let pong = client.call("_ping", &json!({}), &Access::default())?;
+        let pong = match client.call("_ping", &json!({}), &Access::default()) {
+            Err(err)
+                if matches!(err.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) =>
+            {
+                let why = "the program on the app's port does not answer";
+                return Err(io::Error::new(io::ErrorKind::InvalidData, why));
+            }
+            pong => pong?,
+        };
+        // The app waits up to `ANSWER` for a call to be taken up and as long for it to run.
+        client.writer.set_read_timeout(Some(2 * ANSWER + Duration::from_secs(10)))?;
         if pong.is_error {
             return Err(io::Error::other("the app refused the token"));
         }
@@ -461,8 +486,7 @@ impl LiveClient {
             "arguments": args,
             "access": access.to_json(),
         });
-        writeln!(self.writer, "{request}")?;
-        self.writer.flush()?;
+        send(&mut self.writer, &request)?;
         let mut line = String::new();
         if self.reader.read_line(&mut line)? == 0 {
             return Err(io::Error::new(
@@ -602,6 +626,25 @@ mod tests {
         assert_eq!(read_line(&mut reader, 8).as_deref(), Some("exactly8"));
         assert_eq!(read_line(&mut reader, 8).as_deref(), Some("last"));
         assert_eq!(read_line(&mut reader, 8), None);
+    }
+
+    /// A port taken by a program that takes connections but never answers is given up soon,
+    /// and its announcement removed, rather than making every call wait for the app.
+    #[test]
+    fn a_silent_port_is_given_up_soon() {
+        let silent = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let dir = control_dir().unwrap();
+        create_private_dir(&dir).unwrap();
+        let file = dir.join(format!("live-silent-{}.json", std::process::id()));
+        let announcement = json!({ "port": port, "token": "t", "proof": "p" });
+        std::fs::write(&file, announcement.to_string()).unwrap();
+        let start = Instant::now();
+        assert!(LiveClient::at_port(port).is_none());
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        let left = file.exists();
+        let _ = std::fs::remove_file(&file);
+        assert!(!left, "the stale announcement stays");
     }
 
     /// A Flatpak without its permissions announces itself in its private runtime folder.

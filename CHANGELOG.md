@@ -56,6 +56,26 @@ today.
 - **MCP**: a lifeline's `timeline` with a tick past the longest axis there can be is
   refused, also for a lifeline on no timing diagram. Before, a very large tick was stored as
   a small one.
+- **MCP**: `save_file` replaces another file that exists only with `overwrite`, as the
+  exports do; saving to the project's own file needs no flag.
+- **MCP**: a choice given in other letters than the tool lists it, such as `"Down"` for
+  `direction`, is refused with the choices there are. Before, it was ignored.
+- **MCP**: `screenshot`, `set_window` and `set_view` check their arguments as the other tools
+  do: a misspelt or wrong one is refused instead of doing nothing.
+- **MCP**: `create_element` makes a mind map topic folded, with a cloud or in a color when
+  asked, floating topics too; on other elements `folded`, `cloud` and `color` are refused.
+  Before, they were ignored.
+- **MCP**: a message can no longer be made the `activator` of itself or of a message that
+  activates it.
+- **MCP**: `render_diagram` keeps a diagram with a node very far away to its budget of
+  pixels. Before, it could take gigabytes of memory and end the app.
+- **MCP**: when the app was killed and another program took its port, the server gives up on
+  it after 2 s instead of making every call wait for minutes.
+- **MCP**: a relative path given to a server with `--allow-any-path` and no folder is taken
+  from the folder the server runs in, also when the app carries out the call.
+- **`umlcraft-cli mcp setup`** makes the folders it registers when they are missing, so the
+  server starts. An argument that is not valid Unicode is reported as an error instead of
+  ending the program.
 - **Sequence diagrams**: a lifeline whose name runs over several lines is edited where it is
   drawn. Messages stay below its taller head, a termination's cross sits where its line
   ends, a destroyed lifeline's cross at the end of the destroy message's bar, and the

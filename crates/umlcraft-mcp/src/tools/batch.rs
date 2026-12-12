@@ -43,7 +43,7 @@ pub(super) fn batch(host: &mut dyn Host, access: &Access, args: &Value) -> Outco
             .iter()
             .filter_map(|c| match c {
                 Content::Text(text) => Some(text.as_str()),
-                Content::Image(_) => None,
+                Content::Image(_) | Content::EncodedImage(_) => None,
             })
             .collect();
         let text = text.join("\n");

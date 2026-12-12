@@ -110,6 +110,9 @@ pub struct Access {
     pub write: Vec<PathBuf>,
     /// Any folder (`--allow-any-path`).
     pub any: bool,
+    /// Where a relative path is taken from when no folder is given: the folder the CLI runs
+    /// in, which the app, running in another, is told.
+    pub base: Option<PathBuf>,
 }
 
 impl Access {
@@ -157,13 +160,14 @@ impl Access {
         Err(refusal)
     }
 
-    /// `path` absolute: a relative one taken from the first write (else read) folder, so that
-    /// the app and the CLI read it alike. Device names are refused on Windows.
+    /// `path` absolute: a relative one taken from the first write (else read) folder, else
+    /// from `base`, so that the app and the CLI read it alike. Device names are refused on
+    /// Windows.
     fn place(&self, path: &Path) -> Result<PathBuf, String> {
         if let Some(device) = device_name(path) {
             return Err(format!("{} names the device {device}, not a file", path.display()));
         }
-        let base = self.write.first().or(self.read.first());
+        let base = self.write.first().or(self.read.first()).or(self.base.as_ref());
         Ok(match base {
             Some(base) if path.is_relative() => absolute(&base.join(path)),
             _ => absolute(path),
@@ -200,7 +204,13 @@ impl Access {
     /// For the live bridge. `folders`, the write folders, is what UmlCraft 0.23 and earlier
     /// read; they would read and write there and never in a read folder they do not know of.
     pub fn to_json(&self) -> Value {
-        json!({ "read": self.read, "write": self.write, "any": self.any, "folders": self.write })
+        json!({
+            "read": self.read,
+            "write": self.write,
+            "any": self.any,
+            "base": self.base,
+            "folders": self.write,
+        })
     }
 
     /// From the live bridge; `folders` alone, from a CLI of UmlCraft 0.23 or earlier, are
@@ -212,10 +222,11 @@ impl Access {
             })
         };
         let any = value["any"].as_bool().unwrap_or(false);
+        let base = value["base"].as_str().map(PathBuf::from);
         if value.get("read").is_some() || value.get("write").is_some() {
-            Self { read: paths("read"), write: paths("write"), any }
+            Self { read: paths("read"), write: paths("write"), any, base }
         } else {
-            Self { read: Vec::new(), write: paths("folders"), any }
+            Self { read: Vec::new(), write: paths("folders"), any, base }
         }
     }
 }
@@ -492,7 +503,7 @@ mod tests {
         let access = Access {
             read: vec![PathBuf::from("/in")],
             write: vec![PathBuf::from("/out")],
-            any: false,
+            ..Access::default()
         };
         assert_eq!(Access::from_json(&access.to_json()), access);
         // UmlCraft 0.23 sent its folders to read and write as `folders`.
@@ -529,5 +540,20 @@ mod tests {
         assert!(access.check_write(&root.join("console.ucraft"), None).is_ok());
         assert!(access.check_write(&root.join("COM10.svg"), None).is_ok());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Without a folder, a relative path is taken from the folder the CLI runs in, also by the
+    /// app, which runs in another.
+    #[test]
+    fn a_relative_path_without_folders_is_the_clis() {
+        let cli = std::env::temp_dir().join("umlcraft-mcp-cli-folder");
+        let access = Access { any: true, base: Some(cli.clone()), ..Access::default() };
+        let app = Access::from_json(&access.to_json());
+        assert_eq!(app, access);
+        assert_eq!(app.check_read(Path::new("p.ucraft")), Ok(absolute(&cli.join("p.ucraft"))));
+        // A folder given comes first.
+        let out = std::env::temp_dir().join("umlcraft-mcp-out");
+        let access = Access { write: vec![out.clone()], ..access };
+        assert_eq!(access.check_read(Path::new("p.ucraft")), Ok(absolute(&out.join("p.ucraft"))));
     }
 }

@@ -4,270 +4,410 @@ use super::*;
 
 pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
     let id = id_arg(args, "id")?;
-    // A line's presentation (a note anchor has no element) takes its route.
     let model = host.document().model();
+    // A presentation that is no element: a topic, a timed message or constraint, a line.
     let drawn_on = (!model.contains(id))
         .then(|| model.views().find_map(|(d, v)| v.get(id).map(|_| d)))
         .flatten();
-    let topic = drawn_on
-        .and_then(|d| model.view(d)?.get(id))
+    if let Some(diagram) = drawn_on {
+        return update_presentation(host, diagram, id, args);
+    }
+    let update = Update::parse(model, id, args)?;
+    change_measured(host, "update_element", |tx, measure| update.apply(tx, measure))?;
+    Ok(Reply::json(update.reply(host.document().model())))
+}
+
+/// `update_element` on presentation `id` of `diagram`, which is no element.
+fn update_presentation(host: &mut dyn Host, diagram: Id, id: Id, args: &Value) -> Outcome {
+    let model = host.document().model();
+    let topic = model
+        .view(diagram)
+        .and_then(|v| v.get(id))
         .is_some_and(|p| matches!(p.shape, Shape::Topic { .. }));
-    if let (Some(diagram), true) = (drawn_on, topic) {
+    if topic {
         return topics::update_topic(host, diagram, id, args);
     }
     // A message or constraint of a timing diagram changes through its element.
-    if let Some(element) = drawn_on.and_then(|_| timing::is_timed(model, id)) {
+    if let Some(element) = timing::is_timed(model, id) {
         let mut args = args.clone();
         args["id"] = json!(element.to_string());
         return update_element(host, &args);
     }
-    if let Some(diagram) = drawn_on {
-        let keys = args.as_object().into_iter().flat_map(|a| a.keys().map(String::as_str));
-        let other =
-            keys.into_iter().find(|k| !matches!(*k, "id" | "diagram") && !line::KEYS.contains(k));
-        if let Some(key) = other {
-            return Err(format!("a presentation takes only a line's route, not `{key}`"));
-        }
-        let route = line::Route::parse(args)?.ok_or("a presentation takes only a line's route")?;
-        change(host, "update_element", |tx| route.apply(tx, diagram, id))?;
-        return Ok(Reply::json(json!({ "presentation": id })));
+    // A line's presentation (a note anchor has no element) takes its route.
+    let keys = args.as_object().into_iter().flat_map(|a| a.keys().map(String::as_str));
+    let other =
+        keys.into_iter().find(|k| !matches!(*k, "id" | "diagram") && !line::KEYS.contains(k));
+    if let Some(key) = other {
+        return Err(format!("a presentation takes only a line's route, not `{key}`"));
     }
-    let model = host.document().model();
-    let kind = model.get(id).ok_or_else(|| format!("no element {id}"))?.kind().clone();
-    let name = opt_str(args, "name").map(|n| match kind {
-        ElementKind::Constraint(_) => unbraced(n),
-        _ => n.to_owned(),
-    });
-    let text = opt_str(args, "text").map(str::to_owned);
-    let documentation = opt_str(args, "documentation").map(str::to_owned);
-    let stereotypes: Option<Vec<String>> = args
-        .get("stereotypes")
-        .and_then(Value::as_array)
-        .map(|s| s.iter().filter_map(Value::as_str).map(str::to_owned).collect());
-    let transition =
-        matches!(kind, ElementKind::InternalTransition(_) | ElementKind::Transition(_));
-    // A comment shows its text, not a name: `name` sets the text too.
-    let comment = matches!(kind, ElementKind::Comment(_));
-    let (name, text) = if comment { (None, text.or(name)) } else { (name, text) };
-    let requirement = matches!(kind, ElementKind::Requirement(_));
-    if text.is_some()
-        && !transition
-        && !comment
-        && !requirement
-        && !matches!(kind, ElementKind::Attribute(_) | ElementKind::Operation(_))
-    {
-        return Err(format!(
-            "only attributes, operations, transitions, comments and requirements take `text`, \
-             not a {}",
-            kind.type_name()
-        ));
-    }
-    let constraints: Option<Vec<String>> =
-        args.get("constraints").and_then(Value::as_array).map(|c| {
-            c.iter().filter_map(Value::as_str).map(unbraced).filter(|c| !c.is_empty()).collect()
+    let route = line::Route::parse(args)?.ok_or("a presentation takes only a line's route")?;
+    change(host, "update_element", |tx| route.apply(tx, diagram, id))?;
+    Ok(Reply::json(json!({ "presentation": id })))
+}
+
+/// What `update_element` changes on an element, read from its arguments and checked before
+/// anything changes.
+struct Update {
+    id: Id,
+    settings: ElementKind,
+    kind_changed: bool,
+    name: Option<String>,
+    text: Option<String>,
+    documentation: Option<String>,
+    stereotypes: Option<Vec<String>>,
+    constraints: Option<Vec<String>>,
+    transition: bool,
+    comment: bool,
+    requirement: bool,
+    flags_later: bool,
+    is_static: Option<bool>,
+    is_abstract: Option<bool>,
+    slots: Option<Vec<(String, String)>>,
+    represents_changed: bool,
+    shown: Vec<(Id, Id)>,
+    shared: Option<SharedStyle>,
+    icon: Option<bool>,
+    socket: Option<bool>,
+    empty_slots: Option<bool>,
+    parentheses: Option<bool>,
+    becomes_alt: bool,
+    recovered: bool,
+    associative: Option<bool>,
+    identifying: Option<bool>,
+    notation: Option<ErNotation>,
+    route: Option<line::Route>,
+    routed: Option<(Id, Id)>,
+    regions: Option<usize>,
+    side_by_side: bool,
+    crud_changes: Option<CrudChanges>,
+    timing_changes: Option<timing::Changes>,
+    sequences: Vec<Id>,
+}
+
+impl Update {
+    /// Reads `args` for element `id` and checks them against it; nothing changes yet.
+    fn parse(model: &Model, id: Id, args: &Value) -> Result<Self, String> {
+        let kind = model.get(id).ok_or_else(|| format!("no element {id}"))?.kind().clone();
+        topics::refuse_topic_settings(args, kind.type_name())?;
+        let name = opt_str(args, "name").map(|n| match kind {
+            ElementKind::Constraint(_) => unbraced(n),
+            _ => n.to_owned(),
         });
-    let shared = pick(args, "shared_style", &SHARED_STYLES)?;
-    if shared.is_some()
-        && !matches!(kind, ElementKind::Generalization(_) | ElementKind::Realization(_))
-    {
-        return Err(format!("a {} has no `shared_style`", kind.type_name()));
-    }
-    let icon = args.get("icon").and_then(Value::as_bool);
-    let socket = args.get("socket").and_then(Value::as_bool);
-    if socket.is_some() && !matches!(kind, ElementKind::Interface(_)) {
-        return Err(format!("a {} has no `socket`: only interfaces do", kind.type_name()));
-    }
-    if icon == Some(false) && socket == Some(true) {
-        return Err("a socket is an icon: `socket` true does not go with `icon` false".into());
-    }
-    let shown = model.shown_on(id);
-    // A line's route goes to the one drawing of it that `diagram` (or the only one) names.
-    let route = line::Route::parse(args)?;
-    let routed = match &route {
-        None => None,
-        Some(_) => {
-            let wanted = opt_diagram(model, args, "diagram", false)?;
-            let lines: Vec<(Id, Id)> = shown
-                .iter()
-                .copied()
-                .filter(|&(d, _)| wanted.is_none_or(|w| w == d))
-                .filter(|&(d, p)| {
-                    model
-                        .view(d)
-                        .and_then(|v| v.get(p))
-                        .is_some_and(|p| matches!(p.shape, Shape::Edge { .. }))
-                })
-                .collect();
-            match lines[..] {
-                [line] => Some(line),
-                [] if wanted.is_some() => {
-                    return Err("`diagram` shows no line of the element".into());
+        let text = opt_str(args, "text").map(str::to_owned);
+        let documentation = opt_str(args, "documentation").map(str::to_owned);
+        let stereotypes: Option<Vec<String>> = args
+            .get("stereotypes")
+            .and_then(Value::as_array)
+            .map(|s| s.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+        let transition =
+            matches!(kind, ElementKind::InternalTransition(_) | ElementKind::Transition(_));
+        // A comment shows its text, not a name: `name` sets the text too.
+        let comment = matches!(kind, ElementKind::Comment(_));
+        let (name, text) = if comment { (None, text.or(name)) } else { (name, text) };
+        let requirement = matches!(kind, ElementKind::Requirement(_));
+        if text.is_some()
+            && !transition
+            && !comment
+            && !requirement
+            && !matches!(kind, ElementKind::Attribute(_) | ElementKind::Operation(_))
+        {
+            return Err(format!(
+                "only attributes, operations, transitions, comments and requirements take `text`, \
+                 not a {}",
+                kind.type_name()
+            ));
+        }
+        let constraints: Option<Vec<String>> =
+            args.get("constraints").and_then(Value::as_array).map(|c| {
+                c.iter().filter_map(Value::as_str).map(unbraced).filter(|c| !c.is_empty()).collect()
+            });
+        let shared = pick(args, "shared_style", &SHARED_STYLES)?;
+        if shared.is_some()
+            && !matches!(kind, ElementKind::Generalization(_) | ElementKind::Realization(_))
+        {
+            return Err(format!("a {} has no `shared_style`", kind.type_name()));
+        }
+        let icon = bool_arg(args, "icon")?;
+        let socket = bool_arg(args, "socket")?;
+        if socket.is_some() && !matches!(kind, ElementKind::Interface(_)) {
+            return Err(format!("a {} has no `socket`: only interfaces do", kind.type_name()));
+        }
+        if icon == Some(false) && socket == Some(true) {
+            return Err("a socket is an icon: `socket` true does not go with `icon` false".into());
+        }
+        let shown = model.shown_on(id);
+        // A line's route goes to the one drawing of it that `diagram` (or the only one) names.
+        let route = line::Route::parse(args)?;
+        let routed = match &route {
+            None => None,
+            Some(_) => {
+                let wanted = opt_diagram(model, args, "diagram", false)?;
+                let lines: Vec<(Id, Id)> = shown
+                    .iter()
+                    .copied()
+                    .filter(|&(d, _)| wanted.is_none_or(|w| w == d))
+                    .filter(|&(d, p)| {
+                        model
+                            .view(d)
+                            .and_then(|v| v.get(p))
+                            .is_some_and(|p| matches!(p.shape, Shape::Edge { .. }))
+                    })
+                    .collect();
+                match lines[..] {
+                    [line] => Some(line),
+                    [] if wanted.is_some() => {
+                        return Err("`diagram` shows no line of the element".into());
+                    }
+                    [] => {
+                        return Err(format!(
+                            "a {} drawn as a line between nodes has a route, not this one",
+                            kind.type_name()
+                        ));
+                    }
+                    _ => return Err("several diagrams show the line; give `diagram`".into()),
                 }
-                [] => {
+            }
+        };
+        if route.is_none() && args.get("diagram").is_some() {
+            return Err("`diagram` goes with a line's route (`waypoints`, …)".into());
+        }
+        let mut settings = kind.clone();
+        set_properties(model, &mut settings, args)?;
+        if let ElementKind::Message(p) = &settings
+            && let Some(activator) = p.activator.filter(|_| args.get("activator").is_some())
+            && activators_reach(model, activator, id)
+        {
+            return Err(format!(
+                "{activator} cannot activate this message: it is the message or one it activates, \
+                 which would make a cycle"
+            ));
+        }
+        check_trace_root(model, args)?;
+        set_diagram_settings(&mut settings, args)?;
+        uml::set_ends(&mut settings, args)?;
+        if let Some(classifier) = uml::classifier(model, args)? {
+            uml::set_classifier(&mut settings, classifier)?;
+        }
+        // Interfaces, robustness classes, and lifelines standing for an actor or a robustness
+        // class.
+        let has_icon = match &settings {
+            ElementKind::Interface(_) => true,
+            ElementKind::Lifeline(p) => {
+                p.represents.is_some_and(|r| umlcraft_notation::sequence::type_has_icon(model, r))
+            }
+            _ => model.get(id).and_then(scene::robustness_icon).is_some(),
+        };
+        if icon.is_some() && !has_icon {
+            return Err("only interfaces, classes whose first stereotype is boundary, control or \
+                        entity, and lifelines standing for an actor or such a class take `icon`"
+                .into());
+        }
+        let represents_changed = match (&kind, &settings) {
+            (ElementKind::Lifeline(a), ElementKind::Lifeline(b)) => a.represents != b.represents,
+            _ => false,
+        };
+        let slots = uml::slots(args)?;
+        let empty_slots = uml::empty_slots(&kind, args)?;
+        // `{static}` and `{abstract}` in a member's text, or given as flags. Set after the text,
+        // which changes the member on its own.
+        let member = matches!(kind, ElementKind::Attribute(_) | ElementKind::Operation(_));
+        let (text, written_static, written_abstract) = match text {
+            Some(text) if member => {
+                let (text, s, a) = uml::member_flags(&text);
+                (Some(text), s, a)
+            }
+            text => (text, false, false),
+        };
+        let is_static = bool_arg(args, "static")?.or(written_static.then_some(true));
+        let is_abstract = bool_arg(args, "abstract")?.or(written_abstract.then_some(true));
+        let flags_later = member && text.is_some();
+        if flags_later {
+            uml::set_flags(&mut kind.clone(), is_static, is_abstract)?;
+        } else {
+            uml::set_flags(&mut settings, is_static, is_abstract)?;
+        }
+        set_activity_node(model, id, &mut settings, args)?;
+        set_submachine(model, id, &mut settings, args)?;
+        set_state_activities(&mut settings, args)?;
+        if let Some(text) = &text {
+            match &mut settings {
+                ElementKind::InternalTransition(p) => *p = InternalTransitionProps::parse(text),
+                ElementKind::Transition(p) => p.set_label(text),
+                ElementKind::Comment(p) => p.body = text.clone(),
+                ElementKind::Requirement(p) => p.text = text.clone(),
+                _ => {}
+            }
+            // The text sets a transition's trigger, guard and effect at once; a `guard` given
+            // beside it wins.
+            if matches!(settings, ElementKind::Transition(_) | ElementKind::InternalTransition(_)) {
+                set_properties(model, &mut settings, args)?;
+            }
+        }
+        if let Some(identifier) = opt_str(args, "identifier") {
+            let identifier = identifier.trim().to_owned();
+            match &mut settings {
+                ElementKind::Requirement(p) => p.identifier = identifier,
+                ElementKind::TestCase(p) => p.identifier = identifier,
+                ElementKind::DfdProcess(p) => p.identifier = identifier,
+                _ => return Err(format!("a {} has no `identifier`", kind.type_name())),
+            }
+        }
+        set_er(&mut settings, args)?;
+        set_extend(model, &mut settings, args)?;
+        // A message shows its parentheses once it is given arguments or a name written with them,
+        // and none with `"arguments": null`, as a signal is mostly written.
+        let call = matches!(&kind, ElementKind::Message(p) if p.sort != MessageSort::Reply);
+        let parentheses = match (args.get("arguments"), &name) {
+            _ if !call => None,
+            (Some(Value::Null), _) => Some(false),
+            (Some(_), _) => Some(true),
+            (None, Some(name)) if name.contains('(') => Some(true),
+            _ => None,
+        };
+        // A call named `rechne(a)` is named `rechne` with the arguments `a`, unless they are given.
+        let name = match (&mut settings, name) {
+            (ElementKind::Message(p), Some(name)) if p.sort != MessageSort::Reply => {
+                let (call, arguments) = umlcraft_notation::sequence::split_call(&name);
+                if let Some(arguments) = arguments.filter(|_| args.get("arguments").is_none()) {
+                    p.arguments = arguments.to_owned();
+                }
+                Some(call.to_owned())
+            }
+            (_, name) => name,
+        };
+        if let ElementKind::ErParticipation(p) = &kind
+            && args.get("cardinality_here").is_some()
+            && umlcraft_notation::er::participations(model, p.relationship).count() == 2
+        {
+            return Err("between two entities, the cardinality read at one is the other \
+                        participation's `cardinality`; set that instead"
+                .into());
+        }
+        let notation = pick(args, "notation", &ER_NOTATIONS)?;
+        let is_er_diagram = matches!(&kind, ElementKind::Diagram(p) if p.diagram == DiagramKind::EntityRelationship);
+        if notation.is_some() && !is_er_diagram {
+            return Err(format!("a {} has no `notation`", kind.type_name()));
+        }
+        let identifying = match &settings {
+            ElementKind::ErRelationship(p) if args.get("identifying").is_some() => {
+                Some(p.identifying)
+            }
+            _ => None,
+        };
+        let associative = match &settings {
+            ElementKind::ErEntity(p) if args.get("associative").is_some() => Some(p.associative),
+            _ => None,
+        };
+        let is_alt = |kind: &ElementKind| matches!(kind, ElementKind::CombinedFragment(p) if p.operator == InteractionOperator::Alt);
+        let becomes_alt = is_alt(&settings) && !is_alt(&kind);
+        let recovered = args.get("covered").is_some();
+        // A state divided into as many regions as `regions` says, as the app divides it.
+        let regions = match args.get("regions") {
+            None => None,
+            Some(v) => {
+                // Bounded: each region is an edit of its own, made on the app's main thread.
+                let n = v
+                    .as_u64()
+                    .filter(|&n| (2..=MAX_REGIONS as u64).contains(&n))
+                    .ok_or(format!("`regions` is a number from 2 to {MAX_REGIONS}"))?;
+                if !matches!(kind, ElementKind::State(_)) {
+                    return Err(format!("a {} has no regions", kind.type_name()));
+                }
+                let have = state_edit::regions_of(model, id).len();
+                if (n as usize) < have {
                     return Err(format!(
-                        "a {} drawn as a line between nodes has a route, not this one",
-                        kind.type_name()
+                        "the state has {have} regions; `delete_element` removes one of them"
                     ));
                 }
-                _ => return Err("several diagrams show the line; give `diagram`".into()),
+                Some(n as usize)
             }
+        };
+        if args.get("side_by_side").is_some() && regions.is_none() {
+            return Err("`side_by_side` goes with `regions`".into());
         }
-    };
-    if route.is_none() && args.get("diagram").is_some() {
-        return Err("`diagram` goes with a line's route (`waypoints`, …)".into());
+        let side_by_side = bool_arg(args, "side_by_side")?.unwrap_or(false);
+        // Only a changed kind is written back: a member's `text` changes the kind on its own (type,
+        // multiplicity, return type), and `settings`, taken before, would undo that.
+        let kind_changed = settings != kind;
+        let sequences = sequences_near(model, id);
+        let crud_changes = CrudChanges::parse(model, &kind, args)?;
+        let timing_changes = timing::Changes::parse(model, id, &kind, args)?;
+        Ok(Self {
+            id,
+            settings,
+            kind_changed,
+            name,
+            text,
+            documentation,
+            stereotypes,
+            constraints,
+            transition,
+            comment,
+            requirement,
+            flags_later,
+            is_static,
+            is_abstract,
+            slots,
+            represents_changed,
+            shown,
+            shared,
+            icon,
+            socket,
+            empty_slots,
+            parentheses,
+            becomes_alt,
+            recovered,
+            associative,
+            identifying,
+            notation,
+            route,
+            routed,
+            regions,
+            side_by_side,
+            crud_changes,
+            timing_changes,
+            sequences,
+        })
     }
-    let mut settings = kind.clone();
-    set_properties(model, &mut settings, args)?;
-    check_trace_root(model, args)?;
-    set_diagram_settings(&mut settings, args)?;
-    uml::set_ends(&mut settings, args)?;
-    if let Some(classifier) = uml::classifier(model, args)? {
-        uml::set_classifier(&mut settings, classifier)?;
-    }
-    // Interfaces, robustness classes, and lifelines standing for an actor or a robustness
-    // class.
-    let has_icon = match &settings {
-        ElementKind::Interface(_) => true,
-        ElementKind::Lifeline(p) => {
-            p.represents.is_some_and(|r| umlcraft_notation::sequence::type_has_icon(model, r))
-        }
-        _ => model.get(id).and_then(scene::robustness_icon).is_some(),
-    };
-    if icon.is_some() && !has_icon {
-        return Err("only interfaces, classes whose first stereotype is boundary, control or \
-                    entity, and lifelines standing for an actor or such a class take `icon`"
-            .into());
-    }
-    let represents_changed = match (&kind, &settings) {
-        (ElementKind::Lifeline(a), ElementKind::Lifeline(b)) => a.represents != b.represents,
-        _ => false,
-    };
-    let slots = uml::slots(args)?;
-    let empty_slots = uml::empty_slots(&kind, args)?;
-    // `{static}` and `{abstract}` in a member's text, or given as flags. Set after the text,
-    // which changes the member on its own.
-    let member = matches!(kind, ElementKind::Attribute(_) | ElementKind::Operation(_));
-    let (text, written_static, written_abstract) = match text {
-        Some(text) if member => {
-            let (text, s, a) = uml::member_flags(&text);
-            (Some(text), s, a)
-        }
-        text => (text, false, false),
-    };
-    let is_static = uml::flag(args, "static")?.or(written_static.then_some(true));
-    let is_abstract = uml::flag(args, "abstract")?.or(written_abstract.then_some(true));
-    let flags_later = member && text.is_some();
-    if flags_later {
-        uml::set_flags(&mut kind.clone(), is_static, is_abstract)?;
-    } else {
-        uml::set_flags(&mut settings, is_static, is_abstract)?;
-    }
-    set_activity_node(model, id, &mut settings, args)?;
-    set_submachine(model, id, &mut settings, args)?;
-    set_state_activities(&mut settings, args)?;
-    if let Some(text) = &text {
-        match &mut settings {
-            ElementKind::InternalTransition(p) => *p = InternalTransitionProps::parse(text),
-            ElementKind::Transition(p) => p.set_label(text),
-            ElementKind::Comment(p) => p.body = text.clone(),
-            ElementKind::Requirement(p) => p.text = text.clone(),
-            _ => {}
-        }
-        // The text sets a transition's trigger, guard and effect at once; a `guard` given
-        // beside it wins.
-        if matches!(settings, ElementKind::Transition(_) | ElementKind::InternalTransition(_)) {
-            set_properties(model, &mut settings, args)?;
-        }
-    }
-    if let Some(identifier) = opt_str(args, "identifier") {
-        let identifier = identifier.trim().to_owned();
-        match &mut settings {
-            ElementKind::Requirement(p) => p.identifier = identifier,
-            ElementKind::TestCase(p) => p.identifier = identifier,
-            ElementKind::DfdProcess(p) => p.identifier = identifier,
-            _ => return Err(format!("a {} has no `identifier`", kind.type_name())),
-        }
-    }
-    set_er(&mut settings, args)?;
-    set_extend(model, &mut settings, args)?;
-    // A message shows its parentheses once it is given arguments or a name written with them,
-    // and none with `"arguments": null`, as a signal is mostly written.
-    let call = matches!(&kind, ElementKind::Message(p) if p.sort != MessageSort::Reply);
-    let parentheses = match (args.get("arguments"), &name) {
-        _ if !call => None,
-        (Some(Value::Null), _) => Some(false),
-        (Some(_), _) => Some(true),
-        (None, Some(name)) if name.contains('(') => Some(true),
-        _ => None,
-    };
-    // A call named `rechne(a)` is named `rechne` with the arguments `a`, unless they are given.
-    let name = match (&mut settings, name) {
-        (ElementKind::Message(p), Some(name)) if p.sort != MessageSort::Reply => {
-            let (call, arguments) = umlcraft_notation::sequence::split_call(&name);
-            if let Some(arguments) = arguments.filter(|_| args.get("arguments").is_none()) {
-                p.arguments = arguments.to_owned();
-            }
-            Some(call.to_owned())
-        }
-        (_, name) => name,
-    };
-    if let ElementKind::ErParticipation(p) = &kind
-        && args.get("cardinality_here").is_some()
-        && umlcraft_notation::er::participations(model, p.relationship).count() == 2
-    {
-        return Err("between two entities, the cardinality read at one is the other \
-                    participation's `cardinality`; set that instead"
-            .into());
-    }
-    let notation = pick(args, "notation", &ER_NOTATIONS)?;
-    let is_er_diagram =
-        matches!(&kind, ElementKind::Diagram(p) if p.diagram == DiagramKind::EntityRelationship);
-    if notation.is_some() && !is_er_diagram {
-        return Err(format!("a {} has no `notation`", kind.type_name()));
-    }
-    let identifying = match &settings {
-        ElementKind::ErRelationship(p) if args.get("identifying").is_some() => Some(p.identifying),
-        _ => None,
-    };
-    let associative = match &settings {
-        ElementKind::ErEntity(p) if args.get("associative").is_some() => Some(p.associative),
-        _ => None,
-    };
-    let is_alt = |kind: &ElementKind| matches!(kind, ElementKind::CombinedFragment(p) if p.operator == InteractionOperator::Alt);
-    let becomes_alt = is_alt(&settings) && !is_alt(&kind);
-    let recovered = args.get("covered").is_some();
-    // A state divided into as many regions as `regions` says, as the app divides it.
-    let regions = match args.get("regions") {
-        None => None,
-        Some(v) => {
-            // Bounded: each region is an edit of its own, made on the app's main thread.
-            let n = v
-                .as_u64()
-                .filter(|&n| (2..=MAX_REGIONS as u64).contains(&n))
-                .ok_or(format!("`regions` is a number from 2 to {MAX_REGIONS}"))?;
-            if !matches!(kind, ElementKind::State(_)) {
-                return Err(format!("a {} has no regions", kind.type_name()));
-            }
-            let have = state_edit::regions_of(model, id).len();
-            if (n as usize) < have {
-                return Err(format!(
-                    "the state has {have} regions; `delete_element` removes one of them"
-                ));
-            }
-            Some(n as usize)
-        }
-    };
-    if args.get("side_by_side").is_some() && regions.is_none() {
-        return Err("`side_by_side` goes with `regions`".into());
-    }
-    let side_by_side = bool_arg(args, "side_by_side")?.unwrap_or(false);
-    // Only a changed kind is written back: a member's `text` changes the kind on its own (type,
-    // multiplicity, return type), and `settings`, taken before, would undo that.
-    let kind_changed = settings != kind;
-    let sequences = sequences_near(model, id);
-    let crud_changes = CrudChanges::parse(model, &kind, args)?;
-    let timing_changes = timing::Changes::parse(model, id, &kind, args)?;
-    change_measured(host, "update_element", |tx, measure| {
+
+    /// Makes the change, as one undo step.
+    fn apply(&self, tx: &mut Tx<'_>, measure: &dyn TextMeasure) -> Result<(), ModelError> {
+        let Self {
+            id,
+            ref settings,
+            kind_changed,
+            ref name,
+            ref text,
+            ref documentation,
+            ref stereotypes,
+            ref constraints,
+            transition,
+            comment,
+            requirement,
+            flags_later,
+            is_static,
+            is_abstract,
+            ref slots,
+            represents_changed,
+            ref shown,
+            shared,
+            icon,
+            socket,
+            empty_slots,
+            parentheses,
+            becomes_alt,
+            recovered,
+            associative,
+            identifying,
+            notation,
+            ref route,
+            routed,
+            regions,
+            side_by_side,
+            ref crud_changes,
+            ref timing_changes,
+            ref sequences,
+        } = *self;
         if let Some(n) = regions {
             let diagram = shown.first().map(|&(d, _)| d);
             while state_edit::regions_of(tx.model(), id).len() < n {
@@ -288,16 +428,16 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
         {
             tx.update(id, |data| {
                 if let Some(documentation) = documentation {
-                    data.documentation = documentation;
+                    data.documentation = documentation.clone();
                 }
                 if let Some(stereotypes) = stereotypes {
-                    data.stereotypes = stereotypes;
+                    data.stereotypes = stereotypes.clone();
                 }
                 if let Some(constraints) = constraints {
-                    data.constraints = constraints;
+                    data.constraints = constraints.clone();
                 }
                 if kind_changed {
-                    data.kind = settings;
+                    data.kind = settings.clone();
                 }
             })?;
         }
@@ -305,14 +445,14 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
             // Checked above.
             tx.update(id, |d| drop(uml::set_flags(&mut d.kind, is_static, is_abstract)))?;
         }
-        if let Some(slots) = &slots {
+        if let Some(slots) = slots {
             uml::set_slots(tx, id, slots)?;
         }
         // A lifeline that comes to stand for an actor becomes a stick figure.
         if represents_changed {
             sequence_edit::fit_head_to_type(tx, id)?;
         }
-        for &(diagram, presentation) in &shown {
+        for &(diagram, presentation) in shown {
             if let Some(style) = shared {
                 umlcraft_notation::shared::set_style(tx, diagram, presentation, style)?;
             }
@@ -355,54 +495,75 @@ pub(super) fn update_element(host: &mut dyn Host, args: &Value) -> Outcome {
         if let Some(notation) = notation {
             er::set_notation(tx, id, notation, measure)?;
         }
-        if let (Some(route), Some((diagram, line))) = (&route, routed) {
+        if let (Some(route), Some((diagram, line))) = (route, routed) {
             route.apply(tx, diagram, line)?;
         }
-        if let Some(changes) = &crud_changes {
+        if let Some(changes) = crud_changes {
             changes.apply(tx, id)?;
         }
-        if let Some(changes) = &timing_changes {
+        if let Some(changes) = timing_changes {
             changes.apply(tx)?;
         }
         // As `tidy_all` does: a diagram that cannot be tidied stays as it was.
-        for &diagram in &sequences {
+        for &diagram in sequences {
             let _ = tx.attempt(|tx| sequence_edit::tidy(tx, diagram));
         }
         Ok(())
-    })?;
-    let model = host.document().model();
-    let mut reply = summary(model, id);
-    if regions.is_some() {
-        reply["regions"] = json!(state_edit::regions_of(model, id));
     }
-    match model.get(id).map(|e| e.kind()) {
-        Some(ElementKind::Comment(p)) => reply["text"] = json!(p.body),
-        Some(ElementKind::Requirement(p)) => {
-            reply["identifier"] = json!(p.identifier);
-            reply["text"] = json!(p.text);
+
+    /// The reply: the element as it is now, with what the change touched.
+    fn reply(&self, model: &Model) -> Value {
+        let id = self.id;
+        let mut reply = summary(model, id);
+        if self.regions.is_some() {
+            reply["regions"] = json!(state_edit::regions_of(model, id));
         }
-        Some(ElementKind::TestCase(p)) => reply["identifier"] = json!(p.identifier),
-        Some(ElementKind::DfdProcess(p)) => {
-            reply["identifier"] = json!(p.identifier);
-            reply["operation"] = json!(p.operation);
-            reply["detail"] = json!(p.detail);
+        match model.get(id).map(|e| e.kind()) {
+            Some(ElementKind::Comment(p)) => reply["text"] = json!(p.body),
+            Some(ElementKind::Requirement(p)) => {
+                reply["identifier"] = json!(p.identifier);
+                reply["text"] = json!(p.text);
+            }
+            Some(ElementKind::TestCase(p)) => reply["identifier"] = json!(p.identifier),
+            Some(ElementKind::DfdProcess(p)) => {
+                reply["identifier"] = json!(p.identifier);
+                reply["operation"] = json!(p.operation);
+                reply["detail"] = json!(p.detail);
+            }
+            Some(ElementKind::DataFlow(p)) => reply["both_ways"] = json!(p.both_ways),
+            Some(ElementKind::Lifeline(_))
+            | Some(ElementKind::Message(_))
+            | Some(ElementKind::DurationConstraint(_))
+            | Some(ElementKind::TimeConstraint(_))
+                if self.timing_changes.is_some() =>
+            {
+                timing::describe_element(model, id, &mut reply);
+            }
+            Some(ElementKind::Extend(p)) => {
+                reply["condition"] = json!(p.condition);
+                reply["extension_points"] = json!(p.extension_points);
+            }
+            _ => {}
         }
-        Some(ElementKind::DataFlow(p)) => reply["both_ways"] = json!(p.both_ways),
-        Some(ElementKind::Lifeline(_))
-        | Some(ElementKind::Message(_))
-        | Some(ElementKind::DurationConstraint(_))
-        | Some(ElementKind::TimeConstraint(_))
-            if timing_changes.is_some() =>
-        {
-            timing::describe_element(model, id, &mut reply);
-        }
-        Some(ElementKind::Extend(p)) => {
-            reply["condition"] = json!(p.condition);
-            reply["extension_points"] = json!(p.extension_points);
-        }
-        _ => {}
+        reply
     }
-    Ok(Reply::json(reply))
+}
+
+/// Whether the chain of activators from message `from` (itself first) reaches `to`: then `to`
+/// cannot take `from` as its activator without closing a cycle.
+fn activators_reach(model: &Model, from: Id, to: Id) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut at = Some(from);
+    while let Some(m) = at.filter(|&m| seen.insert(m)) {
+        if m == to {
+            return true;
+        }
+        at = match model.get(m).map(|e| e.kind()) {
+            Some(ElementKind::Message(p)) => p.activator,
+            _ => None,
+        };
+    }
+    false
 }
 
 /// The sequence diagrams an update of `id` can change: the one it is, and those that show it,

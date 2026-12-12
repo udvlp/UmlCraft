@@ -63,6 +63,15 @@ pub fn list() -> Vec<Value> {
     let text = |description: &str| json!({ "type": "string", "description": description });
     let id = text;
     let number = |description: &str| json!({ "type": "number", "description": description });
+    let strings = |description: &str| json!({ "type": "array", "items": { "type": "string" }, "description": description });
+    let integer = |description: &str, minimum: u64, maximum: Option<u64>| {
+        let mut schema =
+            json!({ "type": "integer", "minimum": minimum, "description": description });
+        if let Some(maximum) = maximum {
+            schema["maximum"] = json!(maximum);
+        }
+        schema
+    };
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({
             "name": name,
@@ -162,11 +171,10 @@ pub fn list() -> Vec<Value> {
     let extend = json!({
         "condition": text("Extends: when the extension applies, e.g. `device is lent`; \"\" \
                            for none."),
-        "extension_points": { "type": "array", "items": { "type": "string" },
-                              "description": "Extends: the extension points of the extended \
-                                              use case (the target) where it applies, by id \
-                                              or name; `add_member` on the use case adds \
-                                              them." },
+        "extension_points": strings("Extends: the extension points of the extended \
+                                     use case (the target) where it applies, by id \
+                                     or name; `add_member` on the use case adds \
+                                     them."),
     });
     // The settings of classes and objects, which `create_element` and `update_element` take.
     let classes = json!({
@@ -186,9 +194,8 @@ pub fn list() -> Vec<Value> {
     let trace = json!({
         "root": id("Traceability maps: the element the map starts at (a class, requirement, use \
                      case, package, …)."),
-        "depth": { "type": "integer", "minimum": 1, "maximum": 50,
-                   "description": "Traceability maps: how many relationships away from the \
-                                   root the map goes; 1 by default." },
+        "depth": integer("Traceability maps: how many relationships away from the \
+                          root the map goes; 1 by default.", 1, Some(50)),
         "show_targets": flag("Traceability maps: show what the root depends on, left of it; \
                               true by default."),
         "show_sources": flag("Traceability maps: show what depends on the root, right of it; \
@@ -200,16 +207,16 @@ pub fn list() -> Vec<Value> {
     let topics = json!({
         "parent": id("Mind maps: the topic a `topic` branches off; the central topic if \
                        omitted. With `update_element`, moves it there (with its subtopics)."),
-        "index": { "type": "integer", "minimum": 0,
-                   "description": "Mind maps: the topic's place among its parent's subtopics, \
-                                   from 0; last if omitted." },
+        "index": integer("Mind maps: the topic's place among its parent's subtopics, \
+                          from 0; last if omitted.", 0, None),
         "side": { "type": "string", "enum": ["left", "right"],
                   "description": "Mind maps: the side of the central topic a main topic goes \
                                   on; the one with fewer topics if omitted." },
         "floating": flag("Mind maps: a floating topic, standing on its own at `x`, `y`."),
         "folded": flag("Mind maps: hide the topic's subtopics."),
         "cloud": flag("Mind maps: draw a cloud around the topic and its subtopics."),
-        "color": text("Mind maps: the color of a main topic's branch, e.g. `#66ccff`."),
+        "color": text("Mind maps: the color of a main topic's branch or of a floating topic, \
+                       e.g. `#66ccff`."),
     });
     // The time axis of timing diagrams, which `create_diagram` and `update_element` take.
     let axis = json!({
@@ -225,11 +232,10 @@ pub fn list() -> Vec<Value> {
     });
     // A lifeline's lane on timing diagrams, which `create_element` and `update_element` take.
     let lane = json!({
-        "states": { "type": "array", "items": { "type": "string" },
-                    "description": "Lifelines on timing diagrams: the states they can be in, \
-                                    top to bottom, e.g. [\"Locked\", \"Open\"]. Changes to a \
-                                    state that keeps its name stay; those to a state left out \
-                                    go." },
+        "states": strings("Lifelines on timing diagrams: the states they can be in, \
+                           top to bottom, e.g. [\"Locked\", \"Open\"]. Changes to a \
+                           state that keeps its name stay; those to a state left out \
+                           go."),
         "timeline": { "type": "array",
                       "items": { "type": "object", "properties": {
                           "tick": { "type": "integer", "minimum": 0 },
@@ -294,17 +300,15 @@ pub fn list() -> Vec<Value> {
         "process_ids": flag("CRUD matrices: a data flow process's number before its name; true \
                              by default."),
         "crud_physical_names": flag("CRUD matrices: ER entities by their physical names."),
-        "add_to_axes": { "type": "array", "items": { "type": "string" },
-                         "description": "CRUD matrices: diagrams or elements to put on the \
-                                         axes. A use case, activity, flowchart or data flow \
-                                         diagram adds a group of rows with the use cases, \
-                                         processes and actions it shows; an ER or class \
-                                         diagram a group of columns with its entities and \
-                                         classes; a single function or piece of data goes at \
-                                         the end of its axis." },
-        "remove_from_axes": { "type": "array", "items": { "type": "string" },
-                              "description": "CRUD matrices: diagrams (with their group) or \
-                                              elements to take off the axes." },
+        "add_to_axes": strings("CRUD matrices: diagrams or elements to put on the \
+                                axes. A use case, activity, flowchart or data flow \
+                                diagram adds a group of rows with the use cases, \
+                                processes and actions it shows; an ER or class \
+                                diagram a group of columns with its entities and \
+                                classes; a single function or piece of data goes at \
+                                the end of its axis."),
+        "remove_from_axes": strings("CRUD matrices: diagrams (with their group) or \
+                                     elements to take off the axes."),
         "cells": { "type": "array",
                    "items": { "type": "object", "properties": {
                        "function": { "type": "string" },
@@ -315,9 +319,8 @@ pub fn list() -> Vec<Value> {
                    "description": "CRUD matrices: what a function (use case, process, action) \
                                    does with data (ER entity, class, data store). It belongs to \
                                    the model: every matrix showing the pair shows it." },
-        "levels": { "type": "integer", "minimum": 0,
-                    "description": "Requirement tables: how many levels of requirements nested \
-                                    in requirements to list; 0 (by default) lists all." },
+        "levels": integer("Requirement tables: how many levels of requirements nested \
+                           in requirements to list; 0 (by default) lists all.", 0, None),
     });
     // The settings of ER elements, which `update_element` takes.
     let er = json!({
@@ -372,10 +375,8 @@ pub fn list() -> Vec<Value> {
                        "description": "ER relationships: what their foreign keys do when a \
                                        referenced key changes; \"\" leaves it to the \
                                        database." },
-        "values": { "type": "array", "items": { "type": "string" },
-                    "description": "ER domains: the values of an enumerated type." },
-        "checks": { "type": "array", "items": { "type": "string" },
-                    "description": "ER entities: conditions on the table's rows as SQL." },
+        "values": strings("ER domains: the values of an enumerated type."),
+        "checks": strings("ER entities: conditions on the table's rows as SQL."),
         "indexes": { "type": "array",
                      "items": { "type": "object", "properties": {
                          "name": { "type": "string" },
@@ -744,8 +745,7 @@ pub fn list() -> Vec<Value> {
              An `alt` gets an `else` operand. The reply lists the fragment's operands.",
             json!({
                 "diagram": id("The sequence diagram."),
-                "items": { "type": "array", "items": { "type": "string" },
-                           "description": "The messages, fragments or interaction uses." },
+                "items": strings("The messages, fragments or interaction uses."),
                 "operator": { "type": "string",
                               "enum": operators,
                               "description": "`opt` if omitted." },
@@ -852,12 +852,11 @@ pub fn list() -> Vec<Value> {
                     "entry": text("States: the entry activity, without `entry /`; \"\" for none."),
                     "do": text("States: the do activity, without `do /`; \"\" for none."),
                     "exit": text("States: the exit activity, without `exit /`; \"\" for none."),
-                    "regions": { "type": "integer", "minimum": 2, "maximum": 99,
-                                 "description": "States: divide into this many orthogonal \
-                                                 regions (more than it has; `delete_element` \
-                                                 removes one). Its substates go into the region \
-                                                 they are drawn in. The reply lists the \
-                                                 regions." },
+                    "regions": integer("States: divide into this many orthogonal \
+                                        regions (more than it has; `delete_element` \
+                                        removes one). Its substates go into the region \
+                                        they are drawn in. The reply lists the \
+                                        regions.", 2, Some(99)),
                     "side_by_side": flag("States divided into regions for the first time: the \
                                           regions side by side instead of one below the other."),
                     "documentation": text("New documentation."),
@@ -881,14 +880,12 @@ pub fn list() -> Vec<Value> {
                                        Data flow processes: who or what performs them, shown \
                                        in Gane and Sarson's notation."),
                     "operator": { "type": "string", "enum": operators },
-                    "covered": { "type": "array", "items": { "type": "string" },
-                                 "description": "Fragments and interaction uses: the lifelines \
-                                                 covered; all if empty." },
+                    "covered": strings("Fragments and interaction uses: the lifelines \
+                                        covered; all if empty."),
                     "submachine": text("Submachine states: the id of the state machine they stand \
                                         for, or of its diagram."),
-                    "constraints": { "type": "array", "items": { "type": "string" },
-                                     "description": "The element's constraints without braces, \
-                                                     e.g. [\"age >= 18\"]; [] for none." },
+                    "constraints": strings("The element's constraints without braces, \
+                                            e.g. [\"age >= 18\"]; [] for none."),
                     "shared_style": { "type": "string",
                                       "enum": names(&SHARED_STYLES),
                                       "description": "Generalizations: share one triangle with \
@@ -978,8 +975,7 @@ pub fn list() -> Vec<Value> {
             json!({
                 "diagram": id("The diagram."),
                 "direction": { "type": "string", "enum": ["down", "right"] },
-                "nodes": { "type": "array", "items": { "type": "string" },
-                           "description": "Elements or presentations to arrange; all if omitted." },
+                "nodes": strings("Elements or presentations to arrange; all if omitted."),
             }),
             &["diagram"],
         ),
@@ -994,8 +990,7 @@ pub fn list() -> Vec<Value> {
              traceability maps.",
             json!({
                 "diagram": id("The diagram."),
-                "nodes": { "type": "array", "items": { "type": "string" },
-                           "description": "Elements or presentations to tidy; all if omitted." },
+                "nodes": strings("Elements or presentations to tidy; all if omitted."),
             }),
             &["diagram"],
         ),
@@ -1005,8 +1000,7 @@ pub fn list() -> Vec<Value> {
              nodes from then on.",
             json!({
                 "diagram": id("The diagram."),
-                "lines": { "type": "array", "items": { "type": "string" },
-                           "description": "Line presentations or relationships; all if omitted." },
+                "lines": strings("Line presentations or relationships; all if omitted."),
             }),
             &["diagram"],
         ),
@@ -1082,8 +1076,11 @@ pub fn list() -> Vec<Value> {
             "save_file",
             "Saves the project as .ucraft: to `path` in a write folder (making the folders on \
              the way that are missing), or to its own file unless that lies in a folder that \
-             may only be read.",
-            json!({ "path": text("Where to save; the project's file if omitted.") }),
+             may only be read. Another file that exists is replaced only with `overwrite`.",
+            json!({
+                "path": text("Where to save; the project's file if omitted."),
+                "overwrite": flag("Replace another file at `path` if it exists."),
+            }),
             &[],
         ),
         tool(
@@ -1119,14 +1116,6 @@ pub fn list() -> Vec<Value> {
     ]
 }
 
-/// The arguments each tool's schema names, by tool.
-pub(super) fn known_arguments() -> &'static HashMap<String, Vec<String>> {
-    static KNOWN: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
-    KNOWN.get_or_init(|| {
-        arguments().iter().map(|(name, p)| (name.clone(), p.keys().cloned().collect())).collect()
-    })
-}
-
 /// The schema of each argument, by tool.
 fn arguments() -> &'static HashMap<String, serde_json::Map<String, Value>> {
     static ARGUMENTS: OnceLock<HashMap<String, serde_json::Map<String, Value>>> = OnceLock::new();
@@ -1159,12 +1148,11 @@ pub(super) fn wrong_arguments(name: &str, args: &Value) -> Option<String> {
         if !types.iter().any(|t| is_type(value, t)) {
             why.push(format!("`{key}` is {}, not {}", types.join(" or "), json_type(value)));
         } else if let (Some(allowed), Some(text)) = (schema["enum"].as_array(), value.as_str())
-            // The tools read these regardless of case (`SET NULL` as SQL writes it).
-            && !allowed.iter().any(|a| a.as_str().is_some_and(|a| a.eq_ignore_ascii_case(text)))
+            // Exactly as listed: the tools compare them so.
+            && !allowed.iter().any(|a| a.as_str() == Some(text))
         {
-            let allowed: Vec<String> =
-                allowed.iter().map(|a| format!("`{}`", a.as_str().unwrap_or_default())).collect();
-            why.push(format!("`{key}` is one of {}, not `{text}`", allowed.join(", ")));
+            let allowed: Vec<&str> = allowed.iter().filter_map(Value::as_str).collect();
+            why.push(format!("`{key}` is one of {}, not `{text}`", backticked(&allowed)));
         }
     }
     (!why.is_empty()).then(|| format!("`{name}`: {}", why.join("; ")))
@@ -1197,22 +1185,17 @@ fn json_type(value: &Value) -> String {
 /// Why `args` do not suit tool `name`: an argument its schema does not name, which would
 /// otherwise be ignored without a word (a misspelt key, or a setting the tool does not have).
 pub(super) fn unknown_arguments(name: &str, args: &Value) -> Option<String> {
-    let known = known_arguments().get(name)?;
-    let unknown: Vec<&str> = args
-        .as_object()?
-        .keys()
-        .map(String::as_str)
-        .filter(|k| !known.iter().any(|n| n == k))
-        .collect();
-    let list = |keys: &[&str]| keys.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ");
+    let known = arguments().get(name)?;
+    let unknown: Vec<&str> =
+        args.as_object()?.keys().map(String::as_str).filter(|k| !known.contains_key(*k)).collect();
     match unknown[..] {
         [] => None,
         [key] => Some(format!("`{name}` has no argument `{key}`")),
-        _ => Some(format!("`{name}` has no arguments {}", list(&unknown))),
+        _ => Some(format!("`{name}` has no arguments {}", backticked(&unknown))),
     }
     .map(|why| {
-        let mut known: Vec<&str> = known.iter().map(String::as_str).collect();
+        let mut known: Vec<&str> = known.keys().map(String::as_str).collect();
         known.sort_unstable();
-        format!("{why}; it takes {}", list(&known))
+        format!("{why}; it takes {}", backticked(&known))
     })
 }

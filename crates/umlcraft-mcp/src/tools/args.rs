@@ -52,6 +52,11 @@ pub(super) fn model_error(err: ModelError) -> String {
     err.to_string()
 }
 
+/// `words` in backticks, separated by commas.
+pub(super) fn backticked(words: &[&str]) -> String {
+    words.iter().map(|w| format!("`{w}`")).collect::<Vec<_>>().join(", ")
+}
+
 /// The value named by the string `key` of `args`, out of `names`.
 pub(super) fn pick<T: Copy>(
     args: &Value,
@@ -63,7 +68,7 @@ pub(super) fn pick<T: Copy>(
         Some(&(_, value)) => Ok(Some(value)),
         None => {
             let names: Vec<&str> = names.iter().map(|(n, _)| *n).collect();
-            Err(format!("`{key}` is one of {}, not `{name}`", names.join(", ")))
+            Err(format!("`{key}` is one of {}, not `{name}`", backticked(&names)))
         }
     }
 }

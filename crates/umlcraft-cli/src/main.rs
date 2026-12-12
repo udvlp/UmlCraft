@@ -4,6 +4,7 @@
 
 mod export;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -27,13 +28,15 @@ usage:
       --automation-write-root DIR   an existing folder whose files may be read and written
       --allow-path DIR              a folder to read and write, which need not exist yet
       --allow-any-path              any folder
-      A relative path in a call is taken from the first write folder (else read folder).
+      A relative path in a call is taken from the first write folder (else read folder,
+      else the folder the server runs in).
       DIR may also follow as --flag=DIR, which a folder starting with - needs.
   umlcraft-cli mcp setup [--dry-run] [--client claude-code|claude-desktop|cursor]
                          [--automation-read-root DIR]... [--automation-write-root DIR]...
                          [--allow-path DIR]... [--allow-any-path]
       Adds an `umlcraft` server with this program to each installed AI client. Without a
-      folder the server may read and write in the Documents folder.
+      folder the server may read and write in the Documents folder. Missing folders are
+      made.
   umlcraft-cli export PROJECT.ucraft --diagram NAME|ID --out FILE
   umlcraft-cli export PROJECT.ucraft --all --out-dir DIR [--format svg|png]
       Writes a diagram or structogram as an image, as the MCP tool `export_image` does: the
@@ -43,8 +46,30 @@ usage:
   umlcraft-cli --version";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let result = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    let result = text_args(std::env::args_os().skip(1)).and_then(|args| run(&args));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("umlcraft-cli: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The command line as text; an argument that is none (a file name in another encoding) is
+/// refused rather than garbled.
+fn text_args(args: impl IntoIterator<Item = OsString>) -> Result<Vec<String>, String> {
+    args.into_iter()
+        .map(|arg| {
+            arg.into_string().map_err(|arg| {
+                format!("the argument `{}` is not valid Unicode", arg.to_string_lossy())
+            })
+        })
+        .collect()
+}
+
+fn run(args: &[String]) -> Result<(), String> {
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["--version" | "-V"] => {
             println!("umlcraft-cli {}", env!("CARGO_PKG_VERSION"));
             Ok(())
@@ -57,13 +82,6 @@ fn main() -> ExitCode {
             Ok(())
         }
         _ => Err(format!("unknown command\n\n{USAGE}")),
-    };
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            eprintln!("umlcraft-cli: {message}");
-            ExitCode::FAILURE
-        }
     }
 }
 
@@ -124,6 +142,8 @@ fn parse(args: &[&str], setup: bool) -> Result<Options, String> {
             _ => return Err(format!("unknown option `{arg}`\n\n{USAGE}")),
         }
     }
+    // A relative path without a folder: from here, also in the app, which runs elsewhere.
+    options.access.base = std::env::current_dir().ok();
     // `--in` starts headless; `--connect` never does.
     if options.port.is_some() && (options.headless || options.input.is_some()) {
         return Err(format!("--connect goes with neither --headless nor --in\n\n{USAGE}"));
@@ -204,6 +224,9 @@ fn setup(args: &[&str]) -> Result<(), String> {
     {
         access.write.push(documents);
     }
+    if !options.dry_run {
+        make_folders(&options.access)?;
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let server_args = server_args(&options.access);
     let wanted = |client: &str| options.client.as_deref().is_none_or(|c| c == client);
@@ -236,6 +259,15 @@ fn setup(args: &[&str]) -> Result<(), String> {
     }
     if !options.dry_run {
         println!("Restart the AI client to use UmlCraft.");
+    }
+    Ok(())
+}
+
+/// Makes the folders of `access` that are missing: the server set up with them refuses to
+/// start without them.
+fn make_folders(access: &Access) -> Result<(), String> {
+    for folder in access.read.iter().chain(&access.write) {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
     Ok(())
 }
@@ -445,6 +477,9 @@ mod tests {
         let options = parse(&["--in", "shop.ucraft"], false).unwrap();
         let input = options.input.unwrap();
         assert!(input.is_absolute() && input.ends_with("shop.ucraft"), "{input:?}");
+        // Without a folder, relative paths are taken from here, also by the app.
+        let options = parse(&["--allow-any-path"], false).unwrap();
+        assert_eq!(options.access.base, std::env::current_dir().ok());
     }
 
     #[test]
@@ -490,11 +525,45 @@ mod tests {
                 assert!(parse(&args, false).is_err(), "{args:?}");
             }
             assert!(parse(&[&format!("{flag}=")], false).is_err());
-            // `mcp setup` may name a folder made later; the server checks it when it starts.
+            // `mcp setup` may name a missing folder, which it makes; the server checks it when
+            // it starts.
             assert!(parse(&[flag, &missing], true).is_ok());
         }
         // `--allow-path` stays as it was, for the clients set up with it.
         assert!(parse(&["--allow-path", &missing], false).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The server `mcp setup` registers starts, also with a folder that was missing.
+    #[test]
+    fn setup_makes_missing_folders() {
+        let dir = scratch("setup-folders");
+        let (write, read) = (dir.join("new").join("diagrams"), dir.join("models"));
+        let (write_text, read_text) = (write.display().to_string(), read.display().to_string());
+        let args = ["--allow-path", &write_text, "--automation-read-root", &read_text];
+        let options = parse(&args, true).unwrap();
+        make_folders(&options.access).unwrap();
+        assert!(write.is_dir() && read.is_dir());
+        let server = server_args(&options.access);
+        let server: Vec<&str> = server[1..].iter().map(String::as_str).collect();
+        assert!(parse(&server, false).is_ok(), "{server:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An argument that is no text is an error, not a panic.
+    #[test]
+    fn arguments_that_are_no_text_are_refused() {
+        #[cfg(unix)]
+        let bad = {
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![b'x', 0xff])
+        };
+        #[cfg(windows)]
+        let bad = {
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[u16::from(b'x'), 0xD800])
+        };
+        assert!(text_args([OsString::from("mcp"), bad]).is_err());
+        assert_eq!(text_args([OsString::from("mcp")]), Ok(vec!["mcp".to_owned()]));
     }
 }

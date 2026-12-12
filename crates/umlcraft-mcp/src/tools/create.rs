@@ -57,6 +57,7 @@ pub(super) fn create_element(host: &mut dyn Host, args: &Value) -> Outcome {
     if kind == DiagramKind::MindMap && opt_str(args, "tool") == Some("topic") {
         return topics::create_topic(host, diagram, args);
     }
+    topics::refuse_topic_settings(args, str_arg(args, "tool")?)?;
     let tool = node_tool(host.document().model(), diagram, kind, str_arg(args, "tool")?)?;
     if kind == DiagramKind::Timing && matches!(tool, NodeTool::Lifeline) {
         return timing::create_lifeline(host, diagram, args);
@@ -104,7 +105,7 @@ pub(super) fn create_element(host: &mut dyn Host, args: &Value) -> Outcome {
     if settings {
         set_activity_node(model, diagram, &mut tool.element_kind(), args)?;
     }
-    let is_abstract = uml::flag(args, "abstract")?;
+    let is_abstract = bool_arg(args, "abstract")?;
     let classifier = uml::classifier(model, args)?;
     let slots = uml::slots(args)?;
     let mut trial = tool.element_kind();
@@ -279,7 +280,7 @@ pub(super) fn connect(host: &mut dyn Host, args: &Value) -> Outcome {
         EdgeTool::Constraint => unbraced(n),
         _ => n.to_owned(),
     });
-    let anyway = args.get("allow_invalid").and_then(Value::as_bool).unwrap_or(false);
+    let anyway = bool_arg(args, "allow_invalid")?.unwrap_or(false);
     let with_ends = uml::END_KEYS.iter().any(|k| args.get(k).is_some());
     if with_ends {
         let mut trial = match tool {
@@ -435,8 +436,8 @@ pub(super) fn add_member(host: &mut dyn Host, args: &Value) -> Outcome {
     );
     let (text, written_static, written_abstract) =
         if is_class_member { uml::member_flags(&text) } else { (text, false, false) };
-    let is_static = uml::flag(args, "static")?.or(written_static.then_some(true));
-    let is_abstract = uml::flag(args, "abstract")?.or(written_abstract.then_some(true));
+    let is_static = bool_arg(args, "static")?.or(written_static.then_some(true));
+    let is_abstract = bool_arg(args, "abstract")?.or(written_abstract.then_some(true));
     if let ElementKind::State(props) = owner_kind {
         let props = props.clone();
         return add_state_member(host, owner, props, &text);
@@ -446,7 +447,7 @@ pub(super) fn add_member(host: &mut dyn Host, args: &Value) -> Outcome {
         && !text.contains(':');
     let column = matches!(owner_kind, ElementKind::ErEntity(_) | ElementKind::ErRelationship(_));
     let data = if column {
-        let key = args.get("key").and_then(Value::as_bool).unwrap_or(false);
+        let key = bool_arg(args, "key")?.unwrap_or(false);
         let (name, props) = er::parse_column(&text, key);
         ElementData::new(name, ElementKind::ErAttribute(props))
     } else if literal {

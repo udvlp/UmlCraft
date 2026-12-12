@@ -155,8 +155,8 @@ pub fn from_json(v: &Value, base: Option<&Diagram>) -> Result<Diagram, String> {
         d.set_comment(&lines(comment));
     }
     if let Some(body) = v.get("body") {
-        let root = d.clone();
-        d.children = sequence_of(&root, body, "body", 1)?;
+        let children = sequence_of(&d, body, "body", 1)?;
+        d.children = children;
     }
     Ok(d)
 }

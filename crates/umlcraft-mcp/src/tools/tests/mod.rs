@@ -28,7 +28,7 @@ fn ok(reply: Reply) -> Value {
     assert!(!reply.is_error, "{reply:?}");
     match &reply.content[0] {
         Content::Text(text) => serde_json::from_str(text).unwrap_or(json!(text)),
-        Content::Image(_) => json!("image"),
+        Content::Image(_) | Content::EncodedImage(_) => json!("image"),
     }
 }
 
@@ -337,7 +337,7 @@ fn refusal(host: &mut Headless, name: &str, args: Value) -> String {
     assert!(reply.is_error, "{name} {args}");
     match &reply.content[0] {
         Content::Text(text) => text.clone(),
-        Content::Image(_) => unreachable!(),
+        Content::Image(_) | Content::EncodedImage(_) => unreachable!(),
     }
 }
 

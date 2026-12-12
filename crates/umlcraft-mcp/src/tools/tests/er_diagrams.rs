@@ -190,8 +190,10 @@ fn domains_checks_and_indexes_go_into_the_sql() {
         json!({ "diagram": d, "tool": "erNonIdentifying", "source": order, "target": line }),
     );
     let has = id(&has["element"]);
-    let actions = json!({ "id": has, "on_delete": "cascade", "on_update": "SET NULL" });
+    let actions = json!({ "id": has, "on_delete": "cascade", "on_update": "set null" });
     run(&mut host, "update_element", actions);
+    // As the schema lists them, not as SQL writes them.
+    refusal(&mut host, "update_element", json!({ "id": has, "on_update": "SET NULL" }));
     let bad = json!({ "id": has, "on_delete": "drop" });
     refusal(&mut host, "update_element", bad);
     run(&mut host, "update_element", json!({ "id": id(&status["id"]), "datatype": "state" }));

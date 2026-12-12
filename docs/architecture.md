@@ -1931,7 +1931,7 @@ connection. A connection has 5 s in all to show the token, however slowly its by
 at most 16 connections may wait at once, so no other program can keep the CLI out. The first
 request is `_ping`, answered on the server thread with the app's version and the proof: the
 CLI only talks to an app that knows the proof of the file it read, and removes a file whose
-port another program holds. When the app is another version than the CLI, the first reply says
+port another program holds, also one that does not answer the ping within 2 s. When the app is another version than the CLI, the first reply says
 so.
 
 The connection's thread hands the call over an `async-channel` to `MainView::serve_mcp`, which
@@ -1944,7 +1944,8 @@ and a client may safely try again. A call the app took up is waited for 120 s mo
 
 `screenshot`, `set_window` and `set_view` are the calls `serve_mcp` does not hand to
 `tools::call`: they need the window, not the project (`live::screenshot`, `live::set_window`,
-`MainView::set_view`). `screenshot` takes the window's handle
+`MainView::set_view`); `serve_mcp` checks their arguments first with
+`tools::check_arguments`, as `tools::call` does for the others. `screenshot` takes the window's handle
 (`umlcraft_screenshot::Target`) and captures on a background thread 100 ms later, so the
 window has drawn the last call's change and its own thread is free when Windows asks it to
 draw for the capture. `umlcraft-screenshot` calls `PrintWindow` with `PW_RENDERFULLCONTENT`,
@@ -1968,22 +1969,24 @@ the computer can read.
 The server reads and writes files only in the folders it was given, as the Craft apps'
 RFC-0015 (storytold/craft-contrib) describes them: `--automation-read-root DIR` (read only)
 and `--automation-write-root DIR` (read and write), each as often as needed and also as
-`--flag=DIR`; both must be existing folders when the server starts. `--allow-path DIR` (a
-write folder that need not exist yet, for the clients set up before), `--allow-any-path` and
-the folder of `--in` stay. Unlike RFC-0015, a server without folders starts and opens, saves
+`--flag=DIR`; both must be existing folders when the server starts (`mcp setup` makes those it
+registers). `--allow-path DIR` (a write folder that need not exist yet, for the clients set up
+before), `--allow-any-path` and the folder of `--in` stay. Unlike RFC-0015, a server without folders starts and opens, saves
 and exports no file, so that the Craft apps' gateway, which starts every app as plain
-`<app>-cli mcp`, can still drive UmlCraft. `Access` (`read`, `write`, `any`) travels with each
-live call, so the app keeps to the folders of the server that asked; it also carries
+`<app>-cli mcp`, can still drive UmlCraft. `Access` (`read`, `write`, `any`, and `base`, the folder the CLI
+runs in) travels with each live call, so the app keeps to the folders of the server that
+asked; it also carries
 `folders`, the write folders, for an app of 0.23 or earlier, and reads `folders` alone from
 an older CLI as folders to read and write.
 
 `Access::check_read` (`open_file`) and `check_write` (`save_file`, the exports) resolve the
-path first: a relative one from the first write folder (else read folder), so that the app
-and the CLI read it alike; `..` and links resolved, also for the part that does not exist yet
+path first: a relative one from the first write folder (else read folder, else `base`), so
+that the app and the CLI read it alike; `..` and links resolved, also for the part that does not exist yet
 (`host::absolute`). Then they compare whole components with the resolved folders, so
 `/work2` is not in `/work`; on Windows regardless of case, and device names (`NUL`,
 `com1.txt`) are refused. Saving the open project to its own file is allowed outside the
-folders, as Ctrl+S, but not in a folder that may only be read. On Unix a file to read with
+folders, as Ctrl+S, but not in a folder that may only be read; another file that exists is
+replaced only with `overwrite`, as by the exports. On Unix a file to read with
 another name (a hard link) is refused, since that name may lie outside; Windows tells the
 count only through a call that needs `unsafe` code, so there it is not checked. Exports write
 a file beside the target and rename it over it, so a hard link to a file elsewhere is

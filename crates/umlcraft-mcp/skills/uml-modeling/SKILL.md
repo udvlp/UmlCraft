@@ -114,6 +114,6 @@ arguments on unchanged.
   `remove_from_diagram` only takes it off one diagram.
 - `save_file`, `open_file`, `export_image` (SVG, PNG, and `.nsd` for structograms) and
   `export_sql` work in the folders `get_document` lists. Do not save or replace the user's
-  files unless asked; an export replaces a file only with `overwrite`.
+  files unless asked; saving or exporting replaces another file only with `overwrite`.
 - `screenshot` shows the app's whole window while it runs; `render_diagram` draws one diagram
   with or without the app and is the better check of your own work.

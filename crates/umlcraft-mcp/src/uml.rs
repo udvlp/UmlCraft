@@ -59,18 +59,10 @@ pub fn set_flags(
     Ok(())
 }
 
-/// The flag `key` of `args`, if given.
-pub fn flag(args: &Value, key: &str) -> Result<Option<bool>, String> {
-    match args.get(key) {
-        None | Some(Value::Null) => Ok(None),
-        Some(v) => v.as_bool().map(Some).ok_or_else(|| format!("`{key}` is true or false")),
-    }
-}
-
 /// Whether an object shows the attributes it gives no value (`empty_slots` in `args`), checked
 /// against the element's `kind`.
 pub fn empty_slots(kind: &ElementKind, args: &Value) -> Result<Option<bool>, String> {
-    let shown = flag(args, "empty_slots")?;
+    let shown = crate::tools::bool_arg(args, "empty_slots")?;
     if shown.is_some() && !matches!(kind, ElementKind::Instance(_)) {
         return Err(format!("a {} has no `empty_slots`", kind.type_name()));
     }
@@ -220,17 +212,12 @@ pub fn set_classifier(kind: &mut ElementKind, classifier: Option<Id>) -> Result<
 pub fn slots(args: &Value) -> Result<Option<Vec<(String, String)>>, String> {
     let Some(value) = args.get("slots") else { return Ok(None) };
     let map = value.as_object().ok_or("`slots` maps attribute names to values")?;
-    map.iter()
-        .map(|(name, v)| {
-            let value = match v {
-                Value::String(s) => s.clone(),
-                Value::Null => String::new(),
-                other => other.to_string(),
-            };
-            Ok((name.clone(), value))
-        })
-        .collect::<Result<Vec<_>, String>>()
-        .map(Some)
+    let value = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    };
+    Ok(Some(map.iter().map(|(name, v)| (name.clone(), value(v))).collect()))
 }
 
 /// Sets the slots of `instance` by attribute name: an attribute of its classifier, inherited

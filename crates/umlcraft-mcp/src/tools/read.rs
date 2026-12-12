@@ -380,6 +380,23 @@ pub(super) fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
 /// at a smaller scale, so a far-flung node cannot make one call allocate gigabytes.
 pub(super) const MAX_PIXELS: f64 = 40_000_000.0;
 
+/// The scale and the sides in pixels of an image of `width` × `height` units at `scale`, or
+/// at less if that would exceed `MAX_PIXELS`.
+pub(super) fn raster_size(width: f64, height: f64, scale: f64) -> Result<(f64, u32, u32), String> {
+    if !(width > 0.0 && height > 0.0) {
+        return Err("the diagram is empty".into());
+    }
+    // The largest scale whose sides, rounded up, keep to the budget: each side gains less than
+    // a pixel, so (width·s + 1)(height·s + 1) ≤ MAX_PIXELS suffices. The root of that
+    // quadratic, written so that no difference of near numbers loses it.
+    let (sum, product, budget) = (width + height, width * height, MAX_PIXELS - 1.0);
+    let fit = 2.0 * budget / (sum + (sum * sum + 4.0 * product * budget).sqrt());
+    let scale = scale.min(fit);
+    let side = |units: f64| (units * scale).ceil().max(1.0);
+    // Each side is at most MAX_PIXELS here, well inside u32.
+    Ok((scale, side(width) as u32, side(height) as u32))
+}
+
 /// The SVG export rasterized at `scale` pixels per logical unit, or at less if that would
 /// exceed `MAX_PIXELS`.
 pub(crate) fn png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
@@ -387,22 +404,8 @@ pub(crate) fn png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
     let options = usvg::Options { fontdb: fonts(), ..usvg::Options::default() };
     let tree = usvg::Tree::from_str(svg, &options).map_err(|e| e.to_string())?;
     let (width, height) = (f64::from(tree.size().width()), f64::from(tree.size().height()));
-    let mut scale = f64::from(scale / svg::SCALE);
-    let pixels = width * height * scale * scale;
-    if pixels > MAX_PIXELS {
-        scale *= (MAX_PIXELS / pixels).sqrt();
-    }
-    let side = |units: f64| (units * scale).ceil();
-    let (w, h) = (side(width), side(height));
-    if w < 1.0 || h < 1.0 {
-        return Err(if width * height > 0.0 {
-            "the diagram is too large to show as an image; export it as SVG".into()
-        } else {
-            "the diagram is empty".into()
-        });
-    }
-    // Both sides are at most about MAX_PIXELS here, well inside u32.
-    let mut pixmap = tiny_skia::Pixmap::new(w as u32, h as u32).ok_or("the image is too large")?;
+    let (scale, w, h) = raster_size(width, height, f64::from(scale / svg::SCALE))?;
+    let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("the image is too large")?;
     let scale = scale as f32;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     pixmap.encode_png().map_err(|e| e.to_string())

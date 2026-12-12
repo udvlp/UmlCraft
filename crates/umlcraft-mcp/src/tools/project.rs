@@ -60,7 +60,7 @@ pub(super) fn select_in_structogram(host: &mut dyn Host, id: Id, args: &Value) -
 }
 
 pub(super) fn new_project(host: &mut dyn Host, args: &Value) -> Outcome {
-    let doc = if args.get("sample").and_then(Value::as_bool) == Some(true) {
+    let doc = if bool_arg(args, "sample")? == Some(true) {
         crate::sample::velo(host.parts().1)
     } else {
         new_document(opt_str(args, "name").unwrap_or("Project"))
@@ -107,6 +107,13 @@ pub(super) fn save_file(host: &mut dyn Host, access: &Access, args: &Value) -> O
     // own file may lie elsewhere, and a folder of it that is gone is not made again.
     let absolute = crate::host::absolute;
     let own_file = own.as_deref().is_some_and(|own| absolute(own) == absolute(&path));
+    // Another file is replaced only with `overwrite`, as by the exports.
+    if !own_file && path.exists() && !bool_arg(args, "overwrite")?.unwrap_or(false) {
+        return Err(format!(
+            "{} exists; give `\"overwrite\": true` to replace it, or another path",
+            path.display()
+        ));
+    }
     if !own_file && let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }

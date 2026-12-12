@@ -172,6 +172,10 @@ mod win {
 
     /// How long a window restored from the taskbar takes to draw itself again.
     const REDRAW: Duration = Duration::from_millis(300);
+
+    /// The error when Windows draws no picture of the window.
+    const NOT_CAPTURED: &str = "Windows could not capture the UmlCraft window.";
+
     /// Room between the screens' right edge and a window placed beyond it.
     const BEYOND: i32 = 100;
 
@@ -479,6 +483,16 @@ mod win {
             let old = SelectObject(dc, bitmap.into());
             let printed = PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)).as_bool();
             SelectObject(dc, old);
+            let release = || {
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(dc);
+                ReleaseDC(None, screen);
+            };
+            // Before the buffer, which a large window makes large.
+            if !printed {
+                release();
+                return Err(NOT_CAPTURED.into());
+            }
             let mut info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -502,11 +516,9 @@ mod win {
                 &mut info,
                 DIB_RGB_COLORS,
             );
-            let _ = DeleteObject(bitmap.into());
-            let _ = DeleteDC(dc);
-            ReleaseDC(None, screen);
-            if !printed || rows != height {
-                return Err("Windows could not capture the UmlCraft window.".into());
+            release();
+            if rows != height {
+                return Err(NOT_CAPTURED.into());
             }
             let crop = Rect {
                 left: visible.left - window.left,

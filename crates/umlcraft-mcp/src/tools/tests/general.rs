@@ -189,7 +189,8 @@ fn read_and_write_roots_keep_files_in() {
     }
     let base = crate::host::absolute(&base);
     let (input, output, outside) = (base.join("in"), base.join("out"), base.join("outside"));
-    let access = Access { read: vec![input.clone()], write: vec![output.clone()], any: false };
+    let access =
+        Access { read: vec![input.clone()], write: vec![output.clone()], ..Access::default() };
     let mut host = Headless::new();
     // A project to read in the read root, a marker outside.
     let saved = call(&mut host, &Access::any(), "save_file", &json!({ "path": input.join("p") }));
@@ -304,7 +305,10 @@ fn replies_survive_the_trip_through_json() {
         content: vec![Content::Text("a".into()), Content::Image(vec![1, 2, 3])],
         is_error: true,
     };
-    assert_eq!(Reply::from_json(&reply.to_json()), reply);
+    // The image comes back as the base64 that went out, to be passed on so.
+    let back = Reply::from_json(&reply.to_json());
+    assert_eq!(back.content[1], Content::EncodedImage("AQID".into()));
+    assert_eq!(back.to_json(), reply.to_json());
 }
 
 #[test]
@@ -776,4 +780,87 @@ fn a_guard_beside_a_transitions_text_wins() {
     let got = run(&mut host, "get_element", json!({ "id": t["element"] }));
     let text = got.to_string();
     assert!(text.contains("n < 10") && text.contains("tick"), "{text}");
+}
+
+/// Enum arguments are taken as the schema lists them: `Down` is no direction.
+#[test]
+fn enum_arguments_are_matched_exactly() {
+    let mut host = Headless::new();
+    let d = host.active_diagram().unwrap().to_string();
+    run(&mut host, "create_element", json!({ "diagram": d, "tool": "class", "name": "A" }));
+    run(&mut host, "arrange_diagram", json!({ "diagram": d, "direction": "down" }));
+    let why = refusal(&mut host, "arrange_diagram", json!({ "diagram": d, "direction": "Down" }));
+    assert!(why.contains("`direction` is one of"), "{why}");
+}
+
+/// The tools the app answers itself are checked as the others are.
+#[test]
+fn the_app_checks_the_arguments_of_its_own_tools() {
+    assert!(check_arguments("set_window", &json!({ "width": "800" })).is_some());
+    assert!(check_arguments("set_window", &json!({ "widht": 800 })).is_some());
+    assert!(check_arguments("set_view", &json!({ "theme": "Dark" })).is_some());
+    assert_eq!(check_arguments("set_window", &json!({ "width": 800 })), None);
+    assert_eq!(check_arguments("screenshot", &json!({ "scale": 0.5 })), None);
+}
+
+/// Topic settings on another element are refused, not ignored.
+#[test]
+fn topic_settings_are_for_topics_only() {
+    let mut host = Headless::new();
+    let d = host.active_diagram().unwrap().to_string();
+    let class = json!({ "diagram": d, "tool": "class", "name": "A", "color": "#ff0000" });
+    refusal(&mut host, "create_element", class);
+    let class =
+        run(&mut host, "create_element", json!({ "diagram": d, "tool": "class", "name": "A" }));
+    for (key, value) in
+        [("color", json!("#ff0000")), ("folded", json!(true)), ("cloud", json!(true))]
+    {
+        let mut args = json!({ "id": class["element"] });
+        args[key] = value;
+        let why = refusal(&mut host, "update_element", args);
+        assert!(why.contains(key), "{why}");
+    }
+}
+
+/// However far a node lies, a rendered image keeps within its budget of pixels, also when one
+/// side rounds up to a single pixel.
+#[test]
+fn a_far_and_flat_image_keeps_its_budget() {
+    for (width, height) in [(1e11, 100.0), (1e11, 0.001), (100.0, 1e11), (4e4, 4e4), (10.0, 20.0)] {
+        let (scale, w, h) = raster_size(width, height, 2.0).unwrap();
+        assert!(f64::from(w) * f64::from(h) <= MAX_PIXELS, "{width} x {height}: {w} x {h}");
+        assert!(scale > 0.0 && scale <= 2.0, "{scale}");
+        assert!(w >= 1 && h >= 1);
+    }
+    assert_eq!(raster_size(10.0, 20.0, 2.0), Ok((2.0, 20, 40)));
+    assert!(raster_size(0.0, 20.0, 2.0).is_err());
+}
+
+/// Like the exports: another file is replaced only with `overwrite`, the project's own file
+/// always.
+#[test]
+fn saving_over_another_file_needs_overwrite() {
+    let dir = std::env::temp_dir().join(format!("umlcraft-mcp-overwrite-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::host::absolute(&dir);
+    let access = Access::folders(vec![dir.clone()]);
+    let other = dir.join("other.ucraft");
+    std::fs::write(&other, "keep").unwrap();
+    let mut host = Headless::new();
+    let reply = call(&mut host, &access, "save_file", &json!({ "path": other }));
+    assert!(reply.is_error, "{reply:?}");
+    assert!(format!("{reply:?}").contains("overwrite"), "{reply:?}");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep");
+    let reply = call(&mut host, &access, "save_file", &json!({ "path": other, "overwrite": true }));
+    assert!(!reply.is_error, "{reply:?}");
+    assert_ne!(std::fs::read_to_string(&other).unwrap(), "keep");
+    // Its own file now, by path or without one.
+    run_with(&mut host, &access, "save_file", json!({ "path": other }));
+    run_with(&mut host, &access, "save_file", json!({}));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn run_with(host: &mut Headless, access: &Access, name: &str, args: Value) -> Value {
+    ok(call(host, access, name, &args))
 }

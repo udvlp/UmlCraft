@@ -18,30 +18,21 @@ pub fn encode(bytes: &[u8]) -> String {
     out
 }
 
-pub fn decode(text: &str) -> Option<Vec<u8>> {
-    let value = |c: u8| ALPHABET.iter().position(|&a| a == c).map(|v| v as u32);
-    let text = text.trim_end_matches('=').as_bytes();
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    for chunk in text.chunks(4) {
-        let mut n = 0;
-        for (i, &c) in chunk.iter().enumerate() {
-            n |= value(c)? << (18 - 6 * i);
-        }
-        let bytes = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
-        out.extend_from_slice(&bytes[..chunk.len().saturating_sub(1)]);
-    }
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
-    fn round_trips() {
-        for text in ["", "f", "fo", "foo", "foob", "fooba", "foobar"] {
-            let encoded = super::encode(text.as_bytes());
-            assert_eq!(super::decode(&encoded).unwrap(), text.as_bytes(), "{encoded}");
+    fn encodes_as_rfc_4648_shows() {
+        let cases = [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ];
+        for (text, encoded) in cases {
+            assert_eq!(super::encode(text.as_bytes()), encoded, "{text}");
         }
-        assert_eq!(super::encode(b"foobar"), "Zm9vYmFy");
-        assert_eq!(super::encode(b"fo"), "Zm8=");
     }
 }

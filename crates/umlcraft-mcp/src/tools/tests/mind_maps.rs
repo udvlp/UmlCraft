@@ -73,3 +73,30 @@ fn a_mind_map_lays_out_its_topics() {
         reply["nodes"].as_array().unwrap().iter().filter_map(|n| n["name"].as_str()).collect();
     assert_eq!(names, ["Release", "Ideas"]);
 }
+
+/// `create_element` sets folding, cloud and color as `update_element` does, on floating topics
+/// too.
+#[test]
+fn a_new_topic_takes_folding_cloud_and_color() {
+    let mut host = Headless::new();
+    let r = build(
+        &mut host,
+        json!([
+            { "tool": "create_diagram", "arguments": { "kind": "mind_map", "name": "Release" } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram", "tool": "topic", "name": "Features", "folded": true, "cloud": true, "color": "#336699" } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram", "tool": "topic", "name": "Ideas", "floating": true, "x": 100, "y": 600, "folded": true, "cloud": true, "color": "#996633" } }
+        ]),
+    );
+    let reply = run(&mut host, "get_diagram", json!({ "diagram": r[0]["diagram"] }));
+    let nodes = reply["nodes"].as_array().unwrap();
+    let node = |name: &str| nodes.iter().find(|n| n["name"] == name).unwrap().clone();
+    for name in ["Features", "Ideas"] {
+        assert_eq!(node(name)["folded"], true, "{name}");
+        assert_eq!(node(name)["cloud"], true, "{name}");
+    }
+    assert_eq!(node("Features")["color"], "#336699");
+    let model = host.document().model();
+    let view = model.view(r[0]["diagram"].diagram()).unwrap();
+    let ideas = view.get(r[2]["element"].diagram()).unwrap();
+    assert_eq!(ideas.style.stroke.map(|c| c.to_string()).as_deref(), Some("#996633"));
+}
