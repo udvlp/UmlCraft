@@ -23,7 +23,7 @@ use crate::ir::{
     Field, Import, Item, Literal, Member, Operation, Param, Relation, Scope, Supertype,
     TemplateParam, TypeDecl, TypeExpr, TypeKind, TypeName,
 };
-use crate::lang::{Frontend, Language, Skip, Skipped, children, named_children};
+use crate::lang::{Frontend, Language, Skip, Skipped, children, generic, named_children};
 
 /// Tag holding a declaration's annotations as written, one per line.
 pub const ANNOTATIONS_TAG: &str = "java.annotations";
@@ -200,7 +200,7 @@ impl Reader<'_> {
         if let Some(superclass) = node.child_by_field_name("superclass") {
             for ty in named_children(superclass) {
                 if let Some(ty) = self.type_expr(ty) {
-                    t.supertypes.push(supertype(ty, Relation::Extends));
+                    t.supertypes.push(Supertype::new(ty, Relation::Extends));
                 }
             }
         }
@@ -214,7 +214,7 @@ impl Reader<'_> {
             for type_list in named_children(list) {
                 for ty in named_children(type_list) {
                     if let Some(ty) = self.type_expr(ty) {
-                        t.supertypes.push(supertype(ty, relation));
+                        t.supertypes.push(Supertype::new(ty, relation));
                     }
                 }
             }
@@ -475,18 +475,13 @@ impl Reader<'_> {
             ),
             "generic_type" => {
                 let parts = named_children(node);
-                let mut ty = parts.iter().find_map(|&n| {
+                let ty = parts.iter().find_map(|&n| {
                     matches!(n.kind(), "type_identifier" | "scoped_type_identifier")
                         .then(|| self.type_expr(n))
                         .flatten()
                 })?;
-                if let Some(args) = parts.iter().find(|n| n.kind() == "type_arguments") {
-                    ty.arguments = named_children(*args)
-                        .into_iter()
-                        .filter_map(|a| self.type_expr(a))
-                        .collect();
-                }
-                ty
+                let arguments = parts.iter().find(|n| n.kind() == "type_arguments");
+                generic(ty, arguments.copied(), |a| self.type_expr(a))
             }
             "array_type" => {
                 let element = self.type_expr(node.child_by_field_name("element")?)?;
@@ -521,10 +516,6 @@ impl Reader<'_> {
             _ => return None,
         })
     }
-}
-
-fn supertype(ty: TypeExpr, relation: Relation) -> Supertype {
-    Supertype { ty, relation, access: None, is_virtual: false }
 }
 
 /// `[] []` or `@A []` as `[][]`.

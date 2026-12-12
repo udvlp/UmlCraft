@@ -18,6 +18,8 @@ class Store {
 public:
   using Id = unsigned long;
   typedef Item* Raw;
+  typedef void Handler(int);
+  typedef void (*HandlerPtr)(int);
   Items items;
   ItemPtr best;
   Id id;

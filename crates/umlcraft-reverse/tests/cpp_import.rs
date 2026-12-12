@@ -300,3 +300,19 @@ fn a_forward_declaration_keeps_the_types_associations() {
     import(&mut doc, "forward/partial");
     assert_eq!(roles(doc.model()), ["customer", "order"]);
 }
+
+/// A type declared first as a class (`class Color;`) and then with another kind counts as
+/// created, not updated, when this import made it.
+#[test]
+fn a_type_declared_forward_with_another_kind_counts_as_created() {
+    let dir = std::env::temp_dir().join(format!("umlcraft-cpp-retype-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.hpp"), "class Color;\n").unwrap();
+    std::fs::write(dir.join("b.hpp"), "enum class Color { Red };\n").unwrap();
+    let mut doc = Document::new(Model::new("t"));
+    let report = umlcraft_reverse::import_into(&mut doc, CPP, std::slice::from_ref(&dir), "Import");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let report = report.unwrap();
+    assert_eq!(kind(doc.model(), "Color"), "enumeration");
+    assert_eq!((report.created, report.updated), (1, 0));
+}

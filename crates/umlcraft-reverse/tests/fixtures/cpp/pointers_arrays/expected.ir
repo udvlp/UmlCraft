@@ -11,3 +11,6 @@ public class Node (line 1)
   public field c : int& = b
   public operation moved(other : Node&&) : Node&&
   public operation fill(values : int[], count : int,  : ...) : void
+  public operation on(cb : void (*)(int)) : void
+  public operation apply( : int (*)(int)) : void
+  public operation apply( : int) : void

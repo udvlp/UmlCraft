@@ -35,7 +35,9 @@ use crate::ir::{
     Field, Import, Item, Literal, Member, Operation, Param, Relation, Scope, Supertype,
     TemplateParam, TypeDecl, TypeExpr, TypeKind, TypeName,
 };
-use crate::lang::{Frontend, Language, Skip, Skipped, named_children, squeeze};
+use crate::lang::{
+    Frontend, Language, Skip, Skipped, children_with_fields, named_children, squeeze,
+};
 
 const DECORATORS_TAG: &str = "umlcraft.python.decorators";
 const ASYNC_TAG: &str = "umlcraft.python.async";
@@ -95,6 +97,9 @@ fn last_segment(text: &str) -> &str {
 impl Reader<'_> {
     /// The statements of a module, into `scope`.
     fn module(&mut self, nodes: &[Node], scope: &mut Scope) {
+        // The docstring is the first statement; comments (a shebang, an encoding) may come
+        // before it.
+        let first = nodes.iter().position(|n| n.kind() != "comment");
         for (i, &node) in nodes.iter().enumerate() {
             match node.kind() {
                 "import_statement" => scope.imports.extend(self.import(node)),
@@ -109,7 +114,8 @@ impl Reader<'_> {
                 }
                 "function_definition" => self.count(Skip::FreeMember),
                 // The module's docstring.
-                "expression_statement" if i == 0 && comment::docstring_node(node).is_some() => {}
+                "expression_statement"
+                    if Some(i) == first && comment::docstring_node(node).is_some() => {}
                 "expression_statement" if self.assigned_name(node).is_some() => {
                     self.count(Skip::FreeMember)
                 }
@@ -193,9 +199,7 @@ impl Reader<'_> {
             _ => self.dotted(module),
         };
         let mut imports = Vec::new();
-        let mut cursor = node.walk();
-        for (i, n) in node.children(&mut cursor).enumerate() {
-            let field = node.field_name_for_child(i as u32);
+        for (field, n) in children_with_fields(node) {
             match (field, n.kind()) {
                 (_, "wildcard_import") => imports.push(Import {
                     path: module.clone(),
@@ -321,7 +325,7 @@ impl Reader<'_> {
                             }
                         }
                     } else if let Some(ty) = self.type_expr(base) {
-                        t.supertypes.push(supertype(ty));
+                        t.supertypes.push(Supertype::new(ty, Relation::Extends));
                     }
                 }
                 _ => {
@@ -333,7 +337,7 @@ impl Reader<'_> {
                         name if ENUM_BASES.contains(&name) => t.kind = TypeKind::Enum,
                         _ => {
                             if let Some(ty) = self.type_expr(base) {
-                                t.supertypes.push(supertype(ty));
+                                t.supertypes.push(Supertype::new(ty, Relation::Extends));
                             }
                         }
                     }
@@ -657,10 +661,6 @@ impl Reader<'_> {
             _ => TypeExpr::builtin(squeeze(self.text(node))),
         })
     }
-}
-
-fn supertype(ty: TypeExpr) -> Supertype {
-    Supertype { ty, relation: Relation::Extends, access: None, is_virtual: false }
 }
 
 /// `...` for `*args`, `**` for `**kwargs`.

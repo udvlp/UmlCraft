@@ -9,4 +9,7 @@ public:
   int *a, b, &c = b;
   Node&& moved(Node&& other);
   void fill(int values[], int count, ...);
+  void on(void (*cb)(int));
+  void apply(int (*)(int));
+  void apply(int);
 };

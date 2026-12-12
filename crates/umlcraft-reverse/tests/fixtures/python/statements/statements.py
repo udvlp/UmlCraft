@@ -1,3 +1,5 @@
+#!/usr/bin/env python3
+# A comment before the module's docstring.
 """Statements outside classes."""
 import os
 

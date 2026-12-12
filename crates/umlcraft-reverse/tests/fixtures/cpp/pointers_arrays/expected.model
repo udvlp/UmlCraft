@@ -9,5 +9,8 @@ class Node Public
   attribute + c : int& = b
   operation + moved(other : Node&&) : Node&&
   operation + fill(values : int[], count : int,  : ...) : void
+  operation + on(cb : void (*)(int)) : void
+  operation + apply( : int (*)(int)) : void
+  operation + apply( : int) : void
   association Node NonNavigable -- Node Navigable next Public [0..1]
     @umlcraft.imported = "true"

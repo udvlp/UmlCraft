@@ -121,10 +121,11 @@ impl Importer<'_> {
                     tx.update(id, |d| {
                         // The field's documentation and tags, as on the attribute; one drawn
                         // by hand keeps its own documentation while the field has none.
-                        if is_imported(d) || !field.documentation.is_empty() {
+                        let imported = is_imported(d);
+                        if imported || !field.documentation.is_empty() {
                             d.documentation = field.documentation.clone();
                         }
-                        if !is_imported(d) {
+                        if !imported {
                             d.tagged_values.push(imported_tag());
                         }
                         set_tags(d, &field.tags, prefix);

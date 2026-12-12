@@ -28,7 +28,7 @@ use crate::ir::{
 };
 use crate::lang::{Rules, Skip};
 use crate::report::Report;
-use crate::resolve::{child_package, child_type, packages, type_kind};
+use crate::resolve::{child_type, package_lookup_from, packages, type_kind};
 
 /// A type declared in the sources and the element it maps to.
 pub(crate) struct Entry<'p> {
@@ -227,7 +227,7 @@ impl<'p> Importer<'p> {
     /// Replaces type `old` by a new element of `kind` (see [`retype`]) and makes everything
     /// this import remembers about `old` refer to the new element: earlier declarations of the
     /// same name with another kind (`class Foo` in one file, `interface Foo` in another), the
-    /// supertypes found so far, aliases and placeholders.
+    /// supertypes found so far, aliases, placeholders and the types it created.
     fn retype(&mut self, tx: &mut Tx<'_>, old: Id, kind: ElementKind) -> Result<Id> {
         let new = retype(tx, old, kind)?;
         for entry in &mut self.entries {
@@ -248,6 +248,9 @@ impl<'p> Importer<'p> {
         }
         if self.placeholders.remove(&old) {
             self.placeholders.insert(new);
+        }
+        if self.created.remove(&old) {
+            self.created.insert(new);
         }
         Ok(new)
     }
@@ -297,8 +300,8 @@ impl<'p> Importer<'p> {
                 }
                 // A module (`import numpy as np`, Python): no type to make a placeholder of.
                 let model = tx.model();
-                let package = path_lookup_package(model, &import.path);
-                if import.path.len() == 1 || package {
+                let package = package_lookup_from(model, model.root(), &import.path);
+                if import.path.len() == 1 || package.is_some() {
                     continue;
                 }
                 let ctx = Ctx { entry: index, operation: None };
@@ -736,12 +739,10 @@ impl<'p> Importer<'p> {
         if let TypeName::Named(path) = &t.base
             && let [name] = &path[..]
         {
-            let import = self.entries[entry].imports.iter().find(|i| {
-                !i.wildcard
-                    && !i.is_static
-                    && i.visible_name() == Some(name.as_str())
-                    && i.path.last() != Some(name)
-            });
+            let import = self.entries[entry]
+                .imports
+                .iter()
+                .find(|i| i.names(name) && i.path.last() != Some(name));
             if let Some(import) = import {
                 t.base = TypeName::Named(import.path.clone());
             }
@@ -825,11 +826,6 @@ impl<'p> Importer<'p> {
         }
         Ok(())
     }
-}
-
-/// Whether `path` from the root is a package of the model.
-fn path_lookup_package(model: &Model, path: &[String]) -> bool {
-    path.iter().try_fold(model.root(), |at, name| child_package(model, at, name)).is_some()
 }
 
 /// Takes the element named `name` out of `existing`, or creates one of `kind` in `owner`.

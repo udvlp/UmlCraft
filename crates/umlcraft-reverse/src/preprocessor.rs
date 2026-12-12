@@ -10,7 +10,8 @@
 /// not count as the first. Blanking keeps every byte's place, so lines and columns stay as
 /// written, and declarations that the conditionals cut apart parse as one. In C++ a blanked
 /// line that ends in `\` blanks the next one too; C# has no line continuation. Lines inside
-/// block comments and multi-line strings are no directives.
+/// block comments and multi-line strings are no directives. A block comment that opens on a
+/// blanked line (`#if A /* why`) is blanked up to its end.
 pub fn first_branches(text: &str, dialect: Dialect) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
     // Per open `#if`: whether a branch was read already, and whether the branch now is left
@@ -19,6 +20,8 @@ pub fn first_branches(text: &str, dialect: Dialect) -> (String, Vec<usize>) {
     let mut branches = Vec::new();
     // Whether the line before was blanked and goes on in this one (`#if A || \`).
     let mut continued = false;
+    // Whether a block comment opened on a blanked line goes on in this one.
+    let mut blanked_comment = false;
     let mut state = Lexical::Code;
     let mut at = 0;
     for line in text.split_inclusive('\n') {
@@ -59,16 +62,22 @@ pub fn first_branches(text: &str, dialect: Dialect) -> (String, Vec<usize>) {
             _ => continued || left_out(&open),
         };
         continued = dialect == Dialect::Cpp && blank && line.trim_end().ends_with('\\');
-        if blank {
-            for c in line.chars() {
-                match c {
-                    '\r' | '\n' => out.push(c),
-                    _ => out.extend(std::iter::repeat_n(' ', c.len_utf8())),
-                }
-            }
+        // How much of the line is blanked: all of it, or the end of a comment blanked before.
+        let blanked = if blank {
+            line.len()
+        } else if blanked_comment {
+            find(line.as_bytes(), b"*/").map_or(line.len(), |at| at + 2)
         } else {
-            out.push_str(line);
+            0
+        };
+        blanked_comment = blanked == line.len() && state == Lexical::Comment;
+        for c in line[..blanked].chars() {
+            match c {
+                '\r' | '\n' => out.push(c),
+                _ => out.extend(std::iter::repeat_n(' ', c.len_utf8())),
+            }
         }
+        out.push_str(&line[blanked..]);
     }
     (out, branches)
 }
@@ -251,6 +260,22 @@ mod tests {
         let (kept, branches) = first_branches(cpp, Dialect::Cpp);
         assert!(kept.contains("#if A") && kept.contains("\n#endif\n)"));
         assert!(kept.contains("b\n") && !kept.contains("c\n") && branches.len() == 1);
+    }
+
+    #[test]
+    fn a_comment_opened_on_a_directive_line_is_blanked_to_its_end() {
+        let text =
+            "#if A /* why\n   it is so */\na\n#else /* other\n */ b\n#endif /* A\n*/ c /* d */\n";
+        let (kept, branches) = first_branches(text, Dialect::Cpp);
+        let lines: Vec<&str> = kept.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, ["a", "c /* d */"]);
+        assert_eq!(kept.len(), text.len());
+        assert_eq!(branches.len(), 1);
+        // The comment may go on over several lines; the C# rules are the same.
+        let text = "#if A /*\nx\n\ny */ class A {}\n#endif\n";
+        let (kept, _) = first_branches(text, Dialect::CSharp);
+        let lines: Vec<&str> = kept.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        assert_eq!(lines, ["class A {}"]);
     }
 
     #[test]

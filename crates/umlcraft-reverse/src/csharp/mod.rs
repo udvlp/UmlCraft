@@ -34,7 +34,10 @@ use crate::ir::{
     Field, Import, Item, Literal, Member, Operation, Param, Relation, Scope, Supertype,
     TemplateParam, TypeDecl, TypeExpr, TypeKind, TypeName,
 };
-use crate::lang::{Frontend, Language, Skip, Skipped, children, named_children, squeeze};
+use crate::lang::{
+    Frontend, Language, Skip, Skipped, children, children_with_fields, generic, named_children,
+    qualified, squeeze,
+};
 
 pub struct CSharp;
 
@@ -291,7 +294,7 @@ impl Reader<'_> {
                 _ if i > 0 || is_interface_name(&ty) => Relation::Implements,
                 _ => Relation::Extends,
             };
-            t.supertypes.push(Supertype { ty, relation, access: None, is_virtual: false });
+            t.supertypes.push(Supertype::new(ty, relation));
         }
     }
 
@@ -515,14 +518,8 @@ impl Reader<'_> {
     /// right into the list.
     fn parameters(&mut self, list: Node) -> Vec<Param> {
         let mut params = Vec::new();
-        let mut cursor = list.walk();
-        let parts: Vec<(Option<&str>, Node)> = list
-            .children(&mut cursor)
-            .enumerate()
-            .map(|(i, n)| (list.field_name_for_child(i as u32), n))
-            .collect();
         let mut spread: Option<TypeExpr> = None;
-        for (field, node) in parts {
+        for (field, node) in children_with_fields(list) {
             match (field, node.kind()) {
                 (_, "parameter") => {
                     if let Some(p) = self.parameter(node) {
@@ -601,25 +598,18 @@ impl Reader<'_> {
             "predefined_type" => TypeExpr::builtin(self.text(node)),
             // `A.B.C<T>`. The arguments of a qualifying type (`Outer<A>.Inner`) are dropped.
             "qualified_name" => {
-                let mut path = self.path(node.child_by_field_name("qualifier")?);
+                let path = self.path(node.child_by_field_name("qualifier")?);
                 let last = self.type_expr(node.child_by_field_name("name")?)?;
-                let TypeName::Named(name) = last.base else { return None };
-                path.extend(name);
-                TypeExpr { base: TypeName::Named(path), ..last }
+                return qualified(path, last);
             }
             // `global::System`: the alias is dropped.
             "alias_qualified_name" => return self.type_expr(node.child_by_field_name("name")?),
             "generic_name" => {
                 let parts = named_children(node);
                 let name = parts.iter().find(|n| n.kind() == "identifier")?;
-                let mut ty = TypeExpr::named(vec![self.text(*name).to_owned()]);
-                if let Some(args) = parts.iter().find(|n| n.kind() == "type_argument_list") {
-                    ty.arguments = named_children(*args)
-                        .into_iter()
-                        .filter_map(|a| self.type_expr(a))
-                        .collect();
-                }
-                ty
+                let ty = TypeExpr::named(vec![self.text(*name).to_owned()]);
+                let arguments = parts.iter().find(|n| n.kind() == "type_argument_list");
+                generic(ty, arguments.copied(), |a| self.type_expr(a))
             }
             "array_type" => {
                 let element = self.type_expr(node.child_by_field_name("type")?)?;

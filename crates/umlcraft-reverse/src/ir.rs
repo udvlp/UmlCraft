@@ -64,6 +64,11 @@ impl Import {
     pub fn visible_name(&self) -> Option<&str> {
         self.alias.as_deref().or(self.path.last().map(String::as_str))
     }
+
+    /// Whether this is a single-type import that makes `name` visible.
+    pub fn names(&self, name: &str) -> bool {
+        !self.wildcard && !self.is_static && self.visible_name() == Some(name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -134,6 +139,13 @@ pub struct Supertype {
     pub access: Option<Visibility>,
     /// C++'s `virtual` base.
     pub is_virtual: bool,
+}
+
+impl Supertype {
+    /// A supertype without C++'s access and `virtual`.
+    pub fn new(ty: TypeExpr, relation: Relation) -> Self {
+        Supertype { ty, relation, access: None, is_virtual: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -7,7 +7,7 @@ use tree_sitter::Node;
 
 use crate::SourceLanguage;
 use crate::comment;
-use crate::ir::{Scope, TypeKind};
+use crate::ir::{Scope, TypeExpr, TypeKind, TypeName};
 use crate::library::TableLibrary;
 
 /// How a library type holds other values, which decides how an attribute of that type becomes
@@ -175,7 +175,7 @@ pub(crate) struct Reader<'a, L> {
 
 impl<'a, L: Language> Reader<'a, L> {
     pub fn text(&self, node: Node) -> &'a str {
-        &self.src[node.byte_range()]
+        node_text(node, self.src)
     }
 
     pub fn count(&mut self, skip: Skip) {
@@ -199,8 +199,43 @@ pub(crate) fn children<'t>(node: Node<'t>) -> Vec<Node<'t>> {
     node.children(&mut cursor).collect()
 }
 
-/// Text with its whitespace runs made single blanks: `unsigned  long` is `unsigned long`.
-pub(crate) fn squeeze(text: &str) -> String {
+/// The children of `node` with the names of their fields.
+pub(crate) fn children_with_fields<'t>(node: Node<'t>) -> Vec<(Option<&'t str>, Node<'t>)> {
+    let mut cursor = node.walk();
+    node.children(&mut cursor)
+        .enumerate()
+        .map(|(i, n)| (node.field_name_for_child(i as u32), n))
+        .collect()
+}
+
+/// A generic type: `ty` with the type arguments in the list `arguments`, each read by `read`.
+pub(crate) fn generic<'t>(
+    mut ty: TypeExpr,
+    arguments: Option<Node<'t>>,
+    read: impl FnMut(Node<'t>) -> Option<TypeExpr>,
+) -> TypeExpr {
+    if let Some(arguments) = arguments {
+        ty.arguments = named_children(arguments).into_iter().filter_map(read).collect();
+    }
+    ty
+}
+
+/// A qualified type, `A.B.C<T>`: `last` (`C<T>`) after the path of its qualifiers (`A.B`).
+/// `None` if `last` is no named type.
+pub(crate) fn qualified(mut path: Vec<String>, last: TypeExpr) -> Option<TypeExpr> {
+    let TypeName::Named(name) = last.base else { return None };
+    path.extend(name);
+    Some(TypeExpr { base: TypeName::Named(path), ..last })
+}
+
+/// The source text of `node` in `src`, the text it was parsed from.
+pub fn node_text<'s>(node: Node, src: &'s str) -> &'s str {
+    &src[node.byte_range()]
+}
+
+/// Text with its whitespace runs (line breaks included) made single blanks: `unsigned  long`
+/// is `unsigned long`.
+pub fn squeeze(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -234,7 +269,7 @@ pub(crate) fn first_error(root: Node, text: &str) -> Option<SyntaxError> {
             let token = if node.is_missing() {
                 node.kind().to_owned()
             } else {
-                let found = &text[node.byte_range()];
+                let found = node_text(node, text);
                 found.split_whitespace().next().unwrap_or("").chars().take(30).collect()
             };
             return Some(SyntaxError {

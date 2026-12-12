@@ -98,6 +98,12 @@ fn path_lookup_from(model: &Model, start: Id, path: &[String]) -> Option<Id> {
     })
 }
 
+/// The package at `path` from `start`.
+pub(crate) fn package_lookup_from(model: &Model, start: Id, path: &[String]) -> Option<Id> {
+    path_lookup_from(model, start, path)
+        .filter(|&p| model.get(p).is_some_and(|e| matches!(e.kind(), ElementKind::Package)))
+}
+
 /// The type at `path` from `start`, through packages or types: never a package, which a name
 /// written as a type may also stand for (`x: os.path`, a module).
 fn type_lookup_from(model: &Model, start: Id, path: &[String]) -> Option<Id> {
@@ -242,9 +248,7 @@ impl<'p> Importer<'p> {
             return None;
         }
         (1..path.len()).rev().find_map(|k| {
-            let package = path_lookup(model, &path[..k]).filter(|&p| {
-                model.get(p).is_some_and(|e| matches!(e.kind(), ElementKind::Package))
-            })?;
+            let package = package_lookup_from(model, model.root(), &path[..k])?;
             let imports = self.namespace_imports.get(&package)?;
             let name = path[k].as_str();
             if self.reexporting.iter().any(|(p, n)| *p == package && n == name) {
@@ -254,7 +258,7 @@ impl<'p> Importer<'p> {
                 // `shop.repair.Setting` after `from .repair import repair` is in the module
                 // `repair`, not in what the module defines under its own name.
                 let through_itself = i.path.starts_with(&path[..=k]) && k + 1 < path.len();
-                if !i.wildcard && i.visible_name() == Some(name) && !through_itself {
+                if i.names(name) && !through_itself {
                     Some(i.path.clone())
                 } else if i.wildcard
                     && path_lookup(model, &i.path)
@@ -314,9 +318,7 @@ impl<'p> Importer<'p> {
         // `so.Order` after `import shop.orders as so`: the import's path, then the rest. Once
         // only, as an import's path does not go through other imports.
         let imports = &self.entries[ctx.entry].imports;
-        let single = imports
-            .iter()
-            .find(|i| !i.wildcard && !i.is_static && i.visible_name() == Some(path[0].as_str()));
+        let single = imports.iter().find(|i| i.names(&path[0]));
         if let Some(import) = single {
             let full: Vec<String> = import.path.iter().chain(&path[1..]).cloned().collect();
             return self.resolve_qualified(tx, ctx, &full, hint);
@@ -350,17 +352,10 @@ impl<'p> Importer<'p> {
         path: &[String],
         hint: TypeKind,
     ) -> Result<Id> {
-        if self.rules.enclosing_namespaces {
-            let model = tx.model();
-            let namespace = self.entries[ctx.entry].namespace;
-            let found = enclosing(model, namespace)
-                .into_iter()
-                .find_map(|n| type_lookup_from(model, n, path));
-            if let Some(id) = found {
-                return Ok(id);
-            }
-        }
-        if let Some(id) = type_lookup_from(tx.model(), tx.model().root(), path) {
+        let model = tx.model();
+        let namespace = self.entries[ctx.entry].namespace;
+        let scopes = self.scopes(model, namespace, &[model.root()]);
+        if let Some(id) = scopes.into_iter().find_map(|n| type_lookup_from(model, n, path)) {
             return Ok(id);
         }
         if let Some((reexport, target)) = self.reexported(tx.model(), path) {
@@ -431,11 +426,7 @@ impl<'p> Importer<'p> {
         // `import shop` names the module `shop`, no type.
         // Not again for a name whose import is being followed now: `using A = B; using B = A;`.
         let single = imports.iter().find(|i| {
-            !i.wildcard
-                && !i.is_static
-                && i.visible_name() == Some(name)
-                && i.path != [name]
-                && !self.importing.iter().any(|n| n == name)
+            i.names(name) && i.path != [name] && !self.importing.iter().any(|n| n == name)
         });
         if let Some(import) = single {
             let path = import.path.clone();
@@ -447,13 +438,7 @@ impl<'p> Importer<'p> {
         // 4. The own package, and where the language says so the ones around it up to the
         // global one, whose types are found here instead of by scanning for a placeholder.
         let model = tx.model();
-        let namespaces = if self.rules.enclosing_namespaces {
-            let mut around = enclosing(model, namespace);
-            around.push(model.root());
-            around
-        } else {
-            vec![namespace]
-        };
+        let namespaces = self.scopes(model, namespace, &[namespace]);
         if let Some(t) = namespaces.into_iter().find_map(|n| child_type(model, n, name)) {
             return Ok(t);
         }
@@ -501,18 +486,18 @@ impl<'p> Importer<'p> {
             return Some(t);
         }
         let entry = &self.entries[ctx.entry];
-        let imports = entry.imports.iter().filter(|i| !i.is_static);
-        let single = imports.clone().filter(|i| !i.wildcard && i.visible_name() == Some(name));
         let target = |i: &ir::Import| self.import_target(model, entry.namespace, &i.path);
-        if let Some(t) = single.filter_map(|i| target(i)).next() {
+        if let Some(t) = entry.imports.iter().filter(|i| i.names(name)).find_map(|i| target(i)) {
             return Some(t);
         }
         let namespaces = enclosing(model, entry.namespace);
         if let Some(t) = namespaces.into_iter().find_map(|n| child_type(model, n, name)) {
             return Some(t);
         }
-        imports
-            .filter(|i| i.wildcard)
+        entry
+            .imports
+            .iter()
+            .filter(|i| i.wildcard && !i.is_static)
             .find_map(|i| target(i).and_then(|p| child_type(model, p, name)))
     }
 
@@ -528,14 +513,9 @@ impl<'p> Importer<'p> {
         owner: &[String],
     ) -> Option<Id> {
         let is_type_id = |id: &Id| model.get(*id).is_some_and(|e| is_type(e.kind()));
-        let namespaces = if self.rules.enclosing_namespaces {
-            enclosing(model, namespace)
-        } else {
-            vec![namespace]
-        };
-        let found = namespaces
+        let found = self
+            .scopes(model, namespace, &[namespace, model.root()])
             .into_iter()
-            .chain([model.root()])
             .find_map(|n| path_lookup_from(model, n, owner).filter(is_type_id));
         if found.is_some() {
             return found;
@@ -557,21 +537,29 @@ impl<'p> Importer<'p> {
     /// is first taken relative to `namespace` and the ones around it (C++'s `using namespace
     /// lib;` inside `acme` for `acme::lib`), then from the root.
     fn import_target(&self, model: &Model, namespace: Id, path: &[String]) -> Option<Id> {
-        let relative = if self.rules.enclosing_namespaces {
-            enclosing(model, namespace).into_iter().find_map(|n| path_lookup_from(model, n, path))
-        } else {
-            None
-        };
-        relative.or_else(|| path_lookup(model, path))
+        let scopes = self.scopes(model, namespace, &[model.root()]);
+        scopes.into_iter().find_map(|n| path_lookup_from(model, n, path))
     }
 
     /// Whether `path` names a package from `namespace`, the ones around it or the root.
     pub(crate) fn is_namespace(&self, model: &Model, namespace: Id, path: &[String]) -> bool {
-        enclosing(model, namespace).into_iter().chain([model.root()]).any(|n| {
-            path_lookup_from(model, n, path).is_some_and(|p| {
-                model.get(p).is_some_and(|e| matches!(e.kind(), ElementKind::Package))
-            })
-        })
+        enclosing(model, namespace)
+            .into_iter()
+            .chain([model.root()])
+            .any(|n| package_lookup_from(model, n, path).is_some())
+    }
+
+    /// Where a name written in `namespace` is looked up, innermost first: with
+    /// `Rules::enclosing_namespaces`, `namespace`, the ones around it and the root; otherwise
+    /// `otherwise`.
+    fn scopes(&self, model: &Model, namespace: Id, otherwise: &[Id]) -> Vec<Id> {
+        if self.rules.enclosing_namespaces {
+            let mut scopes = enclosing(model, namespace);
+            scopes.push(model.root());
+            scopes
+        } else {
+            otherwise.to_vec()
+        }
     }
 
     /// The entry and its outer entries, innermost first.

@@ -116,6 +116,18 @@ today.
   foreign keys to a `serial` key are plain integers, a condition drawn for PostgreSQL may end
   a string with a backslash, and a line break in the diagram's name stays inside the comment
   at the top.
+- **C++ and C# import**: a comment that starts on an `#if`, `#else` or `#endif` line and ends
+  on a later line no longer makes the file fail to import.
+- **C++ import**: a parameter that is a function pointer keeps its type, as in
+  `cb : void (*)(int)`, also without a name. Before, its type was the function's return type,
+  so `apply(int (*)(int))` and `apply(int)` became one operation on a new import. A
+  `typedef` of a function type (`typedef void Handler(int);`) stands for `void(int)`, not
+  for `void`.
+- **Python import**: a module docstring after a comment (a `#!` line or an encoding comment)
+  is no longer counted as a statement left out.
+- **Source import**: a type declared with one kind and then with another in the same import
+  (`class Color;` in one header, `enum class Color` in the next) counts as created in the
+  summary, not as updated.
 
 ## 0.28.3 – 2026-12-09
 

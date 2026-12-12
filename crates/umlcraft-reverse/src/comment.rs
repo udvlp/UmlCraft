@@ -6,6 +6,7 @@
 use tree_sitter::Node;
 
 use crate::SourceLanguage;
+use crate::lang::node_text;
 
 /// The documentation of the declaration `node` in a tree of `text`, cleaned, empty for none:
 ///
@@ -17,7 +18,7 @@ use crate::SourceLanguage;
 ///   that code.
 /// - Python: none; its documentation is the docstring ([`docstring`]).
 pub fn documentation(language: SourceLanguage, node: Node, text: &str) -> String {
-    let at = |n: Node| &text[n.byte_range()];
+    let at = |n: Node| node_text(n, text);
     match language {
         SourceLanguage::Java => match node.prev_sibling() {
             Some(p) if p.kind() == "block_comment" => clean(at(p)),
@@ -97,7 +98,7 @@ pub(crate) fn string_content(string: Node, text: &str) -> String {
     string
         .named_children(&mut cursor)
         .filter(|n| n.kind() == "string_content")
-        .map(|n| &text[n.byte_range()])
+        .map(|n| node_text(n, text))
         .collect()
 }
 

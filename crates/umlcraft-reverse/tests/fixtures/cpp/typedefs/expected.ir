@@ -10,6 +10,8 @@ public struct Size (line 13)
 public class Store (line 17)
   alias Id = unsigned long
   alias Raw = Item*
+  alias Handler = void(int)
+  alias HandlerPtr = void (*)(int)
   public field items : Items
   public field best : ItemPtr
   public field id : Id

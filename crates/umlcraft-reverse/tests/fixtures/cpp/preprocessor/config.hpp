@@ -4,11 +4,13 @@
 #define VERSION 3
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 
-#ifdef _WIN32
+#ifdef _WIN32 /* Windows has its own
+   threads */
 class WinOnly {};
-#else
-class Posix {};
-#endif
+#else /* everything
+         else */ class Posix {};
+#endif /* _WIN32
+*/
 
 class Service
 #if VERSION > 2

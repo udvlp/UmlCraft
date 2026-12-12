@@ -1,6 +1,6 @@
 == config.hpp
-public class WinOnly (line 8)
-public class Service extends public Base (line 13)
+public class WinOnly (line 9)
+public class Service extends public Base (line 15)
   public operation fast() : void
 skipped conditional_branch × 3
 skipped macro × 3

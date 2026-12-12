@@ -38,7 +38,10 @@ use crate::ir::{
     Field, Import, Item, Literal, Member, Operation, Param, Relation, Scope, Supertype,
     TemplateParam, TypeDecl, TypeExpr, TypeKind, TypeName,
 };
-use crate::lang::{Frontend, Language, Skip, Skipped, children, named_children, squeeze};
+use crate::lang::{
+    Frontend, Language, Skip, Skipped, children, children_with_fields, generic, named_children,
+    qualified, squeeze,
+};
 
 pub struct Cpp;
 
@@ -79,15 +82,6 @@ struct Specifiers {
     is_const: bool,
     is_constexpr: bool,
     is_volatile: bool,
-}
-
-/// The children of `node` with the names of their fields.
-fn fields<'t>(node: Node<'t>) -> Vec<(Option<&'t str>, Node<'t>)> {
-    let mut cursor = node.walk();
-    node.children(&mut cursor)
-        .enumerate()
-        .map(|(i, n)| (node.field_name_for_child(i as u32), n))
-        .collect()
 }
 
 fn is_type_specifier(kind: &str) -> bool {
@@ -245,7 +239,7 @@ impl Reader<'_> {
             let target = self.type_expr(ty).filter(|t| !is_named(t, &name));
             return vec![(name, target, None)];
         }
-        let declarators: Vec<Node> = fields(node)
+        let declarators: Vec<Node> = children_with_fields(node)
             .into_iter()
             .filter(|(f, _)| *f == Some("declarator"))
             .map(|(_, n)| n)
@@ -525,10 +519,9 @@ impl Reader<'_> {
                 _ => {
                     if let Some(ty) = self.type_expr(part) {
                         t.supertypes.push(Supertype {
-                            ty,
-                            relation: Relation::Extends,
                             access: Some(access.take().unwrap_or(default_access)),
                             is_virtual,
+                            ..Supertype::new(ty, Relation::Extends)
                         });
                         is_virtual = false;
                     }
@@ -682,7 +675,7 @@ impl Reader<'_> {
     /// (`int a = 1, b;`, `void f() = 0;`).
     fn declarators<'t>(&self, node: Node<'t>) -> Vec<(Declarator<'t>, Option<Node<'t>>)> {
         let mut out: Vec<(Declarator<'t>, Option<Node<'t>>)> = Vec::new();
-        for (field, child) in fields(node) {
+        for (field, child) in children_with_fields(node) {
             match field {
                 Some("declarator") => out.push((self.declarator(child), None)),
                 Some("default_value") => {
@@ -733,7 +726,9 @@ impl Reader<'_> {
                     d.function.get_or_insert(node);
                     inner
                 }
-                "parenthesized_declarator" | "attributed_declarator" => first(),
+                "parenthesized_declarator"
+                | "abstract_parenthesized_declarator"
+                | "attributed_declarator" => first(),
                 "init_declarator" => {
                     d.value = node.child_by_field_name("value");
                     inner
@@ -836,18 +831,16 @@ impl Reader<'_> {
         })
     }
 
-    /// The type of a variable (or typedef) declared by `d` with the declaration's type `base`.
+    /// The type of a variable, parameter or typedef declared by `d` with the declaration's type
+    /// `base`.
     fn variable_type(&self, base: TypeExpr, d: &Declarator) -> TypeExpr {
-        match d.function {
-            // `int (*f)(int)`: kept as text.
-            Some(function) if d.is_function_pointer => {
-                let params =
-                    function.child_by_field_name("parameters").map_or("()", |p| self.text(p));
-                let base = base.with_modifier(&d.modifier);
-                TypeExpr::builtin(format!("{base} (*){}", squeeze(params)))
-            }
-            _ => base.with_modifier(&d.modifier),
-        }
+        let Some(function) = d.function else { return base.with_modifier(&d.modifier) };
+        // `int (*f)(int)` and `typedef void F(int)`: kept as text.
+        let params = function.child_by_field_name("parameters").map_or("()", |p| self.text(p));
+        let params = squeeze(params);
+        let base = base.with_modifier(&d.modifier);
+        let pointer = if d.is_function_pointer { " (*)" } else { "" };
+        TypeExpr::builtin(format!("{base}{pointer}{params}"))
     }
 
     /// The parameters of a parameter list; a nameless parameter keeps an empty name, and C's
@@ -876,7 +869,7 @@ impl Reader<'_> {
             }
             params.push(Param {
                 name: d.name.map_or(String::new(), |n| self.text(n).to_owned()),
-                ty: base.with_modifier(&d.modifier),
+                ty: self.variable_type(base, &d),
                 default: p.child_by_field_name("default_value").map(|v| squeeze(self.text(v))),
                 ..Default::default()
             });
@@ -897,27 +890,22 @@ impl Reader<'_> {
             }
             // `a::b::C<T>`. The arguments of a qualifying type (`Outer<A>::Inner`) are dropped.
             "qualified_identifier" => {
-                let mut path = match node.child_by_field_name("scope") {
+                let path = match node.child_by_field_name("scope") {
                     Some(scope) => self.namespace_path(scope),
                     None => Vec::new(),
                 };
                 let last = self.type_expr(node.child_by_field_name("name")?)?;
-                let TypeName::Named(name) = last.base else { return None };
-                path.extend(name);
-                TypeExpr { base: TypeName::Named(path), ..last }
+                return qualified(path, last);
             }
             "template_type" => {
-                let mut ty = self.type_expr(node.child_by_field_name("name")?)?;
-                if let Some(args) = node.child_by_field_name("arguments") {
-                    ty.arguments = named_children(args)
-                        .into_iter()
-                        .map(|a| {
-                            self.type_expr(a)
-                                .unwrap_or_else(|| TypeExpr::builtin(squeeze(self.text(a))))
-                        })
-                        .collect();
-                }
-                ty
+                let ty = self.type_expr(node.child_by_field_name("name")?)?;
+                generic(ty, node.child_by_field_name("arguments"), |a| {
+                    // A value (`std::array<int, 4>`) as written.
+                    Some(
+                        self.type_expr(a)
+                            .unwrap_or_else(|| TypeExpr::builtin(squeeze(self.text(a)))),
+                    )
+                })
             }
             // A type in a template argument or cast: `const Line*`.
             "type_descriptor" => {
