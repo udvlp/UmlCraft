@@ -218,6 +218,7 @@ fn sample_communication_diagram() {
     let Some(path) = astah_file("Sample.asta") else { return };
     let imported = umlcraft_asta::import(&path).unwrap();
     let model = &imported.model;
+    assert!(!imported.skipped.contains_key("UCollaborationDiagramImp"), "{:?}", imported.skipped);
     let [diagram] = diagrams(model, DiagramKind::Communication)[..] else { panic!("one") };
     let interaction = diagram.owner().unwrap();
     assert!(matches!(model.get(interaction).unwrap().kind(), ElementKind::Interaction));

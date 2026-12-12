@@ -167,6 +167,33 @@ impl<'g> Reader<'g> {
             .collect()
     }
 
+    /// The value of the first tagged value called `key`, if there is one.
+    fn tag(&self, id: ObjId, key: &str) -> Option<String> {
+        let mut tags = self.list(id, "taggedValue").into_iter();
+        tags.find(|&t| self.text(t, "tag") == key).map(|t| self.text(t, "value"))
+    }
+
+    /// Whether the tagged value `key` is `true`, as Astah marks kinds of elements.
+    fn is_tagged(&self, id: ObjId, key: &str) -> bool {
+        self.tag(id, key).is_some_and(|v| v == "true")
+    }
+
+    /// The name of the object a field refers to, such as a transition's `guard`; empty when
+    /// there is none.
+    fn name_at(&self, id: ObjId, field: &str) -> String {
+        self.obj(id, field).map(|o| self.name(o)).unwrap_or_default()
+    }
+
+    /// Text of a constraint as Astah shows it: its specification (`body`), else its name.
+    fn constraint_text(&self, c: ObjId) -> String {
+        Some(self.text(c, "body")).filter(|b| !b.is_empty()).unwrap_or_else(|| self.name(c))
+    }
+
+    /// Whether an attribute or association end cannot be changed (`changeable`).
+    fn is_read_only(&self, id: ObjId) -> bool {
+        matches!(self.text(id, "changeable").as_str(), "frozen" | "readOnly")
+    }
+
     /// A string-to-string map field such as a presentation's `styleMap`.
     fn style(&self, id: ObjId, key: &str) -> Option<String> {
         let map = self.obj(id, "styleMap")?;
@@ -350,6 +377,16 @@ fn is_default_node_name(name: &str) -> bool {
             | "ShallowHistoryPseudostate"
             | "DeepHistoryPseudostate"
     )
+}
+
+/// A flow's name without its guard: Astah names a flow after its whole label, such as
+/// `[in stock]` or `changed [lightness < 40]`. Without a guard the name is the user's, brackets
+/// and all.
+fn without_guard(name: &str, guard: &str) -> String {
+    if guard.is_empty() {
+        return name.trim().to_owned();
+    }
+    name.replacen(&format!("[{guard}]"), "", 1).trim().to_owned()
 }
 
 /// `systemBoundary` as `SystemBoundary`, to stand among Astah's class names.
@@ -553,7 +590,7 @@ impl Importer<'_> {
         r.list(object, "constraint")
             .into_iter()
             .filter(|&c| r.class(c) == "UConstraintImp" && !self.is_timing_constraint(c))
-            .map(|c| Some(r.text(c, "body")).filter(|b| !b.is_empty()).unwrap_or_else(|| r.name(c)))
+            .map(|c| r.constraint_text(c))
             .filter(|c| !c.is_empty())
             .collect()
     }
@@ -763,6 +800,7 @@ impl Importer<'_> {
                 }
                 "UDiagramImp"
                 | "USequenceDiagramImp"
+                | "UCollaborationDiagramImp"
                 | "UModelElementTableImp"
                 | "UMatrixDiagramImp"
                 | "UMindMapDiagramImp"
@@ -905,14 +943,14 @@ impl Importer<'_> {
                 .into_iter()
                 .filter_map(|end| {
                     let instance = *self.ids.get(&r.obj(end, "instance")?)?;
-                    let navigability = match self.tag(end, "object_navigable_type").as_str() {
-                        "navigable" => Navigability::Navigable,
-                        "non navigable" => Navigability::NonNavigable,
+                    let navigability = match r.tag(end, "object_navigable_type").as_deref() {
+                        Some("navigable") => Navigability::Navigable,
+                        Some("non navigable") => Navigability::NonNavigable,
                         _ => Navigability::Unspecified,
                     };
-                    let aggregation = match self.tag(end, "object_aggregation_kind").as_str() {
-                        "aggregate" => Aggregation::Shared,
-                        "composite" => Aggregation::Composite,
+                    let aggregation = match r.tag(end, "object_aggregation_kind").as_deref() {
+                        Some("aggregate") => Aggregation::Shared,
+                        Some("composite") => Aggregation::Composite,
                         _ => Aggregation::None,
                     };
                     Some(LinkEnd { instance, role: r.name(end), navigability, aggregation })
@@ -939,7 +977,7 @@ impl Importer<'_> {
     /// type that links to nothing in the model stays text.
     fn type_ref(&self, typed: ObjId) -> Option<TypeRef> {
         let ty = self.type_of(self.r.obj(typed, "type")?, 0)?;
-        let mut modifier = self.tag(typed, "jude.type_modifier");
+        let mut modifier = self.r.tag(typed, "jude.type_modifier").unwrap_or_default();
         // An unset range makes an attribute an array. Association ends made through Astah's API
         // carry one too, there meaning no multiplicity.
         if modifier.is_empty() && self.r.class(typed) != "UAssociationEndImp" {
@@ -1039,17 +1077,12 @@ impl Importer<'_> {
             None => None,
         };
         let argument = argument.filter(|a| *a != TypeRef::Text(String::new())).or_else(|| {
-            Some(self.tag(substitution, "actual_value"))
-                .filter(|v| !v.is_empty())
-                .map(TypeRef::Text)
+            self.r.tag(substitution, "actual_value").filter(|v| !v.is_empty()).map(TypeRef::Text)
         })?;
-        Some(with_modifier(argument, self.tag(substitution, "jude.type_modifier")))
-    }
-
-    /// The value of one of Astah's tagged values, or an empty string.
-    fn tag(&self, object: ObjId, key: &str) -> String {
-        let tags = self.r.tagged_values(object);
-        tags.into_iter().find(|(k, _)| k == key).map(|(_, v)| v).unwrap_or_default()
+        Some(with_modifier(
+            argument,
+            self.r.tag(substitution, "jude.type_modifier").unwrap_or_default(),
+        ))
     }
 
     /// Creates the template parameters of template classifiers, before the features that use
@@ -1064,7 +1097,7 @@ impl Importer<'_> {
                     self.skip(parameter);
                     continue;
                 };
-                let value_type = Some(self.tag(element, "jude.type")).filter(|t| !t.is_empty());
+                let value_type = self.r.tag(element, "jude.type").filter(|t| !t.is_empty());
                 let bounds = r
                     .list(element, "generalization")
                     .into_iter()
@@ -1128,10 +1161,7 @@ impl Importer<'_> {
                     default_value: self.r.text(object, "initialValue"),
                     is_static,
                     is_derived: false,
-                    is_read_only: matches!(
-                        self.r.text(object, "changeable").as_str(),
-                        "frozen" | "readOnly"
-                    ),
+                    is_read_only: self.r.is_read_only(object),
                 })
             };
             let literal = matches!(kind, ElementKind::EnumerationLiteral);
@@ -1338,7 +1368,7 @@ impl Importer<'_> {
                 default_value: r.text(end, "initialValue"),
                 is_static: false,
                 is_derived: false,
-                is_read_only: matches!(r.text(end, "changeable").as_str(), "frozen" | "readOnly"),
+                is_read_only: r.is_read_only(end),
             });
             let data = self.data(end, kind, &[]);
             self.create(class, data, Some(end));
@@ -1377,7 +1407,7 @@ impl Importer<'_> {
         result.constraints = r
             .list(end, "constraint")
             .into_iter()
-            .map(|c| Some(r.text(c, "body")).filter(|b| !b.is_empty()).unwrap_or_else(|| r.name(c)))
+            .map(|c| r.constraint_text(c))
             .filter(|c| !c.is_empty())
             .collect();
         result.navigability = match r.text(end, "navigableType").as_str() {
@@ -1390,7 +1420,7 @@ impl Importer<'_> {
             "aggregate" | "shared" => Aggregation::Shared,
             _ => Aggregation::None,
         };
-        result.is_read_only = matches!(r.text(end, "changeable").as_str(), "frozen" | "readOnly");
+        result.is_read_only = r.is_read_only(end);
         result.is_static = r.text(end, "targetScope") == "classifier";
         result.default_value = r.text(end, "initialValue");
         // A qualifier belongs to the end whose participant its box is drawn at.
@@ -1400,6 +1430,12 @@ impl Importer<'_> {
             .map(|q| Qualifier { name: r.name(q), type_ref: self.type_ref(q) })
             .collect();
         Some(result)
+    }
+
+    /// The elements a transition or flow runs from and to, once both exist.
+    pub(super) fn transition_ends(&self, transition: ObjId) -> Option<(Id, Id)> {
+        let end = |field| self.r.obj(transition, field).and_then(|v| self.ids.get(&v).copied());
+        end("source").zip(end("target"))
     }
 
     /// Creates an activity with its nodes, flows and partitions, and queues its diagram.
@@ -1460,9 +1496,7 @@ impl Importer<'_> {
                 .unwrap_or_default()
                 .join(", ");
             // Object node properties are tagged values of Astah's own.
-            let tag = |key: &str| {
-                r.tagged_values(vertex).into_iter().find(|(k, _)| k == key).map(|(_, v)| v)
-            };
+            let tag = |key: &str| r.tag(vertex, key);
             let props = ActivityNodeProps {
                 node,
                 type_ref,
@@ -1489,15 +1523,13 @@ impl Importer<'_> {
             }
         }
         for transition in r.list(graph, "transition") {
-            let end = |field| r.obj(transition, field).and_then(|v| self.ids.get(&v).copied());
-            let (Some(source), Some(target)) = (end("source"), end("target")) else {
+            let Some((source, target)) = self.transition_ends(transition) else {
                 self.skip(transition);
                 continue;
             };
-            let guard = r.obj(transition, "guard").map(|g| r.name(g)).unwrap_or_default();
+            let guard = r.name_at(transition, "guard");
             let mut data = self.data(transition, ElementKind::flow(source, target), &[]);
-            // Astah names a transition after its whole label, "trigger [guard] / effect".
-            data.name = data.name.replace(&format!("[{guard}]"), "").trim().to_owned();
+            data.name = without_guard(&data.name, &guard);
             if let ElementKind::ActivityEdge(p) = &mut data.kind {
                 p.guard = guard;
             }
@@ -1519,18 +1551,16 @@ impl Importer<'_> {
             self.vertices(id, top);
         }
         for transition in r.list(machine, "transition") {
-            let end = |field| r.obj(transition, field).and_then(|v| self.ids.get(&v).copied());
-            let (Some(source), Some(target)) = (end("source"), end("target")) else {
+            let Some((source, target)) = self.transition_ends(transition) else {
                 self.skip(transition);
                 continue;
             };
-            let named = |field| r.obj(transition, field).map(|o| r.name(o)).unwrap_or_default();
             let props = TransitionProps {
                 source,
                 target,
-                trigger: named("trigger"),
-                guard: named("guard"),
-                effect: named("effect"),
+                trigger: r.name_at(transition, "trigger"),
+                guard: r.name_at(transition, "guard"),
+                effect: r.name_at(transition, "effect"),
             };
             let mut data = self.data(transition, ElementKind::Transition(props.clone()), &[]);
             // Astah names a transition after its whole label.
@@ -1562,15 +1592,14 @@ impl Importer<'_> {
                 }
                 continue;
             }
-            let action = |field| r.obj(vertex, field).map(|a| r.name(a)).unwrap_or_default();
             let kind = match r.class(vertex) {
                 // A submachine state names its state machine (`submachine`), set once all
                 // machines exist.
                 "UCompositeStateImp" | "UStateImp" | "USimpleStateImp" | "USubmachineStateImp" => {
                     ElementKind::State(StateProps {
-                        entry: action("entry"),
-                        do_activity: action("doActivity"),
-                        exit: action("exit"),
+                        entry: r.name_at(vertex, "entry"),
+                        do_activity: r.name_at(vertex, "doActivity"),
+                        exit: r.name_at(vertex, "exit"),
                         submachine: None,
                     })
                 }
@@ -1611,11 +1640,10 @@ impl Importer<'_> {
                 self.references.push((id, machine));
             }
             for transition in r.list(vertex, "internalTransitions") {
-                let named = |field| r.obj(transition, field).map(|o| r.name(o)).unwrap_or_default();
                 let props = InternalTransitionProps {
-                    trigger: named("trigger"),
-                    guard: named("guard"),
-                    effect: named("effect"),
+                    trigger: r.name_at(transition, "trigger"),
+                    guard: r.name_at(transition, "guard"),
+                    effect: r.name_at(transition, "effect"),
                 };
                 let mut data =
                     self.data(transition, ElementKind::InternalTransition(props.clone()), &[]);
@@ -1652,8 +1680,7 @@ impl Importer<'_> {
 
     fn activity_node_kind(&self, vertex: ObjId) -> Option<ActivityNodeKind> {
         let r = self.r;
-        let tagged =
-            |key: &str| r.tagged_values(vertex).iter().any(|(k, v)| k == key && v == "true");
+        let tagged = |key: &str| r.is_tagged(vertex, key);
         Some(match r.class(vertex) {
             // Astah marks the kinds of actions by stereotypes of its own.
             "UActionStateImp" => {
@@ -1703,10 +1730,10 @@ impl Importer<'_> {
             ("USequenceDiagramImp", _) => DiagramKind::Sequence,
             ("UCollaborationDiagramImp", _) => DiagramKind::Communication,
             ("UTimingDiagramImp", _) => DiagramKind::Timing,
-            ("UActivityDiagramImp", _) if self.tag(object, dfd::DFD_TAG) == "true" => {
+            ("UActivityDiagramImp", _) if self.r.is_tagged(object, dfd::DFD_TAG) => {
                 DiagramKind::DataFlow
             }
-            ("UActivityDiagramImp", _) if self.tag(object, FLOWCHART_TAG) == "true" => {
+            ("UActivityDiagramImp", _) if self.r.is_tagged(object, FLOWCHART_TAG) => {
                 DiagramKind::Flowchart
             }
             ("UActivityDiagramImp", _) => DiagramKind::Activity,
@@ -1714,7 +1741,7 @@ impl Importer<'_> {
             ("UERDiagramImp", _) => DiagramKind::EntityRelationship,
             ("UModelElementTableImp", _) => DiagramKind::RequirementTable,
             ("UMatrixDiagramImp", _) => DiagramKind::CrudMatrix,
-            ("UMindMapDiagramImp", _) if self.tag(object, trace::TRACE_TAG) == "true" => {
+            ("UMindMapDiagramImp", _) if self.r.is_tagged(object, trace::TRACE_TAG) => {
                 DiagramKind::TraceabilityMap
             }
             ("UMindMapDiagramImp", _) => DiagramKind::MindMap,
@@ -1729,71 +1756,42 @@ impl Importer<'_> {
                 return;
             }
         };
-        let mut owner = owner;
-        if kind == DiagramKind::Communication {
-            match self.communication(owner, object) {
-                Some(interaction) => owner = interaction,
-                None => {
-                    self.skip(object);
-                    return;
-                }
-            }
-        }
-        if kind == DiagramKind::Sequence {
-            match self.interaction(owner, object) {
-                Some(interaction) => owner = interaction,
-                None => {
-                    self.skip(object);
-                    return;
-                }
-            }
-        }
-        if kind == DiagramKind::Timing {
-            match self.timing(owner, object) {
-                Some(interaction) => owner = interaction,
-                None => {
-                    self.skip(object);
-                    return;
-                }
-            }
-        }
+        // Diagrams of interactions belong to the interaction made for them.
+        let owner = match kind {
+            DiagramKind::Communication => self.communication(owner, object),
+            DiagramKind::Sequence => self.interaction(owner, object),
+            DiagramKind::Timing => self.timing(owner, object),
+            _ => Some(owner),
+        };
+        let Some(owner) = owner else {
+            self.skip(object);
+            return;
+        };
         let mut data = self.data(object, ElementKind::diagram(kind), &[]);
-        if let ElementKind::Diagram(props) = &mut data.kind
-            && kind == DiagramKind::Timing
-        {
-            props.timing = self.timing_props(object);
-        }
-        if let ElementKind::Diagram(props) = &mut data.kind
-            && kind == DiagramKind::EntityRelationship
-        {
-            self.er_diagram_props(object, props);
-        }
-        if let ElementKind::Diagram(props) = &mut data.kind
-            && kind == DiagramKind::DataFlow
-        {
-            props.dfd_notation = dfd::notation(&self.r.tagged_values(object));
-        }
-        if let ElementKind::Diagram(props) = &mut data.kind
-            && kind == DiagramKind::RequirementTable
-        {
-            props.requirement_table = self.requirement_table(object);
-        }
-        if let ElementKind::Diagram(props) = &mut data.kind
-            && kind == DiagramKind::TraceabilityMap
-        {
-            props.trace = self.traceability(object);
-        }
         if let ElementKind::Diagram(props) = &mut data.kind {
-            let off = |field| self.r.g.bool_field(object, field) == Some(false);
-            props.hide_message_numbers = kind == DiagramKind::Sequence && off("indexVisible");
-            props.hide_return_values = kind == DiagramKind::Sequence && off("ReturnValueVisible");
-            props.flat_message_numbers = kind == DiagramKind::Sequence
-                && self.r.g.bool_field(object, "flatIndex") == Some(true);
-            props.hide_frame = kind == DiagramKind::Sequence
-                && self.r.list(object, "presentation").into_iter().any(|p| {
-                    self.r.class(p) == "FramePresentation"
-                        && self.r.g.bool_field(p, "visibility") == Some(false)
-                });
+            let r = self.r;
+            match kind {
+                DiagramKind::Sequence => {
+                    let off = |field| r.g.bool_field(object, field) == Some(false);
+                    props.hide_message_numbers = off("indexVisible");
+                    props.hide_return_values = off("ReturnValueVisible");
+                    props.flat_message_numbers = r.g.bool_field(object, "flatIndex") == Some(true);
+                    props.hide_frame = r.list(object, "presentation").into_iter().any(|p| {
+                        r.class(p) == "FramePresentation"
+                            && r.g.bool_field(p, "visibility") == Some(false)
+                    });
+                }
+                DiagramKind::Timing => props.timing = self.timing_props(object),
+                DiagramKind::EntityRelationship => self.er_diagram_props(object, props),
+                DiagramKind::DataFlow => {
+                    props.dfd_notation = dfd::notation(&r.tagged_values(object))
+                }
+                DiagramKind::RequirementTable => {
+                    props.requirement_table = self.requirement_table(object);
+                }
+                DiagramKind::TraceabilityMap => props.trace = self.traceability(object),
+                _ => {}
+            }
         }
         let Some(diagram) = self.create(owner, data, Some(object)) else { return };
         // A table's rows are a cache of the requirements it lists, computed again on display.
@@ -2339,6 +2337,9 @@ mod tests {
         b.set(flows[2], "guard", Value::Object(guard));
         let label = b.string("[paid]");
         b.set(flows[2], "name", label);
+        // Brackets in the name of a flow without a guard are the user's.
+        let label = b.string("items[]");
+        b.set(flows[0], "name", label);
         let outgoing = b.list(&flows[2..]);
         b.set(decide, "outgoing", outgoing);
         let transitions = b.list(&flows);
@@ -2378,7 +2379,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(flows, [("", ""), ("", ""), ("", "paid")]);
+        assert_eq!(flows, [("items[]", ""), ("", ""), ("", "paid")]);
     }
 
     #[test]
@@ -2929,5 +2930,29 @@ mod tests {
         b.set(model, "name", Value::Object(name));
         let imported = import(&b.0).unwrap();
         assert_eq!(imported.model.element(imported.model.root()).unwrap().name(), "");
+    }
+
+    /// A communication diagram is owned like a sequence diagram: its interaction goes into the
+    /// package that owns it, not to the root.
+    #[test]
+    fn communication_diagrams_stay_in_their_package() {
+        let mut b = Builder::default();
+        let model = named(&mut b, "UModelImp", "Model");
+        let package = named(&mut b, "UPackageImp", "P");
+        b.own(model, &[package]);
+        let diagram = named(&mut b, "UCollaborationDiagramImp", "Talk");
+        let collaboration = b.instance("UCollaborationImp");
+        b.set(diagram, "collaboration", Value::Object(collaboration));
+        b.own(package, &[diagram]);
+
+        let imported = import(&b.0).unwrap();
+        let m = &imported.model;
+        m.check().unwrap();
+        assert!(imported.skipped.is_empty(), "{:?}", imported.skipped);
+        let diagram = m.elements().find(|e| e.kind().as_diagram().is_some()).unwrap();
+        assert_eq!(diagram.kind().as_diagram(), Some(DiagramKind::Communication));
+        let interaction = diagram.owner().unwrap();
+        let package = m.children(m.root())[0];
+        assert_eq!(m.get(interaction).unwrap().owner(), Some(package));
     }
 }

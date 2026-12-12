@@ -15,16 +15,7 @@ const NOISE: &[&str] = &["ex_changed", "version", "uid", "changeId", "id", "last
 /// The differences between `a` and `b`, one line each.
 pub fn diff(a: &Graph, b: &Graph) -> Vec<String> {
     let mut diff = Diff { a, b, pairs: HashMap::new(), out: Vec::new() };
-    let roots = |g: &Graph| -> Vec<Value> {
-        g.roots
-            .iter()
-            .filter_map(|c| match c {
-                Content::Value(v) => Some(v.clone()),
-                _ => None,
-            })
-            .collect()
-    };
-    diff.list("", &roots(a), &roots(b));
+    diff.list("", &values(&a.roots), &values(&b.roots));
     diff.out
 }
 
@@ -98,12 +89,8 @@ impl Diff<'_> {
             return;
         }
         self.pairs.insert(*x, *y);
+        // Two strings were compared above.
         match (self.a.object(*x), self.b.object(*y)) {
-            (Object::String(s), Object::String(t)) => {
-                if s != t {
-                    self.report(path, a, b);
-                }
-            }
             (Object::Enum { constant: s, .. }, Object::Enum { constant: t, .. }) => {
                 if s != t {
                     self.report(path, a, b);

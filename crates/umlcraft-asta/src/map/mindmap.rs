@@ -6,7 +6,7 @@
 
 use umlcraft_notation::mindmap::{CENTRAL_FILL, FLOATING_FILL};
 
-use super::diagrams::NodeData;
+use super::diagrams::{NodeData, margin_shift};
 use super::*;
 
 /// A topic read from Astah, before it is placed.
@@ -58,23 +58,12 @@ impl Importer<'_> {
         let other_rects = others
             .iter()
             .filter_map(|(p, n)| n.as_ref().map(|n| n.bounds).or_else(|| self.rect(*p)));
-        let min = topic_rects
-            .chain(other_rects)
-            .fold((f32::MAX, f32::MAX), |(x, y), b| (x.min(b.x), y.min(b.y)));
-        let shift = Point::new((MARGIN - min.0).max(0.0), (MARGIN - min.1).max(0.0));
+        let shift = margin_shift(topic_rects.chain(other_rects));
 
         let mut presentation_of: HashMap<ObjId, Id> = HashMap::new();
         for (source, node) in others {
             let presentation = match node {
-                Some(node) => Presentation {
-                    id: Id::generate(),
-                    element: node.element,
-                    shape: Shape::Node {
-                        bounds: node.bounds.translate(shift.x, shift.y),
-                        regions: node.regions,
-                    },
-                    style: node.style,
-                },
+                Some(node) => node.into_presentation(shift),
                 None => {
                     let Some(presentation) = self.free_shape(source, shift) else { continue };
                     presentation

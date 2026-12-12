@@ -338,6 +338,12 @@ impl Graph {
         ObjId(self.objects.len() - 1)
     }
 
+    /// `class` and its superclasses, from `class` up. A stream that was read has no cycle in
+    /// them (see `set_super_class`).
+    pub fn hierarchy(&self, class: ClassId) -> Vec<ClassId> {
+        std::iter::successors(Some(class), |&c| self.class(c).super_class).collect()
+    }
+
     /// The first class description called `name`.
     pub fn class_named(&self, name: &str) -> Option<ClassId> {
         self.classes.iter().position(|c| *c.name == *name).map(ClassId)
@@ -593,17 +599,13 @@ impl<'a> Reader<'a> {
     fn content(&mut self) -> Result<Content> {
         self.charge_for::<Content>(1)?;
         match self.peek()? {
-            TC_BLOCKDATA => {
+            code @ (TC_BLOCKDATA | TC_BLOCKDATALONG) => {
                 self.pos += 1;
-                let len = self.u8()? as usize;
-                let bytes = self.take(len)?;
-                self.charge(len)?;
-                Ok(Content::Block(bytes.to_vec()))
-            }
-            TC_BLOCKDATALONG => {
-                self.pos += 1;
-                let len = self.i32()?;
-                let len = usize::try_from(len).map_err(|_| StreamError::Eof(self.pos))?;
+                let len = if code == TC_BLOCKDATA {
+                    self.u8()? as usize
+                } else {
+                    usize::try_from(self.i32()?).map_err(|_| StreamError::Eof(self.pos))?
+                };
                 let bytes = self.take(len)?;
                 self.charge(len)?;
                 Ok(Content::Block(bytes.to_vec()))
@@ -627,14 +629,19 @@ impl<'a> Reader<'a> {
         Ok(items)
     }
 
-    fn value(&mut self) -> Result<Value> {
+    /// Runs `read` one level deeper, refusing a stream nested deeper than [`MAX_DEPTH`].
+    fn nested<T>(&mut self, read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             return Err(StreamError::TooDeep);
         }
-        let result = self.value_inner();
+        let result = read(self);
         self.depth -= 1;
         result
+    }
+
+    fn value(&mut self) -> Result<Value> {
+        self.nested(Self::value_inner)
     }
 
     fn value_inner(&mut self) -> Result<Value> {
@@ -708,12 +715,7 @@ impl<'a> Reader<'a> {
         let at = self.pos;
         let class = self.class_desc()?.ok_or(StreamError::BadTypeCode { code: TC_NULL, at })?;
         let id = self.new_object(Object::Instance { class, data: Vec::new() })?;
-        let mut hierarchy = Vec::new();
-        let mut current = Some(class);
-        while let Some(c) = current {
-            hierarchy.push(c);
-            current = self.graph.class(c).super_class;
-        }
+        let hierarchy = self.graph.hierarchy(class);
         self.charge_for::<ClassData>(hierarchy.len())?;
         let mut data = Vec::with_capacity(hierarchy.len());
         for &c in hierarchy.iter().rev() {
@@ -748,13 +750,7 @@ impl<'a> Reader<'a> {
     /// A class description, a reference to one, or `null`. Nested descriptions (superclasses)
     /// count toward [`MAX_DEPTH`] like nested values.
     fn class_desc(&mut self) -> Result<Option<ClassId>> {
-        self.depth += 1;
-        if self.depth > MAX_DEPTH {
-            return Err(StreamError::TooDeep);
-        }
-        let result = self.class_desc_inner();
-        self.depth -= 1;
-        result
+        self.nested(Self::class_desc_inner)
     }
 
     /// Sets the superclass of `id`, rejecting a chain that leads back to `id` or is longer than
@@ -834,23 +830,21 @@ impl<'a> Reader<'a> {
 
 /// Java's "modified UTF-8": NUL as two bytes and supplementary characters as surrogate pairs.
 fn decode_modified_utf8(bytes: &[u8]) -> String {
-    let mut units = Vec::with_capacity(bytes.len());
     let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i] as u16;
-        let cont = |k: usize| bytes.get(i + k).map_or(0, |&c| (c & 0x3F) as u16);
-        if b < 0x80 {
-            units.push(b);
-            i += 1;
+    let units = std::iter::from_fn(|| {
+        let b = u16::from(*bytes.get(i)?);
+        let cont = |k: usize| bytes.get(i + k).map_or(0, |&c| u16::from(c & 0x3F));
+        let (unit, len) = if b < 0x80 {
+            (b, 1)
         } else if b & 0xE0 == 0xC0 {
-            units.push(((b & 0x1F) << 6) | cont(1));
-            i += 2;
+            (((b & 0x1F) << 6) | cont(1), 2)
         } else {
-            units.push(((b & 0x0F) << 12) | (cont(1) << 6) | cont(2));
-            i += 3;
-        }
-    }
-    String::from_utf16_lossy(&units)
+            (((b & 0x0F) << 12) | (cont(1) << 6) | cont(2), 3)
+        };
+        i += len;
+        Some(unit)
+    });
+    char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)).collect()
 }
 
 #[cfg(test)]
@@ -865,6 +859,9 @@ mod tests {
         // U+1F600 as a surrogate pair, each half encoded on its own.
         let smiley = [0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80];
         assert_eq!(decode_modified_utf8(&smiley), "😀");
+        // A lone half stands for a character that is not there; a cut sequence reads as zeros.
+        assert_eq!(decode_modified_utf8(&smiley[..3]), "\u{FFFD}");
+        assert_eq!(decode_modified_utf8(&[b'a', 0xC3]), "a\u{C0}");
     }
 
     /// `new java.util.ArrayList<>(List.of("a"))` as written by `ObjectOutputStream`.

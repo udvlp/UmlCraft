@@ -89,17 +89,16 @@ impl Importer<'_> {
             }
         }
         for transition in r.list(graph, "transition") {
-            let end = |field| r.obj(transition, field).and_then(|v| self.ids.get(&v).copied());
-            let (Some(source), Some(target)) = (end("source"), end("target")) else {
+            let Some((source, target)) = self.transition_ends(transition) else {
                 self.skip(transition);
                 continue;
             };
-            let both_ways = self.tag(transition, "jude.dfd.arrow.type") == "botharrow";
+            let arrow = self.r.tag(transition, "jude.dfd.arrow.type");
+            let both_ways = arrow.as_deref() == Some("botharrow");
             let kind = ElementKind::DataFlow(DataFlowProps { source, target, both_ways });
             let mut data = self.data(transition, kind, &[]);
             // The data is the guard; Astah names the transition after it, in brackets.
-            data.name =
-                r.obj(transition, "guard").map(|g| r.name(g)).unwrap_or_default().trim().to_owned();
+            data.name = r.name_at(transition, "guard").trim().to_owned();
             self.create(owner, data, Some(transition));
         }
         if let Some(diagram) = r.obj(graph, "diagram") {

@@ -151,12 +151,7 @@ impl Writer<'_> {
                 self.class_desc(Some(*class))?;
                 let handle = self.handle();
                 self.objects.insert(id, handle);
-                let mut hierarchy = Vec::new();
-                let mut current = Some(*class);
-                while let Some(c) = current {
-                    hierarchy.push(c);
-                    current = graph.class(c).super_class;
-                }
+                let hierarchy = graph.hierarchy(*class);
                 if hierarchy.len() != data.len() {
                     return Err(StreamError::Unwritable("class data that does not fit the class"));
                 }

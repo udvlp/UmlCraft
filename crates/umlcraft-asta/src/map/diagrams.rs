@@ -165,25 +165,23 @@ impl Importer<'_> {
                 placed.push((p, Some(node)));
             }
         }
-        let min = placed
-            .iter()
-            .filter_map(|(p, n)| n.as_ref().map(|n| n.bounds).or_else(|| self.rect(*p)))
-            .fold((f32::MAX, f32::MAX), |(x, y), b| (x.min(b.x), y.min(b.y)));
-        let shift = Point::new((MARGIN - min.0).max(0.0), (MARGIN - min.1).max(0.0));
+        let shift = margin_shift(
+            placed
+                .iter()
+                .filter_map(|(p, n)| n.as_ref().map(|n| n.bounds).or_else(|| self.rect(*p))),
+        );
 
         let mut presentation_of = HashMap::new();
         // Containers go behind the rest in Astah's order, so a state stays in front of the
         // composite state around it.
         let mut containers = 0;
         for (source, node) in placed {
-            let Some(mut node) = node else {
+            let Some(node) = node else {
                 if let Some(presentation) = self.free_shape(source, shift) {
                     self.insert(diagram, presentation, None);
                 }
                 continue;
             };
-            node.bounds.x += shift.x;
-            node.bounds.y += shift.y;
             // Containers, fragments and structured classes go to the back, as when they are
             // drawn in UmlCraft.
             let container = node.element.and_then(|e| self.model.get(e)).is_some_and(|e| {
@@ -191,12 +189,7 @@ impl Importer<'_> {
                     || matches!(e.kind(), ElementKind::CombinedFragment(_))
                     || kind == DiagramKind::CompositeStructure && composite::is_structured(e.kind())
             });
-            let presentation = Presentation {
-                id: Id::generate(),
-                element: node.element,
-                shape: Shape::Node { bounds: node.bounds, regions: node.regions },
-                style: node.style,
-            };
+            let presentation = node.into_presentation(shift);
             if let Some(id) = self.insert(diagram, presentation, container.then_some(containers)) {
                 presentation_of.insert(source, id);
                 if container {
@@ -788,6 +781,28 @@ pub(super) struct NodeData {
     pub(super) bounds: Rect,
     pub(super) style: Style,
     pub(super) regions: Option<Regions>,
+}
+
+impl NodeData {
+    /// The node's presentation, moved by `shift`.
+    pub(super) fn into_presentation(self, shift: Point) -> Presentation {
+        Presentation {
+            id: Id::generate(),
+            element: self.element,
+            shape: Shape::Node {
+                bounds: self.bounds.translate(shift.x, shift.y),
+                regions: self.regions,
+            },
+            style: self.style,
+        }
+    }
+}
+
+/// How far to move a diagram's content so that it starts at [`MARGIN`] from the top and left;
+/// content further in stays where it is.
+pub(super) fn margin_shift(rects: impl IntoIterator<Item = Rect>) -> Point {
+    let (x, y) = rects.into_iter().fold((f32::MAX, f32::MAX), |(x, y), b| (x.min(b.x), y.min(b.y)));
+    Point::new((MARGIN - x).max(0.0), (MARGIN - y).max(0.0))
 }
 
 /// The elements an edge of this relationship runs from and to, as UmlCraft draws it.

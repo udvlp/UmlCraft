@@ -83,9 +83,9 @@ impl Importer<'_> {
         data
     }
 
-    /// The constraints of `object` as `er_data` sees them, for the callers to read.
-    fn er_constraints(&self, object: ObjId) -> Vec<String> {
-        self.constraints(object)
+    /// Whether `object` is one of Astah's SQL domains.
+    fn is_domain(&self, object: ObjId) -> bool {
+        self.r.tag(object, "jude.type").as_deref() == Some("er_Domain")
     }
 
     /// Creates the schemas, packages, entities and diagrams the ER model `object` owns, as
@@ -127,13 +127,13 @@ impl Importer<'_> {
     }
 
     fn er_entity(&mut self, owner: Id, object: ObjId) {
-        let checks = self.er_constraints(object);
+        let checks = self.constraints(object);
         let checks = checks.iter().filter_map(|c| match er_constraint(c) {
             Some(ErConstraint::Check(check)) => Some(check.to_owned()),
             _ => None,
         });
         let props = ErEntityProps {
-            physical_name: self.tag(object, "alias3"),
+            physical_name: self.r.tag(object, "alias3").unwrap_or_default(),
             checks: checks.collect(),
             ..Default::default()
         };
@@ -156,23 +156,23 @@ impl Importer<'_> {
 
     /// The name SQL knows an Astah ER element by: its physical name, else its logical one.
     fn er_sql_name(&self, object: ObjId) -> String {
-        let physical = self.tag(object, "alias3");
-        if physical.is_empty() { self.r.name(object) } else { physical }
+        let physical = self.r.tag(object, "alias3").filter(|p| !p.is_empty());
+        physical.unwrap_or_else(|| self.r.name(object))
     }
 
     /// A domain, named as SQL knows it so that the columns of that type find it.
     fn er_domain(&mut self, owner: Id, object: ObjId) {
-        if self.tag(object, "jude.type") != "er_Domain" {
+        if !self.is_domain(object) {
             self.skip(object);
             return;
         }
         let mut props = ErDomainProps {
-            datatype: self.tag(object, "jude.domain.datatype"),
-            length_precision: self.tag(object, "jude.domain.modifier"),
-            default_value: self.tag(object, "jude.domain.default"),
+            datatype: self.r.tag(object, "jude.domain.datatype").unwrap_or_default(),
+            length_precision: self.r.tag(object, "jude.domain.modifier").unwrap_or_default(),
+            default_value: self.r.tag(object, "jude.domain.default").unwrap_or_default(),
             ..Default::default()
         };
-        for body in self.er_constraints(object) {
+        for body in self.constraints(object) {
             match er_constraint(&body) {
                 Some(ErConstraint::NotNull) => props.not_null = true,
                 Some(ErConstraint::Check(check)) => props.check = check.to_owned(),
@@ -211,22 +211,24 @@ impl Importer<'_> {
     fn er_attribute(&mut self, entity: Id, object: ObjId) {
         let r = self.r;
         let mut props = ErAttributeProps {
-            physical_name: self.tag(object, "alias3"),
-            length_precision: self.tag(object, "jude.modifier"),
+            physical_name: self.r.tag(object, "alias3").unwrap_or_default(),
+            length_precision: self.r.tag(object, "jude.modifier").unwrap_or_default(),
             ..Default::default()
         };
         if let Some(ty) = r.obj(object, "type") {
-            if self.tag(ty, "jude.type") == "er_Domain" {
+            if self.is_domain(ty) {
                 props.datatype = self.er_sql_name(ty);
                 // Astah copies the domain's length into its columns; the domain has it.
-                if props.length_precision == self.tag(ty, "jude.domain.modifier") {
+                if props.length_precision
+                    == self.r.tag(ty, "jude.domain.modifier").unwrap_or_default()
+                {
                     props.length_precision.clear();
                 }
             } else {
                 props.datatype = r.name(ty);
             }
         }
-        for body in self.er_constraints(object) {
+        for body in self.constraints(object) {
             match er_constraint(&body) {
                 Some(ErConstraint::PrimaryKey) => props.key = Some(ErKey::Primary),
                 Some(ErConstraint::NotNull) => props.not_null = true,

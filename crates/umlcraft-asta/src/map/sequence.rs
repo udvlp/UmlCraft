@@ -1,5 +1,6 @@
 //! Sequence diagrams: interactions, their messages and fragments, and how they are drawn.
 
+use super::diagrams::margin_shift;
 use super::*;
 
 impl Importer<'_> {
@@ -283,12 +284,8 @@ impl Importer<'_> {
             !matches!(class(*p), "LabelPresentation" | "MessagePresentation")
                 && r.obj(*p, "allPoints").is_none()
         };
-        let min = sources
-            .iter()
-            .filter(|p| is_node(p))
-            .filter_map(|&p| self.rect(p))
-            .fold((f32::MAX, f32::MAX), |(x, y), b| (x.min(b.x), y.min(b.y)));
-        let shift = Point::new((MARGIN - min.0).max(0.0), (MARGIN - min.1).max(0.0));
+        let shift =
+            margin_shift(sources.iter().filter(|p| is_node(p)).filter_map(|&p| self.rect(p)));
         let rect = |this: &Self, p: ObjId| this.rect(p).map(|b| b.translate(shift.x, shift.y));
         let element =
             |this: &Self, p: ObjId| r.obj(p, "model").and_then(|m| this.ids.get(&m)).copied();
@@ -310,9 +307,7 @@ impl Importer<'_> {
         for &p in &sources {
             if class(p) == "NotePresentation" {
                 if let Some((_, node)) = self.node(diagram, DiagramKind::Sequence, p) {
-                    let bounds = node.bounds.translate(shift.x, shift.y);
-                    let mut presentation = Presentation::node(node.element, bounds);
-                    presentation.style = node.style;
+                    let presentation = node.into_presentation(shift);
                     if let Some(id) = self.insert(diagram, presentation, None) {
                         presentation_of.insert(p, id);
                     }

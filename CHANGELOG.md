@@ -96,6 +96,10 @@ today.
 - **CRUD matrices**: typing or clearing a cell sets exactly the letters typed, also where an
   imported project holds several accesses for one function and data. Before, letters of the
   others stayed in the cell.
+- **`.asta` import**: a communication diagram in a package stays in that package. Before, it
+  was moved to the top of the project.
+- **`.asta` import**: a flow without a guard keeps brackets in its name, as in `items[]`.
+  Before, they were dropped.
 
 ## 0.28.3 – 2026-12-09
 

@@ -25,7 +25,7 @@ impl Importer<'_> {
     /// Whether the Astah constraint `c` is a state or a tick of a timing diagram rather than a
     /// constraint to show.
     pub(super) fn is_timing_constraint(&self, c: ObjId) -> bool {
-        self.tag(c, STATE_TAG) == "true" || self.tag(c, TICK_TAG) == "true"
+        self.r.is_tagged(c, STATE_TAG) || self.r.is_tagged(c, TICK_TAG)
     }
 
     /// The interaction behind the timing diagram `diagram`.
@@ -40,15 +40,10 @@ impl Importer<'_> {
             .r
             .list(interaction, "constraint")
             .into_iter()
-            .filter(|&c| self.tag(c, TICK_TAG) == "true")
+            .filter(|&c| self.r.is_tagged(c, TICK_TAG))
             .collect();
         ticks.truncate(MAX_TICKS);
         ticks
-    }
-
-    /// Text of a constraint: its body, else its name.
-    fn constraint_text(&self, c: ObjId) -> String {
-        Some(self.r.text(c, "body")).filter(|b| !b.is_empty()).unwrap_or_else(|| self.r.name(c))
     }
 
     /// The tick a state line hangs on, by its `TimeUnitPresentation`.
@@ -75,10 +70,10 @@ impl Importer<'_> {
         let states: Vec<ObjId> = r
             .list(role, "constraint")
             .into_iter()
-            .filter(|&c| self.tag(c, STATE_TAG) == "true")
+            .filter(|&c| self.r.is_tagged(c, STATE_TAG))
             .collect();
         let mut timing = LifelineTiming {
-            states: states.iter().map(|&s| self.constraint_text(s)).collect(),
+            states: states.iter().map(|&s| self.r.constraint_text(s)).collect(),
             changes: Vec::new(),
         };
         let invariants = r.list(role, "coveredBy");
@@ -97,7 +92,7 @@ impl Importer<'_> {
             else {
                 continue;
             };
-            let continuous = self.tag(invariant, CONTINUOUS_TAG) == "true";
+            let continuous = self.r.is_tagged(invariant, CONTINUOUS_TAG);
             timing.changes.push(StateChange { tick, state, continuous });
         }
         timing.normalize();
@@ -216,7 +211,7 @@ impl Importer<'_> {
                     (_, None) if i + 1 == xs.len() => last,
                     _ => UNIT_WIDTH,
                 };
-                Tick { label: self.constraint_text(t), width }
+                Tick { label: self.r.constraint_text(t), width }
             })
             .collect();
         TimingProps {
@@ -308,12 +303,7 @@ impl Importer<'_> {
                     let Some((p, node)) = self.node(diagram, DiagramKind::Timing, p) else {
                         continue;
                     };
-                    let presentation = Presentation {
-                        id: Id::generate(),
-                        element: node.element,
-                        shape: Shape::Node { bounds: node.bounds, regions: node.regions },
-                        style: node.style,
-                    };
+                    let presentation = node.into_presentation(Point::default());
                     if let Some(id) = self.insert(diagram, presentation, None) {
                         presentation_of.insert(p, id);
                     }
