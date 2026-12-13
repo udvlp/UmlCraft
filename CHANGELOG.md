@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.29.1 – 2026-12-13
 
 - **MCP**: `create_element` and `update_element` take `attribute_compartment` and
   `operation_compartment` for classes, interfaces, enumerations and data types: false leaves
