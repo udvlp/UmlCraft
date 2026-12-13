@@ -456,7 +456,15 @@ fn exports_replace_files_only_when_asked() {
     assert_eq!(std::fs::read_to_string(&svg).unwrap(), "mine");
     let export = json!({ "diagram": d, "path": svg, "overwrite": true });
     assert!(!call(&mut host, &access, "export_image", &export).is_error);
-    assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
+    // In fine units, as the app exports, at the size in pixels of the plain image.
+    let written = std::fs::read_to_string(&svg).unwrap();
+    let diagram = host.active_diagram().unwrap();
+    let (doc, measure) = host.parts();
+    let scene = scene::build(doc.model(), diagram, &Preview::default(), measure);
+    assert_eq!(written, svg::render_scaled(&scene, measure, svg::FINE_UNITS));
+    let size =
+        |svg: &str| svg.split("viewBox").next().unwrap().rsplit("<svg").next().map(str::to_owned);
+    assert_eq!(size(&written), size(&svg::render(&scene, measure)));
 
     let er = json!({ "kind": "entity_relationship", "name": "Shop" });
     let er = run(&mut host, "create_diagram", er);

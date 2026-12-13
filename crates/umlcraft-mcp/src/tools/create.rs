@@ -110,6 +110,7 @@ pub(super) fn create_element(host: &mut dyn Host, args: &Value) -> Outcome {
     let slots = uml::slots(args)?;
     let mut trial = tool.element_kind();
     let empty_slots = uml::empty_slots(&trial, args)?;
+    let compartments = uml::Compartments::parse(&trial, args)?;
     uml::set_flags(&mut trial, None, is_abstract)?;
     if let Some(classifier) = classifier {
         uml::set_classifier(&mut trial, classifier)?;
@@ -155,6 +156,9 @@ pub(super) fn create_element(host: &mut dyn Host, args: &Value) -> Outcome {
         }
         if let Some(shown) = empty_slots {
             tx.update_presentation(diagram, node, |p| p.style.hide_empty_slots = !shown)?;
+        }
+        if compartments.any() {
+            tx.update_presentation(diagram, node, |p| compartments.apply(&mut p.style))?;
         }
         if place_pin {
             activity::place_pin(tx, diagram, node, measure)?;

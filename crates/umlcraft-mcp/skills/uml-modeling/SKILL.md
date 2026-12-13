@@ -69,7 +69,8 @@ you draw.
    allow; read its message and pick another relationship rather than retrying.
 5. `update_element` for what comes later: association ends, abstract or static members,
    stereotypes, the guard of a flow or transition, a transition's `trigger [guard] / effect`
-   (as `text`), documentation.
+   (as `text`), documentation. `attribute_compartment` and `operation_compartment` false
+   leave a class box's compartments out, where a convention draws no empty ones.
 6. `arrange_diagram` (every kind but sequence diagrams), then `render_diagram` and look at the
    picture. Fix what reads badly: a crossing that `arrange_diagram` with `direction` `right`
    avoids, a box that belongs into a package, a missing multiplicity. On a diagram the user

@@ -69,6 +69,47 @@ pub fn empty_slots(kind: &ElementKind, args: &Value) -> Result<Option<bool>, Str
     Ok(shown)
 }
 
+/// Which compartments a class box draws (`attribute_compartment` and `operation_compartment`
+/// in `args`), checked against the element's `kind`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Compartments {
+    pub attributes: Option<bool>,
+    pub operations: Option<bool>,
+}
+
+impl Compartments {
+    pub fn parse(kind: &ElementKind, args: &Value) -> Result<Self, String> {
+        let attributes = crate::tools::bool_arg(args, "attribute_compartment")?;
+        let operations = crate::tools::bool_arg(args, "operation_compartment")?;
+        let boxed = matches!(
+            kind,
+            ElementKind::Class(_)
+                | ElementKind::Interface(_)
+                | ElementKind::Enumeration(_)
+                | ElementKind::DataType(_)
+        );
+        let given = [("attribute_compartment", attributes), ("operation_compartment", operations)];
+        if let Some((key, _)) = given.into_iter().find(|(_, v)| v.is_some()).filter(|_| !boxed) {
+            return Err(format!("a {} has no `{key}`", kind.type_name()));
+        }
+        Ok(Self { attributes, operations })
+    }
+
+    /// Writes the flags given into the style of a presentation.
+    pub fn apply(self, style: &mut umlcraft_model::Style) {
+        if let Some(shown) = self.attributes {
+            style.hide_attributes = !shown;
+        }
+        if let Some(shown) = self.operations {
+            style.hide_operations = !shown;
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.attributes.is_some() || self.operations.is_some()
+    }
+}
+
 /// Sets the ends of an association or link from `source_end` and `target_end` in `args`:
 /// `role` (as the line shows it, `- items {ordered}`), `multiplicity`, `navigability` and
 /// `aggregation` (a diamond at that end, the whole).

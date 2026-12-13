@@ -74,6 +74,47 @@ fn a_class_diagram_is_built_step_by_step() {
 }
 
 #[test]
+fn class_boxes_leave_out_compartments_on_request() {
+    let mut host = Headless::new();
+    let d = id(&run(&mut host, "get_document", json!({}))["diagrams"][0]["id"]);
+    let args = json!({ "diagram": d, "tool": "class", "name": "Kunde",
+                       "attribute_compartment": false, "operation_compartment": false });
+    let kunde = run(&mut host, "create_element", args);
+    let separators = |host: &mut Headless| -> usize {
+        let scene = drawn(host, &d);
+        let element = kunde["element"].as_str().unwrap();
+        let node = scene.nodes.iter().find(|n| n.element.is_some_and(|e| e.to_string() == element));
+        match node.map(|n| &n.figure) {
+            Some(scene::Figure::Classifier { separators, .. }) => separators.len(),
+            _ => panic!("no class box"),
+        }
+    };
+    assert_eq!(separators(&mut host), 0);
+    run(&mut host, "add_member", json!({ "owner": kunde["element"], "text": "- name : String" }));
+    run(
+        &mut host,
+        "update_element",
+        json!({ "id": kunde["element"], "attribute_compartment": true }),
+    );
+    assert_eq!(separators(&mut host), 1);
+    run(
+        &mut host,
+        "update_element",
+        json!({ "id": kunde["element"], "operation_compartment": true }),
+    );
+    assert_eq!(separators(&mut host), 2);
+    // Only class-like boxes have compartments.
+    let package = run(&mut host, "create_element", json!({ "diagram": d, "tool": "package" }));
+    refusal(
+        &mut host,
+        "update_element",
+        json!({ "id": package["element"], "operation_compartment": false }),
+    );
+    let wrong = json!({ "diagram": d, "tool": "object", "attribute_compartment": false });
+    refusal(&mut host, "create_element", wrong);
+}
+
+#[test]
 fn objects_leave_out_slots_without_a_value_on_request() {
     let mut host = Headless::new();
     let d = id(&run(&mut host, "get_document", json!({}))["diagrams"][0]["id"]);

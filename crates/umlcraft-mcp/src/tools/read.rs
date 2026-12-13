@@ -411,10 +411,12 @@ pub(crate) fn png(svg: &str, scale: f32) -> Result<Vec<u8>, String> {
     pixmap.encode_png().map_err(|e| e.to_string())
 }
 
+/// A diagram as SVG, as the app exports it: in fine units, which keep the letters evenly spaced
+/// in programs such as Word. The image's size in pixels is that of [`svg::render`].
 pub(super) fn diagram_svg(host: &mut dyn Host, diagram: Id) -> String {
     let (doc, measure) = host.parts();
     let scene = scene::build(doc.model(), diagram, &Preview::default(), measure);
-    svg::render(&scene, measure)
+    svg::render_scaled(&scene, measure, svg::FINE_UNITS)
 }
 
 /// A structogram as SVG, as the app shows and exports it.

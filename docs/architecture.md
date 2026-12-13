@@ -1876,7 +1876,9 @@ app keeps the user's project and the headless server keeps running.
 
 `render_diagram` and `export_image` rasterize at most 40 million pixels (`MAX_PIXELS`); a
 larger drawing, say one node moved far away, comes out at a smaller scale instead of
-allocating gigabytes.
+allocating gigabytes. Diagram SVGs are written in fine units (`svg::render_scaled` with
+`FINE_UNITS`), as the app exports them; the image's size in pixels stays that of
+`svg::render`.
 
 `batch` runs a list of calls as one undo step, all or nothing. A string argument
 `$<index>.<field>` takes that field from the reply of an earlier call in the list, so a batch

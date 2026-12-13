@@ -189,6 +189,13 @@ pub fn list() -> Vec<Value> {
                                    \"3\"}; \"\" clears one." },
         "empty_slots": flag("Objects: list the attributes they give no value as bare names; \
                              true by default, false shows only the slots with a value."),
+        "attribute_compartment": flag("Classes, interfaces, enumerations, data types: draw \
+                                       the attribute compartment; true by default, false \
+                                       leaves it out (with its attributes), as for a box \
+                                       without attributes."),
+        "operation_compartment": flag("Classes, interfaces, enumerations, data types: draw \
+                                       the operation compartment; true by default, false \
+                                       leaves it out (with its operations)."),
     });
     // The settings of traceability maps, which `create_diagram` and `update_element` take.
     let trace = json!({

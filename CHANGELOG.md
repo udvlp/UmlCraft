@@ -3,6 +3,16 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **MCP**: `create_element` and `update_element` take `attribute_compartment` and
+  `operation_compartment` for classes, interfaces, enumerations and data types: false leaves
+  the compartment out, as the properties panel's flags do, for conventions that draw no
+  empty compartments.
+- **MCP and CLI**: SVG images from `export_image` and `umlcraft-cli export` are written in
+  fine units like the app's export, so the letters stay evenly spaced in programs such as
+  Word. The image keeps its size.
+
 ## 0.29.0 – 2026-12-12
 
 - **State machines**: a transition label whose guard, trigger or effect holds a `/` or

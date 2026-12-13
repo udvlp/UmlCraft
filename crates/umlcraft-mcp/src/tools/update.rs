@@ -69,6 +69,7 @@ struct Update {
     icon: Option<bool>,
     socket: Option<bool>,
     empty_slots: Option<bool>,
+    compartments: uml::Compartments,
     parentheses: Option<bool>,
     becomes_alt: bool,
     recovered: bool,
@@ -208,6 +209,7 @@ impl Update {
         };
         let slots = uml::slots(args)?;
         let empty_slots = uml::empty_slots(&kind, args)?;
+        let compartments = uml::Compartments::parse(&kind, args)?;
         // `{static}` and `{abstract}` in a member's text, or given as flags. Set after the text,
         // which changes the member on its own.
         let member = matches!(kind, ElementKind::Attribute(_) | ElementKind::Operation(_));
@@ -354,6 +356,7 @@ impl Update {
             icon,
             socket,
             empty_slots,
+            compartments,
             parentheses,
             becomes_alt,
             recovered,
@@ -394,6 +397,7 @@ impl Update {
             icon,
             socket,
             empty_slots,
+            compartments,
             parentheses,
             becomes_alt,
             recovered,
@@ -472,6 +476,11 @@ impl Update {
             if let Some(shown) = empty_slots {
                 tx.update_presentation(diagram, presentation, |p| {
                     p.style.hide_empty_slots = !shown;
+                })?;
+            }
+            if compartments.any() {
+                tx.update_presentation(diagram, presentation, |p| {
+                    compartments.apply(&mut p.style);
                 })?;
             }
             if let Some(shown) = parentheses {
