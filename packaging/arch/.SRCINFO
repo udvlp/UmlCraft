@@ -1,6 +1,6 @@
 pkgbase = umlcraft
 	pkgdesc = UML modeling tool: class, sequence, activity and other diagrams, Astah projects, structograms
-	pkgver = 0.29.0
+	pkgver = 0.29.1
 	pkgrel = 1
 	url = https://umlcraft.com/
 	arch = x86_64
@@ -22,7 +22,7 @@ pkgbase = umlcraft
 	optdepends = vulkan-driver: GPU rendering (vulkan-radeon, vulkan-intel, nvidia-utils, ...)
 	optdepends = ttf-liberation: Arial's metrics for diagram texts, where Arial itself is missing
 	options = !lto
-	source = umlcraft-0.29.0.tar.gz::https://github.com/udvlp/UmlCraft/archive/refs/tags/v0.29.0.tar.gz
-	sha256sums = 95c09fd06f01f6d32224a193f4452e1bb84b7fceed8859d8e3a6841e6d7e826e
+	source = umlcraft-0.29.1.tar.gz::https://github.com/udvlp/UmlCraft/archive/refs/tags/v0.29.1.tar.gz
+	sha256sums = 61834822719506cf286379332ad7e52fe43499a83a22cfe078a90bfccacb4712
 
 pkgname = umlcraft
