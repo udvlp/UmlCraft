@@ -1,5 +1,5 @@
-# Builds the release packages for Windows, Linux (.tar.gz, .deb, .rpm, Arch, AppImage, Flatpak,
-# Snap) and macOS.
+# Builds the release packages for Windows (x64 and arm64), Linux (.tar.gz, .deb, .rpm and
+# AppImage for x64 and arm64; Arch, Flatpak and Snap for x64) and macOS (universal).
 #
 # Pushing a tag `vX.Y.Z` (matching the workspace version) builds everything and creates a draft
 # GitHub release with the packages attached. Running the workflow by hand only builds the packages
@@ -61,11 +61,55 @@ jobs:
     name: Checks
     uses: ./.github/workflows/ci.yml
 
-  # The builds start beside the checks instead of after them; `publish` waits for both.
+  # The builds start beside the checks instead of after them; `publish` waits for both. Each
+  # processor builds on a runner of its own; `build-windows` signs and packs both.
+  build-windows-binaries:
+    name: Build (Windows ${{ matrix.arch }})
+    needs: [version]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      # A tag's run cannot restore what another tag's run saved, only caches of main: the
+      # dependencies come from the cache that release-cache.yml keeps there. Its key tells the
+      # runners apart by their Rust environment.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build
+        run: >-
+          cargo build --release --locked -p umlcraft-app -p umlcraft-cli
+          --target ${{ matrix.target }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-binary-${{ matrix.arch }}
+          path: |
+            target/${{ matrix.target }}/release/umlcraft.exe
+            target/${{ matrix.target }}/release/umlcraft-cli.exe
+          if-no-files-found: error
+
   build-windows:
-    name: Package (Windows x64)
-    needs: [version, licenses]
+    name: Package (Windows)
+    needs: [version, licenses, build-windows-binaries]
     runs-on: windows-latest
+    outputs:
+      signed: ${{ steps.signed.outputs.signed }}
     # Holds the Certum code-signing secrets: CERTUM_EMAIL, the SimplySign account, and
     # CERTUM_OTPAUTH, the otpauth://totp/… line of the SimplySign activation QR code, which gives
     # the codes of the phone app. The variable CERTUM_THUMBPRINT pins the certificate.
@@ -80,25 +124,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: stable
-          targets: x86_64-pc-windows-msvc
-      # A tag's run cannot restore what another tag's run saved, only caches of main: the
-      # dependencies come from the cache that release-cache.yml keeps there. Its key tells the
-      # runners apart by their Rust environment.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: release
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: licenses
-
-      - name: Build
-        run: >-
-          cargo build --release --locked -p umlcraft-app -p umlcraft-cli
-          --target x86_64-pc-windows-msvc
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: windows-binary-*
+          path: binaries
 
       # A release is always signed; a run by hand only when the secrets are there.
       - name: Check for the signing secrets
@@ -106,6 +138,10 @@ jobs:
         run: |
           echo "::error::The release environment lacks CERTUM_EMAIL or CERTUM_OTPAUTH"
           exit 1
+
+      # For `try-windows-arm64`, which has no access to the secrets.
+      - id: signed
+        run: echo "signed=$SIGN" >> "$GITHUB_OUTPUT"
 
       # Installs SimplySign Desktop (pinned, its hash and publisher checked), logs in with a code
       # computed from CERTUM_OTPAUTH and waits until the certificate is in CurrentUser\My. Sets
@@ -124,23 +160,27 @@ jobs:
       - name: Sign the programs
         if: env.SIGN == 'true'
         shell: pwsh
-        run: >-
-          & $env:CODESIGN_SIGN -Root target\x86_64-pc-windows-msvc\release
-          -Path umlcraft.exe, umlcraft-cli.exe -Description UmlCraft
-          -DescriptionUrl https://umlcraft.com/
+        run: |
+          foreach ($arch in 'x64', 'arm64') {
+            & $env:CODESIGN_SIGN -Root "binaries\windows-binary-$arch" `
+              -Path umlcraft.exe, umlcraft-cli.exe -Description UmlCraft `
+              -DescriptionUrl https://umlcraft.com/
+          }
 
       - name: Package for Windows
         run: |
-          name="UmlCraft-$VERSION-windows-x64"
-          mkdir -p "dist/$name"
-          cp target/x86_64-pc-windows-msvc/release/umlcraft.exe \
-            target/x86_64-pc-windows-msvc/release/umlcraft-cli.exe "dist/$name/"
-          cp README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.html "dist/$name/"
-          # The files at the top of the zip, which the Craft apps' launcher (storytold's
-          # craft-launcher) expects of a `-portable.zip`.
-          (cd "dist/$name" && 7z a -tzip "../$name-portable.zip" .)
+          for arch in x64 arm64; do
+            name="UmlCraft-$VERSION-windows-$arch"
+            mkdir -p "dist/$name"
+            cp "binaries/windows-binary-$arch/umlcraft.exe" \
+              "binaries/windows-binary-$arch/umlcraft-cli.exe" "dist/$name/"
+            cp README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.html "dist/$name/"
+            # The files at the top of the zip, which the Craft apps' launcher (storytold's
+            # craft-launcher) expects of a `-portable.zip`.
+            (cd "dist/$name" && 7z a -tzip "../$name-portable.zip" .)
+          done
 
-      - name: Build the Windows installer
+      - name: Build the Windows installers
         shell: pwsh
         run: |
           $innoSetup = "$env:RUNNER_TEMP\innosetup-7.1.1-x64.exe"
@@ -160,50 +200,26 @@ jobs:
               "/tr http://time.certum.pl /td SHA256 /sha1 $env:CODESIGN_THUMBPRINT " +
               "/d UmlCraft /du https://umlcraft.com/ `$f")
           }
-          & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" /Qp "/DVersion=$env:VERSION" @sign `
-            "/DSource=$PWD\dist\UmlCraft-$env:VERSION-windows-x64" "/O$PWD\dist" `
-            packaging\windows\umlcraft.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($arch in 'x64', 'arm64') {
+            & "$env:RUNNER_TEMP\InnoSetup\ISCC.exe" /Qp "/DVersion=$env:VERSION" "/DArch=$arch" `
+              @sign "/DSource=$PWD\dist\UmlCraft-$env:VERSION-windows-$arch" "/O$PWD\dist" `
+              packaging\windows\umlcraft.iss
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
 
       # Ends the SimplySign session, also when a step before failed.
       - name: Log out of Certum SimplySign
         if: always() && env.SIGN == 'true'
         uses: TIANLI0/codesign/logout@4d4b0a2902185764953a35ccf754f31e7179cbfb # main, 2026-11-17
 
-      # Installs for the current user, as by default, checks the program, its signature and its
-      # file type, and uninstalls again.
-      - name: Try the Windows installer
+      # The arm64 one on an Arm runner in `try-windows-arm64`; here only that it refuses x64.
+      - name: Try the Windows installers
         shell: pwsh
         run: |
-          $setup = "dist\UmlCraft-$env:VERSION-windows-x64-setup.exe"
-          Start-Process $setup -Wait -ArgumentList `
-            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER'
-          $dir = "$env:LOCALAPPDATA\Programs\UmlCraft"
-          if (-not (Test-Path "$dir\umlcraft.exe")) { throw "umlcraft.exe is not in $dir" }
-          if (-not (Test-Path "$dir\umlcraft-cli.exe")) { throw "umlcraft-cli.exe is not in $dir" }
-          if ($env:SIGN -eq 'true') {
-            foreach ($file in $setup, "$dir\umlcraft.exe", "$dir\umlcraft-cli.exe",
-                "$dir\unins000.exe") {
-              $signature = Get-AuthenticodeSignature $file
-              if ($signature.Status -ne 'Valid' -or -not $signature.TimeStamperCertificate) {
-                throw "$file is not signed with a timestamp: $($signature.Status)"
-              }
-            }
-          }
-          $open = 'HKCU:\Software\Classes\UmlCraft.Project\shell\open\command'
-          $command = (Get-Item $open).GetValue('')
-          if ($command -ne "`"$dir\umlcraft.exe`" `"%1`"") { throw "Unexpected command: $command" }
-          if ((Get-Item 'HKCU:\Software\Classes\.ucraft').GetValue('') -ne 'UmlCraft.Project') {
-            throw '.ucraft is not associated'
-          }
-          # The uninstaller runs from a copy and returns at once; wait for it to finish.
-          Start-Process "$dir\unins000.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES',
-            '/NORESTART'
-          for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep 1 }
-          if (Test-Path $dir) { throw "Uninstalling left $dir behind" }
-          if (Test-Path 'HKCU:\Software\Classes\UmlCraft.Project') {
-            throw 'Uninstalling left the file type behind'
-          }
+          & packaging\windows\try-setup.ps1 -Machine x64 -Signed:($env:SIGN -eq 'true') `
+            -Setup "dist\UmlCraft-$env:VERSION-windows-x64-setup.exe"
+          & packaging\windows\try-setup.ps1 -Refused `
+            -Setup "dist\UmlCraft-$env:VERSION-windows-arm64-setup.exe"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -212,6 +228,26 @@ jobs:
             dist/*.zip
             dist/*-setup.exe
           if-no-files-found: error
+
+  # Installs the arm64 installer where it belongs, as `build-windows` tries the x64 one.
+  try-windows-arm64:
+    name: Try (Windows arm64 installer)
+    needs: [version, build-windows]
+    runs-on: windows-11-arm
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SIGNED: ${{ needs.build-windows.outputs.signed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-Windows
+          path: dist
+      - name: Try the arm64 installer
+        shell: pwsh
+        run: >-
+          & packaging\windows\try-setup.ps1 -Machine arm64 -Signed:($env:SIGNED -eq 'true')
+          -Setup "dist\UmlCraft-$env:VERSION-windows-arm64-setup.exe"
 
   # The two architectures build side by side; `build-macos` joins them with lipo.
   build-macos-binaries:
@@ -383,12 +419,23 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
-  # A job of its own, so that the Linux packages start while Windows still builds.
+  # A job of its own, so that the Linux packages start while Windows still builds. Each processor
+  # builds natively on a runner of its own.
   build-linux:
-    name: Package (Linux x64)
+    name: Package (Linux ${{ matrix.arch }})
     needs: [version, licenses]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - arch: arm64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
     # The oldest available Ubuntu keeps the glibc requirement low.
-    runs-on: ubuntu-22.04
+    runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -398,8 +445,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-          targets: x86_64-unknown-linux-gnu
-      # See `build`.
+          targets: ${{ matrix.target }}
+      # See `build-windows-binaries`.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release
@@ -411,52 +458,70 @@ jobs:
       - name: Build
         run: >-
           cargo build --release --locked -p umlcraft-app -p umlcraft-cli
-          --target x86_64-unknown-linux-gnu
+          --target ${{ matrix.target }}
 
       - name: Package for Linux
         run: |
-          name="UmlCraft-$VERSION-linux-x64"
+          name="UmlCraft-$VERSION-linux-${{ matrix.arch }}"
           mkdir -p "dist/$name"
-          cp target/x86_64-unknown-linux-gnu/release/umlcraft \
-            target/x86_64-unknown-linux-gnu/release/umlcraft-cli "dist/$name/"
+          cp target/${{ matrix.target }}/release/umlcraft \
+            target/${{ matrix.target }}/release/umlcraft-cli "dist/$name/"
           cp README.md LICENSE-MIT LICENSE-APACHE THIRD-PARTY-LICENSES.html "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
 
       - name: Keep the Linux binary for the Linux packages
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-binary
+          name: linux-binary-${{ matrix.arch }}
           path: |
-            target/x86_64-unknown-linux-gnu/release/umlcraft
-            target/x86_64-unknown-linux-gnu/release/umlcraft-cli
+            target/${{ matrix.target }}/release/umlcraft
+            target/${{ matrix.target }}/release/umlcraft-cli
           if-no-files-found: error
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package-Linux
+          name: package-Linux-${{ matrix.arch }}
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  # Packs the Linux binary from the build job, so every package runs the same program.
+  # Packs the Linux binary from the build job, so every package runs the same program. On a
+  # runner of the binary's processor, as the AppImage takes libraries from the system.
   linux-packages:
-    name: Package (Linux deb, rpm, AppImage)
+    name: Package (Linux ${{ matrix.arch }} deb, rpm, AppImage)
     needs: [version, build-linux]
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            os: ubuntu-22.04
+            # As nfpm (and Debian) and as AppImage (and uname) name the processor.
+            nfpm-arch: amd64
+            machine: x86_64
+            nfpm-sha256: 3f1cf344bd0b57373ca55636a78c08b0491f7293d609a456a9ac3b0b150fda97
+            appimagetool-sha256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+            runtime-sha256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+          - arch: arm64
+            os: ubuntu-22.04-arm
+            nfpm-arch: arm64
+            machine: aarch64
+            nfpm-sha256: 27419eb382695a7942be8ad52259f3ec1854fad001b3ae4baed34ce39a223b97
+            appimagetool-sha256: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+            runtime-sha256: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+    runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
       NFPM_VERSION: 2.47.0
-      NFPM_SHA256: 3f1cf344bd0b57373ca55636a78c08b0491f7293d609a456a9ac3b0b150fda97
+      NFPM_ARCH: ${{ matrix.nfpm-arch }}
       APPIMAGETOOL_VERSION: 1.9.1
-      APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
       APPIMAGE_RUNTIME_VERSION: "20251108"
-      APPIMAGE_RUNTIME_SHA256: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
       # appimagetool is an AppImage itself; the runner has no FUSE to mount it.
       APPIMAGE_EXTRACT_AND_RUN: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-binary
+          name: linux-binary-${{ matrix.arch }}
           path: dist/binary
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -465,34 +530,56 @@ jobs:
       - name: Install the packaging tools
         run: |
           curl -sSfL -o nfpm.deb \
-            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_amd64.deb"
-          echo "$NFPM_SHA256  nfpm.deb" | sha256sum -c
+            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_$NFPM_ARCH.deb"
+          echo "${{ matrix.nfpm-sha256 }}  nfpm.deb" | sha256sum -c
           sudo apt-get update
           # patchelf and the xkbcommon libraries for the AppImage, which bundles them.
           sudo apt-get install -y --no-install-recommends ./nfpm.deb librsvg2-bin patchelf \
             libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1
           curl -sSfL -o appimagetool \
-            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-x86_64.AppImage"
-          echo "$APPIMAGETOOL_SHA256  appimagetool" | sha256sum -c
+            "https://github.com/AppImage/appimagetool/releases/download/$APPIMAGETOOL_VERSION/appimagetool-${{ matrix.machine }}.AppImage"
+          echo "${{ matrix.appimagetool-sha256 }}  appimagetool" | sha256sum -c
           sudo install -m755 appimagetool /usr/local/bin/appimagetool
           curl -sSfL -o "$RUNNER_TEMP/appimage-runtime" \
-            "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-x86_64"
-          echo "$APPIMAGE_RUNTIME_SHA256  $RUNNER_TEMP/appimage-runtime" | sha256sum -c
+            "https://github.com/AppImage/type2-runtime/releases/download/$APPIMAGE_RUNTIME_VERSION/runtime-${{ matrix.machine }}"
+          echo "${{ matrix.runtime-sha256 }}  $RUNNER_TEMP/appimage-runtime" | sha256sum -c
           echo "APPIMAGE_RUNTIME=$RUNNER_TEMP/appimage-runtime" >> "$GITHUB_ENV"
 
-      - name: Package deb, rpm and Arch
+      - name: Package deb and rpm
         run: |
           bash packaging/linux/install-desktop-files.sh dist/binary/umlcraft dist/linux/usr \
             dist/binary/umlcraft-cli
           for format in deb rpm; do
             nfpm package -f packaging/linux/nfpm.yaml -p "$format" \
-              -t "dist/UmlCraft-$VERSION-linux-x64.$format"
+              -t "dist/UmlCraft-$VERSION-linux-${{ matrix.arch }}.$format"
           done
+
+      # apt and dnf take the packages with their dependencies, and the program starts.
+      - name: Try the deb and rpm packages
+        run: |
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -v "$PWD/dist:/dist:ro" ubuntu:22.04 \
+            bash -euc "
+            apt-get update
+            apt-get install -y --no-install-recommends /dist/UmlCraft-$VERSION-linux-${{ matrix.arch }}.deb
+            umlcraft-cli --version
+            if ldd /usr/bin/umlcraft /usr/bin/umlcraft-cli | grep 'not found'; then exit 1; fi
+          "
+          docker run --rm -v "$PWD/dist:/dist:ro" fedora:latest bash -euc "
+            dnf install -y --setopt=install_weak_deps=False /dist/UmlCraft-$VERSION-linux-${{ matrix.arch }}.rpm
+            umlcraft-cli --version
+            if ldd /usr/bin/umlcraft /usr/bin/umlcraft-cli | grep 'not found'; then exit 1; fi
+          "
+
+      # Arch Linux itself is x86_64 only.
+      - name: Package Arch
+        if: matrix.arch == 'x64'
+        run: |
           nfpm package -f packaging/linux/nfpm.yaml -p archlinux \
             -t "dist/UmlCraft-$VERSION-linux-x64.pkg.tar.zst"
 
       # pacman takes the package with its dependencies, and the program starts.
       - name: Try the Arch package
+        if: matrix.arch == 'x64'
         run: |
           docker run --rm -v "$PWD/dist:/dist:ro" archlinux:base bash -euc "
             pacman -Sy --noconfirm
@@ -502,18 +589,20 @@ jobs:
             if ldd /usr/bin/umlcraft /usr/bin/umlcraft-cli | grep 'not found'; then exit 1; fi
           "
 
-      # Named as the AppImage catalog asks, after the architecture only. The copy under the old
-      # name serves the update of 0.21.0 and older, which looks for it; drop it once few run
+      # Named as the AppImage catalog asks, after the architecture only. The x64 copy under the
+      # old name serves the update of 0.21.0 and older, which looks for it; drop it once few run
       # those any more.
       - name: Package AppImage
         run: |
-          bash packaging/linux/appimage.sh dist/binary/umlcraft \
-            "dist/UmlCraft-$VERSION-x86_64.AppImage"
-          cp "dist/UmlCraft-$VERSION-x86_64.AppImage" "dist/UmlCraft-$VERSION-linux-x64.AppImage"
+          appimage="dist/UmlCraft-$VERSION-${{ matrix.machine }}.AppImage"
+          bash packaging/linux/appimage.sh dist/binary/umlcraft "$appimage"
+          if [ "${{ matrix.arch }}" = x64 ]; then
+            cp "$appimage" "dist/UmlCraft-$VERSION-linux-x64.AppImage"
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: package-linux-packages
+          name: package-linux-packages-${{ matrix.arch }}
           path: |
             dist/*.deb
             dist/*.rpm
@@ -537,7 +626,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-binary
+          name: linux-binary-x64
           path: dist/binary
 
       - name: Package Flatpak
@@ -564,7 +653,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux-binary
+          name: linux-binary-x64
           path: dist/binary
 
       # snapcraft builds in a container that sees only its project folder.
@@ -599,7 +688,16 @@ jobs:
   publish:
     name: Draft release
     if: github.ref_type == 'tag'
-    needs: [version, checks, build-windows, build-macos, build-linux, linux-packages, flatpak, snap]
+    needs:
+      - version
+      - checks
+      - build-windows
+      - try-windows-arm64
+      - build-macos
+      - build-linux
+      - linux-packages
+      - flatpak
+      - snap
     runs-on: ubuntu-latest
     # Holds UPDATE_SIGNING_KEY. The environment has no required reviewers: whoever may push a
     # `v*` tag gets the checksums signed.

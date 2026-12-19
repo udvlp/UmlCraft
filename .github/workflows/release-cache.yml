@@ -30,6 +30,13 @@ jobs:
           - name: Linux x64
             os: ubuntu-22.04
             targets: x86_64-unknown-linux-gnu
+          # On runners of their own processor, which gives them keys of their own.
+          - name: Windows arm64
+            os: windows-11-arm
+            targets: aarch64-pc-windows-msvc
+          - name: Linux arm64
+            os: ubuntu-22.04-arm
+            targets: aarch64-unknown-linux-gnu
           # Each in a job and a cache of its own, as release.yml builds them.
           - name: macOS Apple Silicon
             os: macos-latest

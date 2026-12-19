@@ -179,12 +179,21 @@ impl Install {
         ok
     }
 
-    /// The name of the package of `version` for this kind of installation, as the release
-    /// workflow names it.
+    /// The name of the package of `version` for this kind of installation and the processor
+    /// the running program was built for, as the release workflow names it.
     pub fn asset(&self, version: &str) -> String {
+        self.asset_for(version, std::env::consts::ARCH)
+    }
+
+    /// The package for the processor `arch` (`std::env::consts::ARCH`). An x64 build running
+    /// emulated on an Arm processor stays on x64.
+    fn asset_for(&self, version: &str, arch: &str) -> String {
         match self {
-            Install::WindowsSetup { .. } => format!("UmlCraft-{version}-windows-x64-setup.exe"),
-            Install::AppImage(_) => format!("UmlCraft-{version}-x86_64.AppImage"),
+            Install::WindowsSetup { .. } => {
+                let arch = if arch == "aarch64" { "arm64" } else { "x64" };
+                format!("UmlCraft-{version}-windows-{arch}-setup.exe")
+            }
+            Install::AppImage(_) => format!("UmlCraft-{version}-{arch}.AppImage"),
             Install::MacApp(_) => format!("UmlCraft-{version}-macos-universal.dmg"),
         }
     }
@@ -478,10 +487,14 @@ mod tests {
     #[test]
     fn packages_are_named_as_the_release_workflow_names_them() {
         let setup = Install::WindowsSetup { all_users: false };
-        assert_eq!(setup.asset("0.16.0"), "UmlCraft-0.16.0-windows-x64-setup.exe");
+        let x64 = "UmlCraft-0.16.0-windows-x64-setup.exe";
+        assert_eq!(setup.asset_for("0.16.0", "x86_64"), x64);
+        assert_eq!(setup.asset_for("0.16.0", "aarch64"), "UmlCraft-0.16.0-windows-arm64-setup.exe");
         let appimage = Install::AppImage("/home/u/UmlCraft.AppImage".into());
-        assert_eq!(appimage.asset("0.16.0"), "UmlCraft-0.16.0-x86_64.AppImage");
+        assert_eq!(appimage.asset_for("0.16.0", "x86_64"), "UmlCraft-0.16.0-x86_64.AppImage");
+        assert_eq!(appimage.asset_for("0.16.0", "aarch64"), "UmlCraft-0.16.0-aarch64.AppImage");
         let mac = Install::MacApp("/Applications/UmlCraft.app".into());
+        assert_eq!(mac.asset_for("0.16.0", "aarch64"), "UmlCraft-0.16.0-macos-universal.dmg");
         assert_eq!(mac.asset("0.16.0"), "UmlCraft-0.16.0-macos-universal.dmg");
         assert_eq!(
             download_url("0.16.0", "SHA256SUMS.txt"),

@@ -12,9 +12,9 @@ it works and why it is not a drawing program ([auf Deutsch](GETTING-STARTED.de.m
 
 ## Download
 
-Releases for Windows (x64: installer and `.zip`), macOS (universal) and Linux (x64: `.deb`,
-`.rpm`, Arch package, AppImage, Flatpak, Snap and `.tar.gz`) are on the
-[releases page](https://github.com/udvlp/UmlCraft/releases).
+Releases for Windows (x64 and arm64: installer and `.zip`), macOS (universal) and Linux (x64
+and arm64: `.deb`, `.rpm`, AppImage and `.tar.gz`; x64 only: Arch package, Flatpak and Snap)
+are on the [releases page](https://github.com/udvlp/UmlCraft/releases).
 On Arch Linux, `sudo pacman -U` installs the release's `.pkg.tar.zst`;
 `packaging/arch/PKGBUILD` builds the same package from source.
 On macOS, Homebrew installs it from UmlCraft's own tap: `brew install --cask udvlp/tap/umlcraft`.
@@ -372,12 +372,15 @@ wait for nixpkgs.
    `packaging/linux/com.umlcraft.app.metainfo.xml`, and commit.
 2. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`.
 3. The [release workflow](.github/workflows/release.yml) checks that the tag and the metainfo
-   match the version, builds the Windows `.zip` and installer (Inno Setup 7,
-   `packaging/windows/umlcraft.iss`, tried out by installing and uninstalling it), the Linux
-   `.tar.gz`, `.deb`, `.rpm`, `.pkg.tar.zst` (Arch, tried out with pacman in a container),
-   `.AppImage`, `.flatpak` and `.snap` and the macOS `.dmg`, adds the third-party license
-   notices (`cargo about`, configured in `about.toml`) and creates a draft release. The Linux
-   packages are all made from the one Linux binary; their files are in `packaging/linux`.
+   match the version, builds the Windows `.zip` and installer for x64 and arm64 (Inno Setup 7,
+   `packaging/windows/umlcraft.iss`, each tried out by installing and uninstalling it on a
+   runner of its processor, `packaging/windows/try-setup.ps1`), the Linux `.tar.gz`, `.deb`,
+   `.rpm` and `.AppImage` for x64 and arm64 (deb and rpm tried out with apt and dnf in a
+   container), the `.pkg.tar.zst` (Arch, tried out with pacman), `.flatpak` and `.snap` for
+   x64, and the macOS `.dmg`, adds the third-party license notices (`cargo about`, configured
+   in `about.toml`) and creates a draft release. Each processor builds natively on a GitHub
+   runner of its own; the Linux packages of one processor are all made from its one binary;
+   their files are in `packaging/linux`.
 4. Review the draft on GitHub, put a "What's new" section in front of its text and publish it.
 
 Running the workflow by hand (Actions › Release › Run workflow) only builds the packages and

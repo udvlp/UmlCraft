@@ -3,6 +3,13 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Downloads for Arm**: Windows 11 on Arm gets an installer and a `.zip` of its own
+  (`windows-arm64`), Linux on arm64 a `.deb`, `.rpm`, AppImage (`aarch64`) and `.tar.gz`.
+  They run natively instead of emulated; the update in the app fetches the package for the
+  processor UmlCraft was built for. Arch, Flatpak and Snap stay x64 only.
+
 ## 0.29.1 – 2026-12-13
 
 - **MCP**: `create_element` and `update_element` take `attribute_compartment` and

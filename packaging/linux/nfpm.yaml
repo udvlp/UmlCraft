@@ -1,6 +1,6 @@
 # The .deb, .rpm and Arch (.pkg.tar.zst) packages, built with nfpm (https://nfpm.goreleaser.com)
 # from the repository root after install-desktop-files.sh has filled dist/linux/usr, with VERSION
-# set:
+# and NFPM_ARCH (amd64 or arm64) set:
 #   nfpm package -f packaging/linux/nfpm.yaml -p deb -t dist/UmlCraft-$VERSION-linux-x64.deb
 # (`-p archlinux` for Arch.)
 #
@@ -10,7 +10,8 @@
 # dependencies of packaging/arch/PKGBUILD, which builds the same package from source for the AUR.
 name: umlcraft
 version: ${VERSION}
-arch: amd64
+# amd64 or arm64; nfpm names it as each format does (x86_64, aarch64 for rpm and Arch).
+arch: ${NFPM_ARCH}
 platform: linux
 section: devel
 priority: optional

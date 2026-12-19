@@ -1,6 +1,11 @@
 ; The Windows installer, built with Inno Setup 7 by the release workflow:
 ;
-;   ISCC /DVersion=0.10.0 /DSource=<folder with umlcraft.exe and the licences> umlcraft.iss
+;   ISCC /DVersion=0.10.0 /DArch=x64 /DSource=<folder with umlcraft.exe and the licences>
+;     umlcraft.iss
+;
+; /DArch=arm64 packs the Arm build (x64 is the default). Inno Setup has no Arm Setup: Setup is
+; x64 in both and runs emulated on Arm Windows 11, where alone the arm64 one installs. Both
+; share the AppId, so either replaces the other.
 ;
 ; With /DSign and /Ssigntool=<signtool command line ending in $f> it signs Setup and the
 ; uninstaller.
@@ -15,6 +20,12 @@
 #ifndef Source
   #error Pass the folder with umlcraft.exe: /DSource=...
 #endif
+#ifndef Arch
+  #define Arch "x64"
+#endif
+#if Arch != "x64" && Arch != "arm64"
+  #error /DArch must be x64 or arm64
+#endif
 
 [Setup]
 ; Never change: Windows recognizes the installed UmlCraft by it, for updates and uninstalling.
@@ -27,6 +38,10 @@ AppSupportURL=https://github.com/udvlp/UmlCraft/issues
 AppUpdatesURL=https://github.com/udvlp/UmlCraft/releases
 VersionInfoVersion={#Version}
 SetupArchitecture=x64
+#if Arch == "arm64"
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+#endif
 MinVersion=10.0
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -37,7 +52,7 @@ WizardStyle=modern
 SetupIconFile=umlcraft.ico
 UninstallDisplayIcon={app}\umlcraft.exe
 OutputDir=output
-OutputBaseFilename=UmlCraft-{#Version}-windows-x64-setup
+OutputBaseFilename=UmlCraft-{#Version}-windows-{#Arch}-setup
 Compression=lzma2/ultra64
 SolidCompression=yes
 ShowLanguageDialog=auto

@@ -16,12 +16,22 @@ here=$(dirname "$0")
 id=com.umlcraft.app
 appdir="$(dirname "$output")/UmlCraft.AppDir"
 bundled=(libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1)
+# The libraries come from the system this runs on, which must have the binary's processor;
+# ldconfig names it in its list as below.
+case $(uname -m) in
+    x86_64) abi=x86-64 ;;
+    aarch64) abi=AArch64 ;;
+    *)
+        echo "appimage.sh: no AppImage for $(uname -m)" >&2
+        exit 1
+        ;;
+esac
 
 rm -rf "$appdir"
 bash "$here/install-desktop-files.sh" "$binary" "$appdir/usr"
 mkdir -p "$appdir/usr/lib"
 for lib in "${bundled[@]}"; do
-    path=$(ldconfig -p | awk -v lib="$lib" '$1 == lib && /x86-64/ { print $NF; exit }')
+    path=$(ldconfig -p | awk -v lib="$lib" -v abi="$abi" '$1 == lib && index($0, abi) { print $NF; exit }')
     if [[ -z "$path" ]]; then
         echo "appimage.sh: $lib is not installed" >&2
         exit 1
