@@ -683,10 +683,9 @@ right-angled one (line style 0 or 2) also where it leaves and reaches its boxes,
 segments stay straight. StarUML's notes are views only; each becomes a comment next to the
 diagram, annotating what its links reach. Labels on lines are placed anew. Navigability is
 read in both forms StarUML has written: `navigable`/`notNavigable` since StarUML 6, a flag
-before. What is skipped, refused or not placed is counted as for `.asta` files. The format is
-described in BurkhalterY/umlcraft's `MECHANICS.md`, read from StarUML 7.1.1; no code of
-either was taken over. `UMLCRAFT_MDJ_DIR` lets `cargo test -p umlcraft-mdj` import every
-`.mdj` in a folder and check the model's rules.
+before. What is skipped, refused or not placed is counted as for `.asta` files.
+`UMLCRAFT_MDJ_DIR` lets `cargo test -p umlcraft-mdj` import every `.mdj` in a folder and
+check the model's rules.
 
 ## Mermaid import
 
