@@ -114,10 +114,15 @@ impl Reader<'_> {
                     let inner = body.map(|b| self.scope(&named_children(b))).unwrap_or_default();
                     scope.items.push(Item::Namespace { path, scope: inner });
                 }
-                // `namespace A.B;`: everything after it is in the namespace.
+                // `namespace A.B;`: everything after it is in the namespace. The grammar
+                // makes that the declaration's children.
                 "file_scoped_namespace_declaration" => {
                     let path = self.namespace_path(node);
-                    let inner = self.scope(&nodes[i + 1..]);
+                    let name = node.child_by_field_name("name");
+                    let mut members = named_children(node);
+                    members.retain(|&n| Some(n) != name);
+                    members.extend_from_slice(&nodes[i + 1..]);
+                    let inner = self.scope(&members);
                     scope.items.push(Item::Namespace { path, scope: inner });
                     break;
                 }

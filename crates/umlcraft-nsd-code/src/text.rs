@@ -75,10 +75,21 @@ pub fn declared_name(mut declarator: Node) -> Option<Node> {
     }
 }
 
-/// The text of a comment without its delimiters (`//`, Python's `#`, `/* */`).
+/// The text of a comment without its delimiters (`//`, Python's `#`, `/* */`). C#'s run of
+/// `///` lines is one node, one line each.
 pub fn comment(node: Node, src: &str) -> Vec<String> {
     let text = node_text(node, src);
-    if let Some(line) = text.strip_prefix("//").or(text.strip_prefix('#')) {
+    if text.starts_with("//") {
+        return text
+            .trim_end()
+            .lines()
+            .map(|line| {
+                let line = line.trim_start();
+                line.strip_prefix("//").unwrap_or(line).trim().to_owned()
+            })
+            .collect();
+    }
+    if let Some(line) = text.strip_prefix('#') {
         return vec![line.trim().to_owned()];
     }
     split_lines(&comment::clean(text))

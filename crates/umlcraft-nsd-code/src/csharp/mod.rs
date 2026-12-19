@@ -52,6 +52,11 @@ fn declarator_value(declarator: Node) -> Option<Node> {
     declarator
         .named_children(&mut cursor)
         .filter(|c| Some(*c) != name)
-        .filter(|c| !matches!(c.kind(), "bracketed_argument_list" | "tuple_pattern" | "comment"))
+        .filter(|c| {
+            !matches!(
+                c.kind(),
+                "bracketed_argument_list" | "tuple_pattern" | "comment" | "documentation_comment"
+            )
+        })
         .last()
 }

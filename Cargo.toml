@@ -75,7 +75,7 @@ ttf-parser = "0.25"
 # Source import parses declarations with tree-sitter grammars (built from C by `cc`).
 tree-sitter = "0.27"
 tree-sitter-java = "0.23"
-tree-sitter-c-sharp = "0.24"
+tree-sitter-c-sharp = "0.25"
 tree-sitter-cpp = "0.23"
 tree-sitter-python = "0.25"
 # Source files in legacy encodings (Windows-1252, UTF-16).

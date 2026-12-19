@@ -61,7 +61,7 @@ fn top_level<'t>(root: Node<'t>, out: &mut Vec<Member<'t>>) {
         .iter()
         .filter_map(|c| match c.kind() {
             "global_statement" => c.named_child(0),
-            "comment" => Some(*c),
+            "comment" | "documentation_comment" => Some(*c),
             _ => None,
         })
         .collect();
@@ -390,5 +390,17 @@ namespace Shop
         assert_eq!(ms[0].file_name(), "B.Add.nsd");
         let (set, _) = s.diagram(&ms[1], &made).unwrap();
         assert_eq!(set.text(), ["set_Item(i, value)"]);
+    }
+
+    /// `///` lines are one node in the grammar: a run a blank line away from a member does not
+    /// document it, and one in a body is a comment on the next statement, a line each.
+    #[test]
+    fn documentation_comments_apart_and_in_bodies() {
+        let src = "class B {\n    /// Not about F.\n\n    void F() {\n        /// first\n        \
+                   /// second\n        G();\n    }\n}\n";
+        let s = Source::parse(SourceLanguage::CSharp, src);
+        let (f, _) = s.diagram(&s.methods()[0], &crate::TEST_MADE).unwrap();
+        assert!(f.comment().is_empty(), "{:?}", f.comment());
+        assert_eq!(f.children.elements[0].comment(), ["/ first", "/ second"]);
     }
 }

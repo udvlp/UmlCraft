@@ -31,7 +31,7 @@ pub fn diagram(member: &Member, src: &str, made: &Made) -> Result<(Diagram, Repo
 }
 
 impl Grammar for CSharp {
-    const COMMENTS: &'static [&'static str] = &["comment"];
+    const COMMENTS: &'static [&'static str] = &["comment", "documentation_comment"];
     const BLOCKS: &'static [&'static str] = &["block"];
     const IGNORED: &'static [&'static str] = &[
         "preproc_region",
@@ -74,7 +74,18 @@ impl Grammar for CSharp {
                 b.for_loop(node, counting, out);
             }
             "foreach_statement" => {
-                let name = node.child_by_field_name("left").map(|n| squeeze(node_text(n, src)));
+                // `var (k, v)` is a declaration; the loop variables are its names.
+                let left = node.child_by_field_name("left").map(|n| {
+                    let mut cursor = n.walk();
+                    let names = n
+                        .named_children(&mut cursor)
+                        .find(|c| c.kind() == "parenthesized_variable_designation");
+                    match n.kind() {
+                        "declaration_expression" => names.unwrap_or(n),
+                        _ => n,
+                    }
+                });
+                let name = left.map(|n| squeeze(node_text(n, src)));
                 let value = node.child_by_field_name("right");
                 out.push(b.traversal(node, &name.unwrap_or_default(), value));
             }

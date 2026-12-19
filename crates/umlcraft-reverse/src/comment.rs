@@ -24,16 +24,21 @@ pub fn documentation(language: SourceLanguage, node: Node, text: &str) -> String
             Some(p) if p.kind() == "block_comment" => clean(at(p)),
             _ => String::new(),
         },
-        SourceLanguage::CSharp => {
-            let run = line_run(node, |c| c.kind() == "comment" && at(c).starts_with("///"));
-            if !run.is_empty() {
-                return clean_lines(run.into_iter().map(at));
+        SourceLanguage::CSharp => match node.prev_sibling() {
+            // The grammar makes one node of a run of `///` lines; it may end with the line
+            // break after its last line.
+            Some(p) if p.kind() == "documentation_comment" => {
+                let doc = at(p).trim_end();
+                let last_row = p.start_position().row + doc.lines().count().saturating_sub(1);
+                if last_row + 1 >= node.start_position().row {
+                    clean_lines(doc.lines())
+                } else {
+                    String::new()
+                }
             }
-            match node.prev_sibling() {
-                Some(p) if p.kind() == "comment" && at(p).starts_with("/**") => clean(at(p)),
-                _ => String::new(),
-            }
-        }
+            Some(p) if p.kind() == "comment" && at(p).starts_with("/**") => clean(at(p)),
+            _ => String::new(),
+        },
         SourceLanguage::Cpp => {
             let own_line = |c: Node| match c.prev_sibling() {
                 Some(p) => p.end_position().row < c.start_position().row,
