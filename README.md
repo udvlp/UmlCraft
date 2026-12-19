@@ -69,6 +69,11 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
   positions, sizes, waypoints, line styles, notes and colors. Labels on lines are placed anew.
   Sequence, state machine, activity and StarUML's other diagram kinds are skipped and
   reported.
+- **Import Mermaid** (File › Import › Mermaid file or Mermaid from the clipboard): class,
+  state, sequence and ER diagrams, flowcharts and mind maps from Mermaid code, as AI
+  assistants and wikis write it, into the open project and laid out by UmlCraft. A Markdown
+  file brings each of its Mermaid blocks. Styling, subgraphs, namespaces and concurrent
+  regions are left out and listed.
 - **Export to `.asta`** (File › Export › .asta project …): writes `.asta` files through the
   official API of an installed Astah; without one the menu item explains what is missing. What
   the API cannot express is reported. See
@@ -252,7 +257,7 @@ renames, moves and deletes, gives lines their route by hand, moves, stretches an
 activation bars, writes notes, adds extension points to use cases and gives an «extend» its
 condition and extension points, gives lifelines a class or actor as their type (an actor's
 lifeline is a stick figure), joins two associations with a constraint such as `{xor}`, puts
-messages into fragments with their operands, writes and
+messages into fragments with their operands, turns Mermaid code into diagrams, writes and
 rewrites structograms, arranges diagrams, renders them as images to look at, and exports PNG
 and SVG. Several changes can make one undo step. The server speaks MCP 2026-07-28 as well as
 the earlier versions, and brings a skill, `uml-modeling`, which clients that know skills over
@@ -405,6 +410,8 @@ one.
 | `crates/umlcraft-format` | `.ucraft` files: JSON, stably sorted, versioned |
 | `crates/umlcraft-notation` | UML notation without UI: scene, hit testing, palettes, connection rules |
 | `crates/umlcraft-asta` | Import of Astah `.asta` files; reads and writes their object graphs |
+| `crates/umlcraft-mdj` | Import of StarUML `.mdj` files |
+| `crates/umlcraft-mermaid` | Mermaid code read as calls of the MCP tools |
 | `crates/umlcraft-asta-export` | Export to `.asta` through an installed Astah and its API |
 | `tools/asta-export` | The Java tool behind the `.asta` export |
 | `crates/umlcraft-reverse` | Source import (Java, C#, C++, Python): tree-sitter front-ends, a language-neutral IR, resolution and merging into the model |

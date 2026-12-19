@@ -1012,6 +1012,31 @@ pub fn make_room(tx: &mut Tx<'_>, diagram: Id, at: f32, dy: f32) -> Result<()> {
     Ok(())
 }
 
+/// Makes room for a message at the end of `operand` on `diagram`, below what the operand holds,
+/// and returns the message's height: the operand's lower line and all below it go down.
+pub fn room_at_end_of(tx: &mut Tx<'_>, diagram: Id, operand: Id) -> Result<f32> {
+    let model = tx.model();
+    let not_an_operand = || ModelError::Invalid(format!("{operand} is not an operand"));
+    let fragment = model.element(operand)?.owner().ok_or_else(not_an_operand)?;
+    let index = crate::palette::operands(model, fragment)
+        .iter()
+        .position(|&o| o == operand)
+        .ok_or_else(not_an_operand)?;
+    let frame = model.view_of(diagram)?.presentations().iter().find_map(|p| match &p.shape {
+        Shape::Fragment { bounds, separators, .. } if p.element == Some(fragment) => {
+            Some(bounds.y + separators.get(index).copied().unwrap_or(bounds.height))
+        }
+        _ => None,
+    });
+    let bottom = frame.ok_or_else(|| {
+        ModelError::Invalid(format!("the fragment of {operand} is not on the diagram"))
+    })?;
+    // Just above the line, so that the frame reaching across grows.
+    let at = bottom - 0.5;
+    make_room(tx, diagram, at, NEXT)?;
+    Ok(at + NEXT / 2.0)
+}
+
 /// Deletes `operand` with the line above it (below it for the first one) and its guard's place
 /// on every diagram that shows its fragment. The last operand takes the fragment along: a
 /// combined fragment has at least one.

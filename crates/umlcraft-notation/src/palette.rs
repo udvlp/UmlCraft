@@ -1573,7 +1573,14 @@ fn add_node_for(tx: &mut Tx<'_>, diagram: Id, element: Id, bounds: Rect) -> Resu
         (crate::scene::is_boxed_classifier(kind) || object || requirement) && !structured;
     if is_container(kind) || fragment || structured {
         let id = presentation.id;
-        let index = behind_contents(model, diagram, bounds);
+        // In front of the elements it belongs to, wherever it is put: a substate shown in a
+        // composite state of the same size, before the layout makes room for it.
+        let owners = model.view(diagram).and_then(|view| {
+            view.presentations().iter().rposition(|p| {
+                p.element.is_some_and(|e| e != element && model.is_ancestor(e, element))
+            })
+        });
+        let index = behind_contents(model, diagram, bounds).max(owners.map_or(0, |i| i + 1));
         tx.apply(umlcraft_model::Op::InsertPresentation { diagram, index, presentation })?;
         Ok(id)
     } else {

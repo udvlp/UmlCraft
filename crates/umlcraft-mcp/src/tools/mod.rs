@@ -34,6 +34,7 @@ mod delete;
 mod export;
 mod fragments;
 mod lookup;
+mod mermaid;
 mod project;
 mod read;
 #[cfg(test)]
@@ -54,6 +55,7 @@ use delete::*;
 use export::*;
 use fragments::*;
 use lookup::*;
+use mermaid::*;
 use project::*;
 use read::*;
 use schema::*;
@@ -209,6 +211,7 @@ pub fn call(host: &mut dyn Host, access: &Access, name: &str, args: &Value) -> R
         "save_file" => save_file(host, access, args),
         "export_image" => export_image(host, access, args),
         "export_sql" => export_sql(host, access, args),
+        "import_mermaid" => import_mermaid(host, access, args),
         _ => Err(format!("unknown tool `{name}`")),
     };
     outcome.unwrap_or_else(Reply::error)

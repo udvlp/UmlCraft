@@ -248,6 +248,14 @@ impl MainView {
                     .on_click(self.run(Box::new(ImportStarUml), cx)),
             )
             .child(
+                card("import-mermaid", fluent("code"), "import_mermaid", true, cx)
+                    .on_click(self.run(Box::new(ImportMermaid), cx)),
+            )
+            .child(
+                card("paste-mermaid", fluent("clipboard_paste"), "paste_mermaid", true, cx)
+                    .on_click(self.run(Box::new(PasteMermaid), cx)),
+            )
+            .child(
                 card("import-nsd", fluent("flowchart"), "import_structogram", true, cx)
                     .on_click(self.run(Box::new(ImportStructogram), cx)),
             )

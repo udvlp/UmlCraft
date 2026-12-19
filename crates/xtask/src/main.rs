@@ -10,8 +10,9 @@ use serde_json::Value;
 /// The workspace's crates from the bottom up. A crate depends (as a normal or build
 /// dependency) only on crates of lower layers; a new crate goes into the table.
 const LAYERS: &[&[&str]] = &[
-    // The structogram model, which knows nothing of UML; the window capture.
-    &["umlcraft-nsd", "umlcraft-screenshot"],
+    // The structogram model, which knows nothing of UML; the window capture; Mermaid read as
+    // calls of the MCP tools.
+    &["umlcraft-nsd", "umlcraft-screenshot", "umlcraft-mermaid"],
     // Elements, presentations, operations and undo.
     &["umlcraft-model"],
     // Drawing and editing the way the app does; the file format.

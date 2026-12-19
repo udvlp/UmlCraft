@@ -671,6 +671,9 @@ dialog:
   import_lost_shapes: "%{count} Formen in Diagrammen wurden weggelassen."
   import_shapes_partial: Einige Formen des .asta-Projekts wurden nicht übernommen.
   mdj_import_failed: Das .mdj-Projekt konnte nicht importiert werden.
+  mermaid_import_failed: Der Mermaid-Code konnte nicht importiert werden.
+  mermaid_import_partial: "Nicht alles aus dem Mermaid-Code wurde übernommen."
+  mermaid_no_text: Die Zwischenablage enthält keinen Text.
   mdj_import_partial: "%{count} Elemente des .mdj-Projekts wurden nicht übernommen."
   mdj_shapes_partial: Einige Formen des .mdj-Projekts wurden nicht übernommen.
   export_done: Das .asta-Projekt wurde exportiert.
@@ -871,6 +874,7 @@ edit:
   show_contents: Inhalt im Diagramm anzeigen
   picture: Bild einfügen
   import_sql: SQL-Dump importieren
+  import_mermaid: Mermaid importieren
 skipped:
   method_body: Methodenrümpfe
   initializer: Initialisierungsblöcke
@@ -1260,6 +1264,10 @@ file_page:
   import_astah_note: Modell und Diagramme aus Astah übernehmen
   import_staruml: StarUML-Projekt (.mdj)
   import_staruml_note: Modell sowie Klassen-, Anwendungsfall-, Komponenten- und Verteilungsdiagramme aus StarUML übernehmen
+  import_mermaid: Mermaid-Datei (.mmd, .md)
+  import_mermaid_note: Klassen-, Zustands-, Sequenz-, ER-Diagramme, Flussdiagramme und Mind Maps aus Mermaid-Code, ins offene Projekt
+  paste_mermaid: Mermaid aus der Zwischenablage
+  paste_mermaid_note: Mermaid-Code, etwa von einer KI oder aus einer Wiki-Seite, als Diagramm ins offene Projekt
   import_structogram: Struktogramm (.nsd)
   import_structogram_note: Ein Struktogramm aus einer .nsd-Datei
   import_sql: SQL-Dump

@@ -7290,6 +7290,7 @@ dependencies = [
  "umlcraft-asta",
  "umlcraft-erm-sql",
  "umlcraft-format",
+ "umlcraft-mermaid",
  "umlcraft-model",
  "umlcraft-notation",
  "umlcraft-nsd",
@@ -7306,6 +7307,14 @@ dependencies = [
  "umlcraft-format",
  "umlcraft-model",
  "umlcraft-notation",
+]
+
+[[package]]
+name = "umlcraft-mermaid"
+version = "0.29.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -712,6 +712,10 @@ pub fn list() -> Vec<Value> {
                     "target": id("Element or presentation it ends at; not for found and lost messages and time constraints."),
                     "y": number("Sequence diagrams: the height of the message. Timing \
                                  diagrams: the height of a duration constraint's line."),
+                    "operand": id("Sequence diagrams, instead of `y`: the operand of a \
+                                   combined fragment the message goes into, at its end (the \
+                                   operand grows to hold it), e.g. the `else` operand of an \
+                                   `alt` that `wrap_in_fragment` replied with."),
                     "name": text("Its name, e.g. a message's or an association's; a call's may be `name(arguments)`; a transition's label `trigger [guard] / effect`."),
                     "allow_invalid": flag("Draw an association UML does not allow, between two \
                                            actors or two use cases, e.g. for an exercise in \
@@ -1071,6 +1075,22 @@ pub fn list() -> Vec<Value> {
                 "sample": { "type": "boolean", "description": "The sample project." },
             }),
             &[],
+        ),
+        tool(
+            "import_mermaid",
+            "Makes diagrams from Mermaid code (`text`): class diagrams (classDiagram), state \
+             machines (stateDiagram-v2), sequence diagrams (sequenceDiagram, fragments \
+             included), ER diagrams in IE notation (erDiagram), flowcharts (flowchart, graph) \
+             and mind maps (mindmap); Markdown with ```mermaid blocks makes one per block. \
+             The diagrams are laid out by UmlCraft, as one undo step, the last one shown. The \
+             reply lists them, the lines not read (`skipped`: styling is left out silently) \
+             and what UmlCraft refused to draw (`failed`).",
+            json!({
+                "text": text("The Mermaid code, or Markdown with Mermaid blocks."),
+                "owner": id("Package to put the diagrams in; the model's root if omitted."),
+                "name": text("The name of a diagram without a title; `Mermaid` if omitted."),
+            }),
+            &["text"],
         ),
         tool(
             "open_file",

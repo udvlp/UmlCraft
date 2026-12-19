@@ -14,6 +14,7 @@ mod data_flow_diagrams;
 mod er_diagrams;
 mod flowcharts;
 mod general;
+mod mermaid;
 mod mind_maps;
 mod requirement_diagrams;
 mod requirement_tables;

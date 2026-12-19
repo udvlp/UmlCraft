@@ -658,6 +658,127 @@ impl MainView {
         self.prompt_and_open(window, cx);
     }
 
+    /// Adds the diagrams of a file of Mermaid code, or of the Mermaid blocks of a Markdown
+    /// file, to the open project.
+    fn import_mermaid(&mut self, _: &ImportMermaid, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let text = std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
+            this.update_in(cx, |this, window, cx| match text {
+                Ok(text) => {
+                    let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+                    this.run_mermaid(&text, name.as_deref(), window, cx);
+                }
+                Err(err) => this.show_error(
+                    &t!("dialog.mermaid_import_failed"),
+                    &err.to_string(),
+                    window,
+                    cx,
+                ),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Adds the diagrams of the Mermaid code on the clipboard to the open project.
+    fn paste_mermaid(&mut self, _: &PasteMermaid, window: &mut Window, cx: &mut Context<Self>) {
+        match cx.read_from_clipboard().and_then(|item| item.text()) {
+            Some(text) => self.run_mermaid(&text, None, window, cx),
+            None => self.inform(
+                PromptLevel::Info,
+                &t!("dialog.mermaid_import_failed"),
+                &t!("dialog.mermaid_no_text"),
+                window,
+                cx,
+            ),
+        }
+    }
+
+    /// Imports Mermaid code with the MCP tool that AI clients use, as one undo step, and tells
+    /// what was left out.
+    fn run_mermaid(
+        &mut self,
+        text: &str,
+        name: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_while_busy(window, cx) {
+            return;
+        }
+        self.flush_edits(window, cx);
+        let owner = self.structogram_owner(cx);
+        let mut args = serde_json::json!({ "text": text, "owner": owner.to_string() });
+        if let Some(name) = name {
+            args["name"] = serde_json::json!(name);
+        }
+        let mut effects = crate::live::Effects::default();
+        let reply = self.workspace.update(cx, |ws, cx| {
+            let depth = ws.doc.undo_depth();
+            let mut host = crate::live::AppHost { ws, effects: &mut effects };
+            let access = umlcraft_mcp::host::Access::default();
+            let reply =
+                umlcraft_mcp::tools::call_guarded(&mut host, &access, "import_mermaid", &args);
+            // The user's own step, not an AI client's.
+            if !reply.is_error {
+                ws.doc.squash_since(depth, t!("edit.import_mermaid").to_string());
+            }
+            ws.validate();
+            cx.notify();
+            reply
+        });
+        let text: String = reply
+            .content
+            .iter()
+            .filter_map(|c| match c {
+                umlcraft_mcp::Content::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        if reply.is_error {
+            return self.show_error(&t!("dialog.mermaid_import_failed"), &text, window, cx);
+        }
+        let Ok(result) = serde_json::from_str::<serde_json::Value>(&text) else { return };
+        let mut left_out: Vec<String> = result["skipped"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| format!("{}: {}", s["line"], s["text"].as_str().unwrap_or_default()))
+            .collect();
+        left_out.extend(
+            result["failed"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|f| f.as_str())
+                .map(str::to_owned),
+        );
+        if !left_out.is_empty() {
+            // The first ones; the rest counted.
+            let more = left_out.len().saturating_sub(12);
+            left_out.truncate(12);
+            if more > 0 {
+                left_out.push(format!("… (+{more})"));
+            }
+            let detail = left_out.join("\n");
+            self.inform(
+                PromptLevel::Info,
+                &t!("dialog.mermaid_import_partial"),
+                &detail,
+                window,
+                cx,
+            );
+        }
+    }
+
     /// The file first, then unsaved changes: an ER diagram leaves the project open.
     fn prompt_and_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
@@ -2901,6 +3022,8 @@ impl Render for MainView {
             }))
             .on_action(cx.listener(Self::import_astah))
             .on_action(cx.listener(Self::import_star_uml))
+            .on_action(cx.listener(Self::import_mermaid))
+            .on_action(cx.listener(Self::paste_mermaid))
             .on_action(cx.listener(Self::export_astah))
             .on_action(cx.listener(Self::export_sql))
             .on_action(cx.listener(Self::import_source))

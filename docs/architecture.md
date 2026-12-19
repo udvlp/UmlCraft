@@ -6,7 +6,7 @@ The crates depend on one another only downwards, through these layers:
 
 | Layer | Crates | What they hold |
 |---|---|---|
-| 0 | `umlcraft-nsd`, `umlcraft-screenshot` | The structogram model, which knows nothing of UML; the window capture |
+| 0 | `umlcraft-nsd`, `umlcraft-screenshot`, `umlcraft-mermaid` | The structogram model, which knows nothing of UML; the window capture; Mermaid read as calls of the MCP tools |
 | 1 | `umlcraft-model` | Elements, presentations, operations and undo |
 | 2 | `umlcraft-notation`, `umlcraft-format` | Drawing and editing the way the app does; the file format |
 | 3 | `umlcraft-asta`, `umlcraft-mdj`, `umlcraft-erm-sql` | Reading Astah's and StarUML's files; SQL in and out |
@@ -687,6 +687,49 @@ before. What is skipped, refused or not placed is counted as for `.asta` files. 
 described in BurkhalterY/umlcraft's `MECHANICS.md`, read from StarUML 7.1.1; no code of
 either was taken over. `UMLCRAFT_MDJ_DIR` lets `cargo test -p umlcraft-mdj` import every
 `.mdj` in a folder and check the model's rules.
+
+## Mermaid import
+
+`umlcraft-mermaid` reads Mermaid code as the calls an MCP client would make: `create_diagram`,
+then `create_element`, `add_member`, `connect`, `update_element`, `wrap_in_fragment`,
+`add_operand`, and last `arrange_diagram`, a string `$<call>.<field>` standing for a field of
+an earlier reply as in `batch`. It knows nothing of the model and depends only on
+`serde_json`. The MCP tool `import_mermaid` runs the calls; unlike `batch` a refused call
+(a line UML does not allow) does not undo the import but is reported in `failed`, with the
+calls that need what it would have made. The diagrams are one undo step. The app's
+File › Import › Mermaid file and Mermaid from the clipboard call the same tool through
+`AppHost` and name the step themselves. Going through the tools, an import is checked and
+laid out as a client's diagram is, and every reader stays small: one module per Mermaid
+diagram type, `class`, `state`, `sequence`, `er`, `flowchart` and `mindmap`, each reading
+the statements into a list and then making the calls.
+
+- **Class diagrams**: Mermaid's members (`+String name`, `+area()* double`, `count$`) are
+  written as UML writes them (`+ name : String`, `+ area() : double {abstract}`,
+  `count {static}`) for `add_member`. Annotations pick the tool (interface, enumeration),
+  `abstract` sets the flag, others become stereotypes. A relation's heads give the line:
+  triangles generalization or realization (dashed), `*` and `o` the diamond at that end,
+  arrows navigability, a dashed line without triangle a dependency.
+- **State machines**: a composite state's states are made in it with
+  `create_model_element` and shown with `show_element`, which puts a substate in front of the
+  states it lies in (`palette::add_node_for`); `arrange_diagram` then grows the composite
+  state around them. `[*]` is the initial state of its level as a source, the final one as a
+  target. Descriptions become internal transitions, as the box lists them.
+- **Sequence diagrams**: messages go below each other. A fragment of one operand is made at
+  its `end` by wrapping its messages. One of several (`alt`/`else`, `par`/`and`,
+  `critical`/`option`) is made when its second operand starts: the first operand's messages
+  are wrapped, the next operand added (an `alt` brings its `else`), and the following messages
+  go into it with `connect`'s `operand`, which makes room at the operand's end
+  (`sequence_edit::room_at_end_of`). Activations are not read: the bars follow the calls.
+- **ER diagrams** use IE notation. Mermaid's solid line means identifying, but its own
+  examples draw every relationship so; both lines are read as non-identifying. The line
+  brings the foreign key, so attributes marked `FK` are left out.
+- **Flowcharts** map Mermaid's shapes to the flowchart tools (`{}` decision, `[()]` database,
+  `[[]]` predefined process, …); subgraphs are not drawn, their nodes are.
+- **Mind maps** follow the indentation.
+
+Mermaid's styling (`classDef`, `style`, `click`, …) is left out silently; other statements
+not read are listed with their line. Markdown brings each ```` ```mermaid ```` block, counted
+in the Markdown file's lines.
 
 ## Source import
 
@@ -1863,7 +1906,8 @@ Its files go by area: `schema` (descriptions, input schemas, argument check), `a
   `add_operand`, `update_element`, `move_node`, `arrange_diagram`, `route_lines`,
   `delete_element`, `remove_from_diagram`, `batch`, `undo`, `redo`;
 - the project: `open_diagram`, `new_document`, `open_file`, `save_file`, `export_image`,
-  `export_sql` (an ER diagram as `CREATE TABLE` statements, in the reply or to a file);
+  `export_sql` (an ER diagram as `CREATE TABLE` statements, in the reply or to a file),
+  `import_mermaid` (see "Mermaid import");
 - how diagrams are drawn beyond what the project stores: `set_display` (the visibility
   column, «abstract», `{readOnly}`; `get_document` reports them). The flags are a
   `scene::Display`, which a `TextMeasure` answers for. In the app they are the user's

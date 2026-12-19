@@ -5,6 +5,15 @@ today.
 
 ## Unreleased
 
+- **Mermaid import**: Mermaid code becomes diagrams in the open project, from a file
+  (`.mmd`, or the Mermaid blocks of a Markdown file) or from the clipboard (File › Import):
+  class diagrams with members, annotations, relations and notes, state machines with
+  composite states, choices and notes, sequence diagrams with `alt`, `loop`, `opt`, `par`,
+  `critical` and `break`, ER diagrams in IE notation, flowcharts and mind maps. UmlCraft lays
+  them out; what it does not read is listed after the import. AI clients get the same as the
+  MCP tool `import_mermaid`, and `connect` takes an `operand` to put a message into a branch
+  of a fragment.
+- **MCP**: A substate shown with `show_element` is drawn in front of its composite state.
 - **StarUML import**: StarUML projects (`.mdj`) open as new projects, from File › Import or
   by opening the file: the model and its class, package, object, use case, component and
   deployment diagrams with their layout, notes and colors. What UmlCraft cannot take over

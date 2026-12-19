@@ -316,7 +316,23 @@ pub(super) fn connect(host: &mut dyn Host, args: &Value) -> Outcome {
         Some(y) if tool.message_sort().is_some() => slot_at(host, diagram, y),
         _ => None,
     };
-    let edge = change(host, "connect", |tx| {
+    let operand = opt_id(args, "operand")?;
+    if operand.is_some() && (tool.message_sort().is_none() || kind != DiagramKind::Sequence) {
+        return Err("only a message of a sequence diagram goes into an `operand`".into());
+    }
+    if operand.is_some() && slot.is_some() {
+        return Err("`y` and `operand` both say where the message goes; give one".into());
+    }
+    let edge = change_measured(host, "connect", |tx, measure| {
+        // A message at the end of an operand: room made for it there.
+        let slot = match operand {
+            Some(operand) => {
+                let y = sequence_edit::room_at_end_of(tx, diagram, operand)?;
+                let scene = scene::build(tx.model(), diagram, &Preview::default(), measure);
+                scene.sequence.as_ref().and_then(|l| l.slot_at(y))
+            }
+            None => slot,
+        };
         // Communication diagrams draw messages along links, without a place in a sequence.
         let sequence = !umlcraft_notation::communication::is_communication(tx.model(), diagram);
         let edge = if tool.message_sort().is_some() && sequence {

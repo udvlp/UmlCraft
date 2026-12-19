@@ -56,6 +56,8 @@ actions!(
         ExportSql,
         ImportAstah,
         ImportStarUml,
+        ImportMermaid,
+        PasteMermaid,
         ExportAstah,
         ExportSvg,
         ExportPng,

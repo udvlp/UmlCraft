@@ -671,6 +671,9 @@ dialog:
   import_lost_shapes: "%{count} shapes on diagrams were left out."
   import_shapes_partial: Some shapes of the .asta project were not carried over.
   mdj_import_failed: The .mdj project could not be imported.
+  mermaid_import_failed: The Mermaid code could not be imported.
+  mermaid_import_partial: "Not everything in the Mermaid code was taken over."
+  mermaid_no_text: The clipboard holds no text.
   mdj_import_partial: "%{count} elements of the .mdj project were not carried over."
   mdj_shapes_partial: Some shapes of the .mdj project were not carried over.
   export_done: The .asta project was exported.
@@ -871,6 +874,7 @@ edit:
   show_contents: Show contents on diagram
   picture: Insert picture
   import_sql: Import SQL dump
+  import_mermaid: Import Mermaid
 skipped:
   method_body: method bodies
   initializer: initializer blocks
@@ -1260,6 +1264,10 @@ file_page:
   import_astah_note: Take over model and diagrams from Astah
   import_staruml: StarUML project (.mdj)
   import_staruml_note: Take over model and class, use case, component and deployment diagrams from StarUML
+  import_mermaid: Mermaid file (.mmd, .md)
+  import_mermaid_note: Class, state, sequence, ER diagrams, flowcharts and mind maps from Mermaid code, into the open project
+  paste_mermaid: Mermaid from the clipboard
+  paste_mermaid_note: Mermaid code, from an AI or a wiki page, as a diagram in the open project
   import_structogram: Structogram (.nsd)
   import_structogram_note: A structogram from an .nsd file
   import_sql: SQL dump
