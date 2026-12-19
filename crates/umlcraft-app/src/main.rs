@@ -382,7 +382,7 @@ fn main() {
         nsd::bind_keys(cx);
 
         let bounds = Bounds::centered(None, size(px(1280.0), px(820.0)), cx);
-        gpui_kit::open_window(
+        let main_window = gpui_kit::open_window(
             // The main view draws the title bar itself (`TitleBar`), with the window's controls.
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -417,8 +417,15 @@ fn main() {
                     view
                 })
             },
-        )
-        .expect("failed to open the main window");
+        );
+        // Opening a window is asynchronous; without a window there is nothing to run.
+        cx.spawn(async move |cx| {
+            if let Err(err) = main_window.await {
+                eprintln!("umlcraft: failed to open the main window: {err:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
         cx.activate(true);
     });
 }

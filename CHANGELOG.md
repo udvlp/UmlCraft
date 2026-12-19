@@ -9,6 +9,8 @@ today.
   (`windows-arm64`), Linux on arm64 a `.deb`, `.rpm`, AppImage (`aarch64`) and `.tar.gz`.
   They run natively instead of emulated; the update in the app fetches the package for the
   processor UmlCraft was built for. Arch, Flatpak and Snap stay x64 only.
+- **GPUI**: UmlCraft is built on the official GPUI 0.3.0 and GPUI Component 1.0 (through
+  gpui-kit 1.0).
 
 ## 0.29.1 – 2026-12-13
 

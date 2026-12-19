@@ -160,8 +160,8 @@ migrations. Writing serializes from the model's own data without copying it.
 
 ## User interface
 
-`umlcraft-app` uses `gpui-kit` 0.10, which brings the matching GPUI release (`gpui-pre` 0.3.12) and
-`gpui-component`:
+`umlcraft-app` uses `gpui-kit` 1.0, which brings the matching official GPUI release (`gpui` 0.3.0)
+and `gpui-component`:
 
 - `Workspace` (a GPUI entity) holds the document, file path, open diagrams (tabs), selection and
   the active tool. All edits from the UI go through its methods, and all of them through
