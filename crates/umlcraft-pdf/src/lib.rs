@@ -88,6 +88,35 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The fonts generic families fall back to, best first: Arial, which the drawings name, then
+/// fonts with its metrics (Liberation Sans, Arimo), then what Linux systems usually have.
+const SANS_SERIF: [&str; 7] =
+    ["Arial", "Liberation Sans", "Arimo", "Helvetica", "Nimbus Sans", "DejaVu Sans", "Noto Sans"];
+
+/// The system's fonts for drawing SVG, as PNG and PDF. fontdb takes Arial for `sans-serif`
+/// and Times New Roman for `serif`, which usvg falls back to when no family of a text is
+/// installed. A Linux system without Microsoft's fonts has neither, and its texts would be
+/// left out: there both families are set to the first installed font of [`SANS_SERIF`], or
+/// to any font at all.
+pub fn system_fonts() -> fontdb::Database {
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    let installed =
+        |name: &str| fonts.faces().any(|face| face.families.iter().any(|(n, _)| n == name));
+    let sans =
+        SANS_SERIF.into_iter().find(|name| installed(name)).map(str::to_owned).or_else(|| {
+            fonts.faces().find_map(|face| face.families.first()).map(|(n, _)| n.clone())
+        });
+    let times = installed("Times New Roman");
+    if let Some(sans) = sans {
+        if !times {
+            fonts.set_serif_family(sans.clone());
+        }
+        fonts.set_sans_serif_family(sans);
+    }
+    fonts
+}
+
 /// A PDF of the SVG documents `svgs`, one page each, their texts laid out with `fonts`.
 /// `title` becomes the document's title, `creator` the program named as its maker.
 pub fn document(

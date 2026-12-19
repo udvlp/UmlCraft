@@ -12,6 +12,8 @@ today.
   than the page is scaled down to fit. The MCP tool `export_image` writes PDF too, of one or
   several `diagrams`, on a page that fits the drawing or on A4, A3 or Letter, and so does
   `umlcraft-cli export --format pdf` (`--all --out book.pdf` puts all diagrams into one file).
+- **Linux**: PNG and PDF images keep their texts where neither Arial nor Times New Roman is
+  installed; they are drawn with a similar font such as Liberation Sans or DejaVu Sans.
 - **Quick search and command palette**: Ctrl+P (or the search field in the title bar) finds
   every element and diagram of the project by name and goes there: a diagram opens, an
   element is selected on a diagram that shows it and scrolled into view. Ctrl+Shift+P finds

@@ -1,9 +1,7 @@
 use super::*;
 
 fn fonts() -> Arc<fontdb::Database> {
-    let mut fonts = fontdb::Database::new();
-    fonts.load_system_fonts();
-    Arc::new(fonts)
+    Arc::new(system_fonts())
 }
 
 const SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100" viewBox="0 0 200 100">
@@ -60,4 +58,17 @@ fn pages_by_name() {
     assert_eq!(Page::parse("A4"), Some(Page::Paper(Paper::A4)));
     assert_eq!(Page::parse("fit"), Some(Page::Fit));
     assert_eq!(Page::parse("a5"), None);
+}
+
+/// Wherever fonts are installed, the generic families find one, so that no text is left out.
+#[test]
+fn generic_families_find_an_installed_font() {
+    let fonts = system_fonts();
+    if fonts.faces().next().is_none() {
+        return;
+    }
+    for family in [fontdb::Family::SansSerif, fontdb::Family::Serif] {
+        let query = fontdb::Query { families: &[family], ..fontdb::Query::default() };
+        assert!(fonts.query(&query).is_some(), "{family:?}");
+    }
 }

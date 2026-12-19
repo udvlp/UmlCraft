@@ -367,13 +367,7 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
 /// Fonts for rasterizing, loaded once.
 pub(super) fn fonts() -> Arc<resvg::usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<resvg::usvg::fontdb::Database>> = OnceLock::new();
-    FONTS
-        .get_or_init(|| {
-            let mut fonts = resvg::usvg::fontdb::Database::new();
-            fonts.load_system_fonts();
-            Arc::new(fonts)
-        })
-        .clone()
+    FONTS.get_or_init(|| Arc::new(umlcraft_pdf::system_fonts())).clone()
 }
 
 /// The most pixels a rasterized diagram gets (160 MB of pixmap). A larger diagram comes out

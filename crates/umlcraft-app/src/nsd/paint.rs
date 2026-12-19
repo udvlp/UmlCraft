@@ -31,9 +31,8 @@ const MAX_OUTLINES: usize = 500;
 thread_local! {
     /// The system's fonts, loaded once for the outlines of turned texts.
     static OPTIONS: Rc<usvg::Options<'static>> = {
-        let mut options = usvg::Options::default();
-        options.fontdb_mut().load_system_fonts();
-        Rc::new(options)
+        let fonts = std::sync::Arc::new(umlcraft_pdf::system_fonts());
+        Rc::new(usvg::Options { fontdb: fonts, ..usvg::Options::default() })
     };
     /// The outlines of turned texts by font family and text: shaping them is the expensive
     /// part, and they stay the same from frame to frame.

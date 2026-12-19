@@ -14,8 +14,7 @@ const MAX_PIXELS: u64 = 100_000_000;
 
 /// Rasterizes an SVG export at `scale` pixels per logical unit with the system's fonts.
 pub fn from_svg(svg: &str, scale: f32) -> anyhow::Result<Vec<u8>> {
-    let mut options = usvg::Options::default();
-    options.fontdb_mut().load_system_fonts();
+    let options = usvg::Options { fontdb: fonts(), ..usvg::Options::default() };
     let tree = usvg::Tree::from_str(svg, &options)?;
     // The export's size is in pixels at 96 dpi.
     let scale = scale / umlcraft_notation::svg::SCALE;
@@ -33,17 +32,11 @@ pub fn from_svg(svg: &str, scale: f32) -> anyhow::Result<Vec<u8>> {
     Ok(pixmap.encode_png()?)
 }
 
-/// The system's fonts, loaded once, for the PDF export.
+/// The system's fonts, loaded once, for the PNG and PDF export.
 fn fonts() -> std::sync::Arc<usvg::fontdb::Database> {
     static FONTS: std::sync::OnceLock<std::sync::Arc<usvg::fontdb::Database>> =
         std::sync::OnceLock::new();
-    FONTS
-        .get_or_init(|| {
-            let mut fonts = usvg::fontdb::Database::new();
-            fonts.load_system_fonts();
-            std::sync::Arc::new(fonts)
-        })
-        .clone()
+    FONTS.get_or_init(|| std::sync::Arc::new(umlcraft_pdf::system_fonts())).clone()
 }
 
 /// SVG exports as a PDF, a page each on a sheet of the paper used where the user lives (Letter
