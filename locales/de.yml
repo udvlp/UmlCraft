@@ -681,6 +681,7 @@ dialog:
   export_partial: "%{count} Details des Projekts konnten nicht ins .asta-Format übernommen werden."
   export_partial_detail: "Die Schnittstelle zum .asta-Format kann Folgendes nicht abbilden:\n%{items}"
   image_failed: Das Diagramm konnte nicht als Bild gespeichert werden.
+  pdf_failed: Das PDF konnte nicht gespeichert werden.
   copy_image_failed: Das Diagramm konnte nicht als Bild kopiert werden.
   astah_missing: Für den Export ins .asta-Format fehlt die nötige Anwendung.
   astah_missing_detail: "UmlCraft schreibt .asta-Projekte über die Programmierschnittstelle der Anwendung, zu der das Format gehört. Sie muss installiert sein oder die Umgebungsvariable ASTAH_HOME auf ihren Installationsordner zeigen; danach UmlCraft neu starten."
@@ -1232,6 +1233,12 @@ sql:
   export_generated: "%{table}.%{column}: im anderen Dialekt berechnet, hier eine gewöhnliche Spalte"
   export_auto_increment: "%{table}.%{column}: MySQL zählt nur eine Spalte, die den Schlüssel anführt oder eindeutig ist, also kein AUTO_INCREMENT"
   export_default: "%{table}.%{column}: %{default} gibt es in diesem Dialekt nicht, es fehlt"
+finder:
+  elements: Element oder Diagramm suchen …
+  commands: Befehl suchen …
+  button: Suchen
+  button_tip: "Element oder Diagramm suchen (Strg+P); Befehle: Strg+Umschalt+P"
+
 file_page:
   back: Zurück
   info: Informationen
@@ -1265,7 +1272,7 @@ file_page:
   import_staruml: StarUML-Projekt (.mdj)
   import_staruml_note: Modell sowie Klassen-, Anwendungsfall-, Komponenten- und Verteilungsdiagramme aus StarUML übernehmen
   import_mermaid: Mermaid-Datei (.mmd, .md)
-  import_mermaid_note: Klassen-, Zustands-, Sequenz-, ER-Diagramme, Flussdiagramme und Mind Maps aus Mermaid-Code, ins offene Projekt
+  import_mermaid_note: Klassen-, Zustands-, Sequenz-, ER- und Anforderungsdiagramme, Flussdiagramme und Mind Maps aus Mermaid-Code, ins offene Projekt
   paste_mermaid: Mermaid aus der Zwischenablage
   paste_mermaid_note: Mermaid-Code, etwa von einer KI oder aus einer Wiki-Seite, als Diagramm ins offene Projekt
   import_structogram: Struktogramm (.nsd)
@@ -1276,6 +1283,10 @@ file_page:
   export_svg_note: Das angezeigte Diagramm als Vektorgrafik
   export_png: Diagramm als PNG
   export_png_note: Das angezeigte Diagramm als Bild
+  export_pdf: Diagramm als PDF
+  export_pdf_note: Das angezeigte Diagramm zum Drucken, auf einer Seite
+  export_all_pdf: Alle Diagramme als PDF
+  export_all_pdf_note: Jedes Diagramm und Struktogramm des Projekts auf einer eigenen Seite
   export_astah: Astah-Projekt (.asta)
   export_astah_note: Das Projekt als Datei für Astah
   export_sql: ER-Diagramm als SQL

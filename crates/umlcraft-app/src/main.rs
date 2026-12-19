@@ -5,6 +5,7 @@ mod align;
 mod canvas;
 mod dark_colors;
 mod errors;
+mod finder;
 #[cfg(test)]
 mod fuzz;
 mod icons;
@@ -61,6 +62,10 @@ actions!(
         ExportAstah,
         ExportSvg,
         ExportPng,
+        ExportPdf,
+        ExportAllPdf,
+        QuickOpen,
+        CommandPalette,
         // Puts the open diagram on the clipboard as SVG and PNG.
         CopyImage,
         SaveProject,
@@ -381,6 +386,9 @@ fn main() {
             key(cx, "secondary--", ZoomOut, None),
             key(cx, "secondary-shift-0", ZoomToFit, None),
             key(cx, "secondary-,", OpenSettings, None),
+            // As in Visual Studio Code: go to an element, run a command.
+            key(cx, "secondary-p", QuickOpen, None),
+            key(cx, "secondary-shift-p", CommandPalette, None),
         ]);
         nsd::bind_keys(cx);
 

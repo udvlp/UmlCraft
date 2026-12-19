@@ -5,11 +5,24 @@ today.
 
 ## Unreleased
 
+- **PDF export**: File › Export › Diagram as PDF … writes the open diagram or structogram,
+  All diagrams as PDF … every diagram and structogram of the project, one per page in the
+  order of the model tree. Text stays text (searchable, with the fonts embedded), lines stay
+  sharp at any zoom. Pages are A4, or Letter where that is the paper in use; a drawing larger
+  than the page is scaled down to fit. The MCP tool `export_image` writes PDF too, of one or
+  several `diagrams`, on a page that fits the drawing or on A4, A3 or Letter, and so does
+  `umlcraft-cli export --format pdf` (`--all --out book.pdf` puts all diagrams into one file).
+- **Quick search and command palette**: Ctrl+P (or the search field in the title bar) finds
+  every element and diagram of the project by name and goes there: a diagram opens, an
+  element is selected on a diagram that shows it and scrolled into view. Ctrl+Shift+P finds
+  every command of the ribbon and the File page by name and runs it, with its shortcut shown
+  beside it.
 - **Mermaid import**: Mermaid code becomes diagrams in the open project, from a file
   (`.mmd`, or the Mermaid blocks of a Markdown file) or from the clipboard (File › Import):
   class diagrams with members, annotations, relations and notes, state machines with
   composite states, choices and notes, sequence diagrams with `alt`, `loop`, `opt`, `par`,
-  `critical` and `break`, ER diagrams in IE notation, flowcharts and mind maps. UmlCraft lays
+  `critical` and `break`, ER diagrams in IE notation, requirement diagrams with their ids,
+  texts and SysML relations, flowcharts and mind maps. UmlCraft lays
   them out; what it does not read is listed after the import. AI clients get the same as the
   MCP tool `import_mermaid`, and `connect` takes an `operand` to put a message into a branch
   of a fragment.

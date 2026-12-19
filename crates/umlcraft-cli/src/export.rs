@@ -15,11 +15,22 @@ enum Wanted {
     One { diagram: String, out: PathBuf },
     /// Every diagram and structogram, each to a file in `dir` named after it.
     All { dir: PathBuf, format: String },
+    /// Every diagram and structogram in one PDF, a page each.
+    Book { out: PathBuf },
 }
 
-fn parse(args: &[&str]) -> Result<(PathBuf, Wanted), String> {
+/// What `export` was asked for, with the paper of PDF pages (`--page`).
+#[derive(Debug, PartialEq)]
+struct Request {
+    project: PathBuf,
+    wanted: Wanted,
+    page: Option<String>,
+}
+
+fn parse(args: &[&str]) -> Result<Request, String> {
     let mut project = None;
     let (mut diagram, mut out, mut dir, mut format, mut all) = (None, None, None, None, false);
+    let mut page = None;
     let mut args = args.iter();
     let value = |args: &mut std::slice::Iter<&str>, flag: &str| {
         args.next().map(|v| v.to_string()).ok_or_else(|| format!("{flag} needs a value"))
@@ -31,6 +42,7 @@ fn parse(args: &[&str]) -> Result<(PathBuf, Wanted), String> {
             "--all" => all = true,
             "--out-dir" => once(&mut dir, PathBuf::from(value(&mut args, arg)?), arg)?,
             "--format" => once(&mut format, value(&mut args, arg)?, arg)?,
+            "--page" => once(&mut page, value(&mut args, arg)?, arg)?,
             _ if arg.starts_with('-') => return Err(format!("unknown option `{arg}`")),
             _ if project.is_none() => project = Some(PathBuf::from(arg)),
             _ => return Err(format!("one project only, not also `{arg}`")),
@@ -39,10 +51,16 @@ fn parse(args: &[&str]) -> Result<(PathBuf, Wanted), String> {
     let project = project.ok_or("export needs a project (.ucraft)")?;
     let wanted = match (diagram, out, all, dir) {
         (Some(diagram), Some(out), false, None) if format.is_none() => Wanted::One { diagram, out },
+        (None, Some(out), true, None) if format.is_none() => {
+            if !is_pdf(&out) {
+                return Err("--all with --out writes one PDF: FILE ends in .pdf".into());
+            }
+            Wanted::Book { out }
+        }
         (None, None, true, Some(dir)) => {
             let format = format.unwrap_or_else(|| "svg".into());
-            if !matches!(format.as_str(), "svg" | "png") {
-                return Err(format!("--format is svg or png, not `{format}`"));
+            if !matches!(format.as_str(), "svg" | "png" | "pdf") {
+                return Err(format!("--format is svg, png or pdf, not `{format}`"));
             }
             Wanted::All { dir, format }
         }
@@ -51,11 +69,24 @@ fn parse(args: &[&str]) -> Result<(PathBuf, Wanted), String> {
         }
         _ => {
             return Err(
-                "export takes --diagram with --out, or --all with --out-dir [--format]".into()
+                "export takes --diagram with --out, --all with --out, or --all with --out-dir \
+                 [--format]"
+                    .into(),
             );
         }
     };
-    Ok((project, wanted))
+    let pdf = match &wanted {
+        Wanted::One { out, .. } | Wanted::Book { out } => is_pdf(out),
+        Wanted::All { format, .. } => format == "pdf",
+    };
+    if page.is_some() && !pdf {
+        return Err("--page is for PDF files".into());
+    }
+    Ok(Request { project, wanted, page })
+}
+
+fn is_pdf(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
 }
 
 /// Sets `slot` to `value`, unless `flag` gave it a value before.
@@ -74,7 +105,7 @@ pub fn run(args: &[&str], usage: &str) -> Result<(), String> {
         println!("{usage}");
         return Ok(());
     }
-    let (project, wanted) = parse(args).map_err(|e| format!("{e}\n\n{usage}"))?;
+    let Request { project, wanted, page } = parse(args).map_err(|e| format!("{e}\n\n{usage}"))?;
     let doc = umlcraft_mcp::host::open(&project)?;
     // Drawn as in the app, whose settings say how, as by the MCP server.
     let display = umlcraft_mcp::host::app_display();
@@ -83,7 +114,20 @@ pub fn run(args: &[&str], usage: &str) -> Result<(), String> {
     let access = Access::any();
     match wanted {
         Wanted::One { diagram, out } => {
-            let written = export(&mut host, &access, &diagram, &out)?;
+            let written = export(&mut host, &access, json!({ "diagram": diagram }), &out, &page)?;
+            println!("{}", written.display());
+            Ok(())
+        }
+        Wanted::Book { out } => {
+            let document = reply(umlcraft_mcp::tools::call_guarded(
+                &mut host,
+                &access,
+                "get_document",
+                &json!({}),
+            ))?;
+            let ids: Vec<String> =
+                file_names(&document, "pdf").into_iter().map(|(id, _)| id).collect();
+            let written = export(&mut host, &access, json!({ "diagrams": ids }), &out, &page)?;
             println!("{}", written.display());
             Ok(())
         }
@@ -96,7 +140,7 @@ pub fn run(args: &[&str], usage: &str) -> Result<(), String> {
             ))?;
             let mut failed = 0;
             for (id, file) in file_names(&document, &format) {
-                match export(&mut host, &access, &id, &dir.join(file)) {
+                match export(&mut host, &access, json!({ "diagram": id }), &dir.join(file), &page) {
                     Ok(written) => println!("{}", written.display()),
                     Err(e) => {
                         eprintln!("umlcraft-cli: {e}");
@@ -113,15 +157,21 @@ pub fn run(args: &[&str], usage: &str) -> Result<(), String> {
     }
 }
 
-/// Writes `diagram` to `out` with the MCP tool `export_image`, replacing a file that is there;
-/// a panic in it is an error, as in the MCP server, so `--all` goes on with the next one.
+/// Writes what `args` names (`diagram` or `diagrams`) to `out` with the MCP tool
+/// `export_image`, replacing a file that is there; a panic in it is an error, as in the MCP
+/// server, so `--all` goes on with the next one.
 fn export(
     host: &mut Headless,
     access: &Access,
-    diagram: &str,
+    mut args: Value,
     out: &Path,
+    page: &Option<String>,
 ) -> Result<PathBuf, String> {
-    let args = json!({ "diagram": diagram, "path": out, "overwrite": true });
+    args["path"] = json!(out);
+    args["overwrite"] = json!(true);
+    if let Some(page) = page {
+        args["page"] = json!(page);
+    }
     let written = reply(umlcraft_mcp::tools::call_guarded(host, access, "export_image", &args))?;
     Ok(PathBuf::from(written["written"].as_str().unwrap_or_default()))
 }
@@ -192,17 +242,25 @@ mod tests {
     #[test]
     fn options_are_checked() {
         let one = parse(&["p.ucraft", "--diagram", "D", "--out", "d.svg"]).unwrap();
-        assert_eq!(one.1, Wanted::One { diagram: "D".into(), out: "d.svg".into() });
+        assert_eq!(one.wanted, Wanted::One { diagram: "D".into(), out: "d.svg".into() });
         let all = parse(&["--all", "--out-dir", "svg", "p.ucraft"]).unwrap();
-        assert_eq!(all.1, Wanted::All { dir: "svg".into(), format: "svg".into() });
+        assert_eq!(all.wanted, Wanted::All { dir: "svg".into(), format: "svg".into() });
+        let book = parse(&["p.ucraft", "--all", "--out", "all.PDF", "--page", "a4"]).unwrap();
+        assert_eq!(book.wanted, Wanted::Book { out: "all.PDF".into() });
+        assert_eq!(book.page.as_deref(), Some("a4"));
+        let pdfs = parse(&["p.ucraft", "--all", "--out-dir", "x", "--format", "pdf"]).unwrap();
+        assert_eq!(pdfs.wanted, Wanted::All { dir: "x".into(), format: "pdf".into() });
         for wrong in [
             &[][..],
             &["p.ucraft"],
             &["p.ucraft", "--diagram", "D"],
             &["p.ucraft", "--diagram", "D", "--out", "d.svg", "--all"],
             &["p.ucraft", "--diagram", "D", "--out", "d.svg", "--format", "png"],
-            &["p.ucraft", "--all", "--out-dir", "x", "--format", "pdf"],
+            &["p.ucraft", "--all", "--out-dir", "x", "--format", "jpg"],
             &["p.ucraft", "--all", "--out", "x.svg"],
+            &["p.ucraft", "--all", "--out", "x.pdf", "--format", "pdf"],
+            &["p.ucraft", "--diagram", "D", "--out", "d.svg", "--page", "a4"],
+            &["p.ucraft", "--all", "--out-dir", "x", "--page", "a4"],
             &["p.ucraft", "q.ucraft", "--all", "--out-dir", "x"],
             &["p.ucraft", "--diagram"],
             &["p.ucraft", "--scale", "2"],
@@ -290,6 +348,13 @@ mod tests {
         expected.push("total(n).png".into());
         expected.sort();
         assert_eq!(files, expected);
+
+        // All in one PDF, a page each.
+        let book = dir.join("all.pdf");
+        run(&[p, "--all", "--out", book.to_str().unwrap(), "--page", "a4"], "").unwrap();
+        let pdf = String::from_utf8_lossy(&std::fs::read(&book).unwrap()).into_owned();
+        let pages = document["diagrams"].as_array().unwrap().len() + 1;
+        assert!(pdf.contains(&format!("/Count {pages}")), "{pages} pages");
 
         assert!(run(&[p, "--diagram", "Nowhere", "--out", out.to_str().unwrap()], "").is_err());
         std::fs::remove_dir_all(&dir).unwrap();

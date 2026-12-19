@@ -12,7 +12,7 @@ use serde_json::Value;
 const LAYERS: &[&[&str]] = &[
     // The structogram model, which knows nothing of UML; the window capture; Mermaid read as
     // calls of the MCP tools.
-    &["umlcraft-nsd", "umlcraft-screenshot", "umlcraft-mermaid"],
+    &["umlcraft-nsd", "umlcraft-screenshot", "umlcraft-mermaid", "umlcraft-pdf"],
     // Elements, presentations, operations and undo.
     &["umlcraft-model"],
     // Drawing and editing the way the app does; the file format.

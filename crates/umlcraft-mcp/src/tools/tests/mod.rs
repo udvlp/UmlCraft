@@ -16,6 +16,7 @@ mod flowcharts;
 mod general;
 mod mermaid;
 mod mind_maps;
+mod pdf;
 mod requirement_diagrams;
 mod requirement_tables;
 mod sequence_diagrams;

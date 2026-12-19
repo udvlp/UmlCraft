@@ -13,6 +13,7 @@ umlcraft-format.workspace = true
 umlcraft-notation.workspace = true
 umlcraft-erm-sql.workspace = true
 umlcraft-mermaid.workspace = true
+umlcraft-pdf.workspace = true
 umlcraft-nsd.workspace = true
 resvg.workspace = true
 serde_json.workspace = true

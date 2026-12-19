@@ -70,7 +70,7 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
   Sequence, state machine, activity and StarUML's other diagram kinds are skipped and
   reported.
 - **Import Mermaid** (File › Import › Mermaid file or Mermaid from the clipboard): class,
-  state, sequence and ER diagrams, flowcharts and mind maps from Mermaid code, as AI
+  state, sequence, ER and requirement diagrams, flowcharts and mind maps from Mermaid code, as AI
   assistants and wikis write it, into the open project and laid out by UmlCraft. A Markdown
   file brings each of its Mermaid blocks. Styling, subgraphs, namespaces and concurrent
   regions are left out and listed.
@@ -82,6 +82,10 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
   real text; PNG is rasterized at twice the canvas size. Edit › Clipboard › Copy as image
   (Ctrl+Shift+C) puts both on the clipboard: Word and PowerPoint paste the SVG as a vector
   image, other programs the PNG.
+- **PDF** (File › Export › Diagram as PDF … / All diagrams as PDF …): the open diagram, or
+  every diagram and structogram of the project one per page in the order of the model tree,
+  with real text (fonts embedded as subsets) and vector lines. Pages are A4, Letter in the US
+  and Canada, turned to the drawing's shape; a larger drawing is scaled down to fit.
 - **Structograms** (Edit › New diagram › Structogram, Import › Structogram (.nsd) …, Export ›
   Structogram as .nsd …, and the source import): Nassi-Shneiderman diagrams as
   [Structorizer](https://structorizer.fisch.lu) draws them are part of the project and saved in
@@ -177,6 +181,12 @@ inner edges of tree and properties can be dragged to resize them. A double click
 the ribbon to its tabs; in a narrow window its buttons show icons only. Errors and notices
 show as toasts at the bottom right. A new project starts empty, without a diagram.
 
+Ctrl+P, or the search field in the middle of the title bar, finds any element or diagram by
+name (letters in order are enough, `cstm` finds `Customer`) and goes there: a diagram opens,
+an element is selected on the open diagram or the first one showing it and scrolled into
+view. Ctrl+Shift+P does the same for commands: every button and menu item of the ribbon and
+of the File page, with its shortcut beside it.
+
 The wheel scrolls the diagram, Ctrl+wheel and two fingers on a touchpad zoom, and the middle
 or the right button held down pans it; the right button released without moving opens the
 context menu.
@@ -258,8 +268,8 @@ activation bars, writes notes, adds extension points to use cases and gives an �
 condition and extension points, gives lifelines a class or actor as their type (an actor's
 lifeline is a stick figure), joins two associations with a constraint such as `{xor}`, puts
 messages into fragments with their operands, turns Mermaid code into diagrams, writes and
-rewrites structograms, arranges diagrams, renders them as images to look at, and exports PNG
-and SVG. Several changes can make one undo step. The server speaks MCP 2026-07-28 as well as
+rewrites structograms, arranges diagrams, renders them as images to look at, and exports PNG,
+SVG and PDF (several diagrams in one file, a page each). Several changes can make one undo step. The server speaks MCP 2026-07-28 as well as
 the earlier versions, and brings a skill, `uml-modeling`, which clients that know skills over
 MCP (Claude Code) load when a task needs it: which diagram suits which question and how to
 build each kind with the tools. While the app runs, it can also take a
@@ -278,10 +288,12 @@ the same files the MCP server exports:
 ```bash
 umlcraft-cli export project.ucraft --diagram "Class diagram" --out class.svg
 umlcraft-cli export project.ucraft --all --out-dir images --format png
+umlcraft-cli export project.ucraft --all --out diagrams.pdf --page a4
 ```
 
 `--diagram` takes a diagram's name or id (a structogram's title too, which may also go to
-`.nsd`); `--all` writes one file per diagram and structogram, named after it. Diagrams are
+`.nsd`); `--all` writes one file per diagram and structogram, named after it, or with
+`--out` a `.pdf` one page each. `--page` (`fit`, `a4`, `a3`, `letter`) sets the PDF's paper. Diagrams are
 drawn with the app's settings (column, guillemets, …), as by the MCP server.
 
 ## Not yet supported
@@ -412,6 +424,7 @@ one.
 | `crates/umlcraft-asta` | Import of Astah `.asta` files; reads and writes their object graphs |
 | `crates/umlcraft-mdj` | Import of StarUML `.mdj` files |
 | `crates/umlcraft-mermaid` | Mermaid code read as calls of the MCP tools |
+| `crates/umlcraft-pdf` | Drawings as PDF: SVG converted to PDF paths and text with subset fonts |
 | `crates/umlcraft-asta-export` | Export to `.asta` through an installed Astah and its API |
 | `tools/asta-export` | The Java tool behind the `.asta` export |
 | `crates/umlcraft-reverse` | Source import (Java, C#, C++, Python): tree-sitter front-ends, a language-neutral IR, resolution and merging into the model |

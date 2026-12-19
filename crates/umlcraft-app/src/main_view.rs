@@ -1623,6 +1623,227 @@ impl MainView {
         }
     }
 
+    /// Writes the open diagram or structogram as a PDF, on a sheet of the user's paper.
+    fn export_pdf(&mut self, _: &ExportPdf, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.workspace.read(cx).active_diagram else { return };
+        self.write_pdf(vec![shown], None, window, cx);
+    }
+
+    /// Writes every diagram and structogram of the project into one PDF, a page each, in the
+    /// order of the model tree.
+    fn export_all_pdf(&mut self, _: &ExportAllPdf, window: &mut Window, cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        let model = ws.doc.model();
+        let all: Vec<Id> = model
+            .subtree(model.root())
+            .into_iter()
+            .filter(|&id| {
+                model.diagram_kind(id).is_some()
+                    || model.get(id).is_some_and(|e| e.kind().as_structogram().is_some())
+            })
+            .collect();
+        let project = model.get(model.root()).map(|e| e.name().to_owned()).unwrap_or_default();
+        self.write_pdf(all, Some(project), window, cx);
+    }
+
+    /// Writes `pages`, diagrams and structograms, as a PDF, drawn as on the canvas in the light
+    /// theme; the file is named `name`, else after the first page.
+    fn write_pdf(
+        &mut self,
+        pages: Vec<Id>,
+        name: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_edits(window, cx);
+        let measure = FontMeasure::new(window, self.settings.display());
+        let ws = self.workspace.read(cx);
+        let model = ws.doc.model();
+        let mut svgs = Vec::new();
+        let mut titles = Vec::new();
+        for id in pages {
+            let (svg, title) = match model.get(id).and_then(|e| e.kind().as_structogram()) {
+                Some(p) => {
+                    let metrics = umlcraft_nsd::Metrics::for_platform();
+                    let layout = umlcraft_nsd::layout::Layout::of(&p.structogram, metrics);
+                    let palette = &umlcraft_nsd::svg::Palette::PLAIN;
+                    let svg =
+                        umlcraft_nsd::svg::render_with(&p.structogram, &layout, metrics, palette);
+                    (svg, p.structogram.text().join(" "))
+                }
+                None => {
+                    let scene = scene::build(model, id, &Preview::default(), &measure);
+                    let units = umlcraft_notation::svg::FINE_UNITS;
+                    let svg = umlcraft_notation::svg::render_scaled(&scene, &measure, units);
+                    (svg, model.get(id).map(|e| e.name().to_owned()).unwrap_or_default())
+                }
+            };
+            svgs.push(svg);
+            if !title.trim().is_empty() {
+                titles.push(title);
+            }
+        }
+        if svgs.is_empty() {
+            return;
+        }
+        let stem =
+            sanitize_file_name(&name.or_else(|| titles.first().cloned()).unwrap_or_default());
+        let title = titles.join(", ");
+        let project = ws.path.clone();
+        let bytes = move || crate::png::pdf(&svgs, &title);
+        write_export(project.as_deref(), &stem, "pdf", "dialog.pdf_failed", bytes, window, cx);
+    }
+
+    // ----- Finding --------------------------------------------------------------------------
+
+    /// Ctrl+P: an element or diagram of the project by its name, gone to when chosen.
+    fn quick_open(&mut self, _: &QuickOpen, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_edits(window, cx);
+        let ws = self.workspace.read(cx);
+        let model = ws.doc.model();
+        let mut entries = Vec::new();
+        element_entries(model, model.root(), "", &mut entries);
+        let view = cx.entity().downgrade();
+        let focus = self.view_focus(cx);
+        let placeholder = t!("finder.elements").to_string();
+        let go = move |target: &finder::Target, window: &mut Window, cx: &mut App| {
+            if let finder::Target::Element(id) = *target {
+                view.update(cx, |this, cx| this.go_to(id, window, cx)).ok();
+            }
+        };
+        finder::open(entries, placeholder, focus, go, window, cx);
+    }
+
+    /// Ctrl+Shift+P: a command of the File page or the ribbon, run when chosen.
+    fn command_palette(&mut self, _: &CommandPalette, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = self.command_entries(cx);
+        let view = cx.entity().downgrade();
+        let focus = self.view_focus(cx);
+        let placeholder = t!("finder.commands").to_string();
+        let to = focus.clone();
+        let run = move |target: &finder::Target, window: &mut Window, cx: &mut App| {
+            if let finder::Target::Command(action) = target {
+                view.update(cx, |this, cx| this.close_file_page(cx)).ok();
+                to.dispatch_action(action.as_ref(), window, cx);
+            }
+        };
+        finder::open(entries, placeholder, focus, run, window, cx);
+    }
+
+    /// The commands the palette offers: those of the File page, then of the ribbon's tabs, each
+    /// where it is found. Disabled ones are left out.
+    fn command_entries(&self, cx: &App) -> Vec<finder::Entry> {
+        let mut out = Vec::new();
+        let file = t!("menu.file").to_string();
+        let mut push = |icon: Option<SharedString>, label: String, detail: String, action| {
+            let label = label.trim().to_owned();
+            out.push(finder::Entry {
+                icon,
+                label,
+                detail,
+                target: finder::Target::Command(action),
+            });
+        };
+        for (_, icon, key, action) in file_page::saving_commands() {
+            push(Some(icon), t!(key).to_string(), file.clone(), action);
+        }
+        for page in [FilePage::New, FilePage::Import, FilePage::Export] {
+            let place = format!("{file} › {}", t!(page_key(page)));
+            for c in self.page_commands(page, cx).into_iter().filter(|c| c.enabled) {
+                let label = t!(format!("file_page.{}", c.key)).to_string();
+                push(Some(c.icon), label, place.clone(), c.action);
+            }
+            if page == FilePage::Import {
+                for (language, _, name) in file_page::SOURCE_LANGUAGES {
+                    for folder in [false, true] {
+                        let what =
+                            if folder { t!("file_page.folder") } else { t!("file_page.files") };
+                        let label = format!("{}: {what}", t!(name));
+                        let action = Box::new(ImportSource { language, folder });
+                        push(Some(icons::language_icon(language)), label, place.clone(), action);
+                    }
+                }
+            }
+        }
+        for (_, icon, key, action) in file_page::closing_commands() {
+            push(Some(icon), t!(key).to_string(), file.clone(), action);
+        }
+        let state = self.ribbon_state(cx);
+        for (tab, tab_label) in ribbon::tabs(&state) {
+            for group in ribbon::groups(tab, &state) {
+                let place = format!("{tab_label} › {}", group.caption);
+                for item in group.items.into_iter().filter(|item| item.enabled) {
+                    if let Some(action) = item.action {
+                        push(Some(item.icon.clone()), item.label.clone(), place.clone(), action);
+                    }
+                    let mut within = format!("{place} › {}", item.label);
+                    for entry in item.menu {
+                        match entry {
+                            ribbon::MenuEntry::Command { label, icon, action } => push(
+                                icon.or(Some(item.icon.clone())),
+                                label,
+                                within.clone(),
+                                action,
+                            ),
+                            ribbon::MenuEntry::Check { label, action, .. } => {
+                                push(None, label, within.clone(), action)
+                            }
+                            ribbon::MenuEntry::Button {
+                                label,
+                                icon,
+                                action,
+                                enabled: true,
+                                ..
+                            } => push(Some(icon), label, within.clone(), action),
+                            ribbon::MenuEntry::Heading(heading) => {
+                                within = format!("{place} › {} › {heading}", item.label);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Shows `id`: a diagram or structogram opens; an element is selected, on the diagram shown
+    /// if it is there, else on the first diagram that shows it, and brought into view.
+    fn go_to(&mut self, id: Id, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_file_page(cx);
+        let shown = self.workspace.update(cx, |ws, cx| {
+            let model = ws.doc.model();
+            let rect = if crate::workspace::is_shown(model, id) {
+                ws.open_diagram(id);
+                ws.clear_selection();
+                None
+            } else {
+                let on =
+                    |d: Id| model.view(d).is_some_and(|v| v.presentations_of(id).next().is_some());
+                let diagram = ws.active_diagram.filter(|&d| on(d)).or_else(|| {
+                    model
+                        .subtree(model.root())
+                        .into_iter()
+                        .find(|&d| crate::workspace::is_shown(model, d) && on(d))
+                });
+                let rect = diagram
+                    .and_then(|d| model.view(d))
+                    .and_then(|v| v.presentations_of(id).find_map(|p| p.bounds()));
+                if let Some(d) = diagram {
+                    ws.open_diagram(d);
+                }
+                ws.select_element(id);
+                rect
+            };
+            cx.notify();
+            rect
+        });
+        if let Some(rect) = shown {
+            self.canvas.update(cx, |canvas, cx| canvas.reveal(rect, cx));
+        }
+        window.focus(&self.view_focus(cx), cx);
+    }
+
     /// Puts the open diagram on the clipboard as SVG and as PNG, drawn as on the canvas in the
     /// light theme.
     fn copy_image(&mut self, _: &CopyImage, window: &mut Window, cx: &mut Context<Self>) {
@@ -2009,8 +2230,8 @@ impl MainView {
         cx.notify();
     }
 
-    /// The tabs and below them, unless folded, the ribbon card.
-    fn ribbon(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// What the ribbon's buttons show and allow, from the workspace and the view shown.
+    fn ribbon_state(&self, cx: &App) -> ribbon::State {
         let ws = self.workspace.read(cx);
         let props =
             ws.active_diagram.and_then(|d| ws.doc.model().get(d)).and_then(|e| match e.kind() {
@@ -2024,7 +2245,7 @@ impl MainView {
             Some(allowed) => allowed.span,
             None => !ws.selection.is_empty(),
         };
-        let state = ribbon::State {
+        ribbon::State {
             props,
             structogram,
             tool: ws.tool,
@@ -2034,7 +2255,12 @@ impl MainView {
             can_wrap: has_selection && diagram == Some(DiagramKind::Sequence),
             theme: self.settings.dark,
             language: self.settings.language.clone(),
-        };
+        }
+    }
+
+    /// The tabs and below them, unless folded, the ribbon card.
+    fn ribbon(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = self.ribbon_state(cx);
         let tabs = ribbon::tabs(&state);
         let active = if tabs.iter().any(|(t, _)| *t == self.ribbon_tab) {
             self.ribbon_tab
@@ -2358,7 +2584,29 @@ impl MainView {
                 .when(ws.doc.is_dirty(), |this| {
                     this.child(div().text_sm().text_color(muted).child("•"))
                 })
-                .child(div().flex_1())
+                .child(
+                    div().flex_1().flex().justify_center().child(shell::in_title_bar(
+                        Button::new("find")
+                            .outline()
+                            .small()
+                            .w(px(280.0))
+                            .child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .text_color(muted)
+                                    .child(shell::icon("icons/search.svg").size(px(14.0)))
+                                    .child(div().flex_1().text_left().child(t!("finder.button")))
+                                    .children(gpui_kit::component::kbd::Kbd::binding_for_action(
+                                        &QuickOpen, None, window,
+                                    )),
+                            )
+                            .tooltip(t!("finder.button_tip").to_string())
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(QuickOpen), cx)
+                            }),
+                    )),
+                )
                 .when_some(self.settings.available_update(), |this, version| {
                     let plain = t!("toolbar.update", version = version).to_string();
                     let label = self.update_label(&version, plain);
@@ -2719,6 +2967,40 @@ struct TreeFolds<'a> {
     expanded: &'a HashSet<SharedString>,
 }
 
+/// The entries of the quick search for `id` and what the model tree shows below it, in the
+/// tree's order; `path` names its owners. The project itself is not one.
+fn element_entries(model: &Model, id: Id, path: &str, out: &mut Vec<finder::Entry>) {
+    let Some(e) = model.get(id) else { return };
+    let name = labels::tree_name(model, e);
+    let below = if id == model.root() {
+        String::new()
+    } else {
+        let kind = labels::kind_label(e);
+        let detail = if path.is_empty() { kind } else { format!("{kind} · {path}") };
+        out.push(finder::Entry {
+            icon: icons::element_icon(e),
+            label: name.clone(),
+            detail,
+            target: finder::Target::Element(id),
+        });
+        if path.is_empty() { name } else { format!("{path} › {name}") }
+    };
+    for child in labels::tree_children(model, e) {
+        element_entries(model, child, &below, out);
+    }
+}
+
+/// The text naming a page of the File page.
+fn page_key(page: FilePage) -> &'static str {
+    match page {
+        FilePage::Info => "file_page.info",
+        FilePage::New => "file_page.new",
+        FilePage::Open => "file_page.open",
+        FilePage::Import => "file_page.import",
+        FilePage::Export => "file_page.export",
+    }
+}
+
 fn tree_item(
     model: &Model,
     id: Id,
@@ -3029,6 +3311,10 @@ impl Render for MainView {
             .on_action(cx.listener(Self::import_source))
             .on_action(cx.listener(Self::export_svg))
             .on_action(cx.listener(Self::export_png))
+            .on_action(cx.listener(Self::export_pdf))
+            .on_action(cx.listener(Self::export_all_pdf))
+            .on_action(cx.listener(Self::quick_open))
+            .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::copy_image))
             .on_action(cx.listener(Self::open_recent))
             .on_action(cx.listener(Self::open_sample))

@@ -28,6 +28,45 @@ pub enum FilePage {
 /// What a click does: runs a command and closes the page, or shows a page.
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// A command of a page, shown as a card: its title and note are the `file_page.<key>` and
+/// `file_page.<key>_note` texts. The command palette offers the same commands.
+pub(super) struct Command {
+    pub id: &'static str,
+    pub icon: SharedString,
+    pub key: &'static str,
+    pub enabled: bool,
+    pub action: Box<dyn Action>,
+}
+
+fn command(
+    id: &'static str,
+    icon: SharedString,
+    key: &'static str,
+    enabled: bool,
+    action: impl Action,
+) -> Command {
+    Command { id, icon, key, enabled, action: Box::new(action) }
+}
+
+/// The entries of the column on the left that run a command at once: Save and Save as, then
+/// at its foot Settings, About and Quit. The command palette offers them too.
+pub(super) fn saving_commands() -> [(&'static str, SharedString, &'static str, Box<dyn Action>); 2]
+{
+    [
+        ("file-save", fluent("save"), "file_page.save", Box::new(SaveProject)),
+        ("file-save-as", fluent("save"), "file_page.save_as", Box::new(SaveProjectAs)),
+    ]
+}
+
+pub(super) fn closing_commands() -> [(&'static str, SharedString, &'static str, Box<dyn Action>); 3]
+{
+    [
+        ("file-settings", fluent("settings"), "file_page.settings", Box::new(OpenSettings)),
+        ("file-about", fluent("info"), "file_page.about", Box::new(OpenAbout)),
+        ("file-quit", fluent("dismiss"), "file_page.quit", Box::new(Quit)),
+    ]
+}
+
 /// One of gpui-kit's Lucide icons by its file name, e.g. `lucide("folder-open")`.
 fn lucide(name: &str) -> SharedString {
     format!("icons/{name}.svg").into()
@@ -78,23 +117,9 @@ impl MainView {
             (FilePage::New, fluent("document_add"), t!("file_page.new")),
             (FilePage::Open, lucide("folder-open"), t!("file_page.open")),
         ];
-        let saving = [
-            ("file-save", t!("file_page.save"), Box::new(SaveProject) as Box<dyn Action>),
-            ("file-save-as", t!("file_page.save_as"), Box::new(SaveProjectAs)),
-        ];
         let transfer = [
             (FilePage::Import, fluent("arrow_import"), t!("file_page.import")),
             (FilePage::Export, fluent("arrow_export_ltr"), t!("file_page.export")),
-        ];
-        let bottom = [
-            (
-                "file-settings",
-                fluent("settings"),
-                t!("file_page.settings"),
-                Box::new(OpenSettings) as Box<dyn Action>,
-            ),
-            ("file-about", fluent("info"), t!("file_page.about"), Box::new(OpenAbout)),
-            ("file-quit", fluent("dismiss"), t!("file_page.quit"), Box::new(Quit)),
         ];
         let mut nav = v_flex()
             .flex_none()
@@ -111,18 +136,16 @@ impl MainView {
             let id = SharedString::from(format!("file-page-{p:?}"));
             nav = nav.child(nav_item(id, icon, label, p == page, cx).on_click(self.show(p, cx)));
         }
-        for (id, label, action) in saving {
-            nav = nav.child(
-                nav_item(id, fluent("save"), label, false, cx).on_click(self.run(action, cx)),
-            );
+        for (id, icon, key, action) in saving_commands() {
+            nav = nav.child(nav_item(id, icon, t!(key), false, cx).on_click(self.run(action, cx)));
         }
         for (p, icon, label) in transfer {
             let id = SharedString::from(format!("file-page-{p:?}"));
             nav = nav.child(nav_item(id, icon, label, p == page, cx).on_click(self.show(p, cx)));
         }
         nav = nav.child(div().flex_1());
-        for (id, icon, label, action) in bottom {
-            nav = nav.child(nav_item(id, icon, label, false, cx).on_click(self.run(action, cx)));
+        for (id, icon, key, action) in closing_commands() {
+            nav = nav.child(nav_item(id, icon, t!(key), false, cx).on_click(self.run(action, cx)));
         }
         let content = match page {
             FilePage::Info => self.info_page(cx),
@@ -186,16 +209,91 @@ impl MainView {
             .child(div().child(counts))
     }
 
+    /// The commands of a page, as cards in this order; the Open and Info pages have none.
+    pub(super) fn page_commands(&self, page: FilePage, cx: &App) -> Vec<Command> {
+        match page {
+            FilePage::Info | FilePage::Open => Vec::new(),
+            FilePage::New => vec![
+                command("new-project", fluent("document_add"), "new_project", true, NewProject),
+                command("open-sample", lucide("book-open"), "sample", true, OpenSample),
+            ],
+            FilePage::Import => vec![
+                command("import-astah", fluent("arrow_import"), "import_astah", true, ImportAstah),
+                command(
+                    "import-mdj",
+                    fluent("arrow_import"),
+                    "import_staruml",
+                    true,
+                    ImportStarUml,
+                ),
+                command("import-mermaid", fluent("code"), "import_mermaid", true, ImportMermaid),
+                command(
+                    "paste-mermaid",
+                    fluent("clipboard_paste"),
+                    "paste_mermaid",
+                    true,
+                    PasteMermaid,
+                ),
+                command(
+                    "import-nsd",
+                    fluent("flowchart"),
+                    "import_structogram",
+                    true,
+                    ImportStructogram,
+                ),
+                command("import-sql", fluent("code"), "import_sql", true, ImportSql),
+            ],
+            FilePage::Export => {
+                let ws = self.workspace.read(cx);
+                let shown = ws.active_diagram.is_some();
+                let er = ws.active_diagram.and_then(|d| ws.doc.model().get(d)).is_some_and(|e| {
+                    matches!(e.kind(), ElementKind::Diagram(p) if p.diagram == DiagramKind::EntityRelationship)
+                });
+                let structogram = self.active_structogram(cx).is_some();
+                vec![
+                    command("export-svg", fluent("image"), "export_svg", shown, ExportSvg),
+                    command("export-png", fluent("image"), "export_png", shown, ExportPng),
+                    command("export-pdf", fluent("document_pdf"), "export_pdf", shown, ExportPdf),
+                    command(
+                        "export-all-pdf",
+                        fluent("document_pdf"),
+                        "export_all_pdf",
+                        true,
+                        ExportAllPdf,
+                    ),
+                    command(
+                        "export-astah",
+                        fluent("arrow_export_ltr"),
+                        "export_astah",
+                        true,
+                        ExportAstah,
+                    ),
+                    command("export-sql", fluent("code"), "export_sql", er, ExportSql),
+                    command(
+                        "export-nsd",
+                        fluent("flowchart"),
+                        "export_structogram",
+                        structogram,
+                        crate::nsd::ExportStructogram,
+                    ),
+                ]
+            }
+        }
+    }
+
+    /// The cards of a page's commands.
+    fn command_cards(&self, page: FilePage, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        self.page_commands(page, cx)
+            .into_iter()
+            .map(|c| {
+                let card = card(c.id, c.icon, c.key, c.enabled, cx);
+                if c.enabled { card.on_click(self.run(c.action, cx)) } else { card }
+            })
+            .collect()
+    }
+
     fn new_page(&self, cx: &mut Context<Self>) -> Div {
-        page(t!("file_page.new"))
-            .child(
-                card("new-project", fluent("document_add"), "new_project", true, cx)
-                    .on_click(self.run(Box::new(NewProject), cx)),
-            )
-            .child(
-                card("open-sample", lucide("book-open"), "sample", true, cx)
-                    .on_click(self.run(Box::new(OpenSample), cx)),
-            )
+        page(t!("file_page.new")).children(self.command_cards(FilePage::New, cx))
     }
 
     fn open_page(&self, cx: &mut Context<Self>) -> Div {
@@ -239,30 +337,7 @@ impl MainView {
 
     fn import_page(&self, cx: &mut Context<Self>) -> Div {
         page(t!("file_page.import"))
-            .child(
-                card("import-astah", fluent("arrow_import"), "import_astah", true, cx)
-                    .on_click(self.run(Box::new(ImportAstah), cx)),
-            )
-            .child(
-                card("import-mdj", fluent("arrow_import"), "import_staruml", true, cx)
-                    .on_click(self.run(Box::new(ImportStarUml), cx)),
-            )
-            .child(
-                card("import-mermaid", fluent("code"), "import_mermaid", true, cx)
-                    .on_click(self.run(Box::new(ImportMermaid), cx)),
-            )
-            .child(
-                card("paste-mermaid", fluent("clipboard_paste"), "paste_mermaid", true, cx)
-                    .on_click(self.run(Box::new(PasteMermaid), cx)),
-            )
-            .child(
-                card("import-nsd", fluent("flowchart"), "import_structogram", true, cx)
-                    .on_click(self.run(Box::new(ImportStructogram), cx)),
-            )
-            .child(
-                card("import-sql", fluent("code"), "import_sql", true, cx)
-                    .on_click(self.run(Box::new(ImportSql), cx)),
-            )
+            .children(self.command_cards(FilePage::Import, cx))
             .child(section(t!("file_page.source"), cx))
             .children(SOURCE_LANGUAGES.map(|(language, id, label)| {
                 // Files or a whole folder, searched through: a button for each.
@@ -292,61 +367,12 @@ impl MainView {
     }
 
     fn export_page(&self, cx: &mut Context<Self>) -> Div {
-        let ws = self.workspace.read(cx);
-        let shown = ws.active_diagram.is_some();
-        let er = ws
-            .active_diagram
-            .and_then(|d| ws.doc.model().get(d))
-            .is_some_and(|e| matches!(e.kind(), ElementKind::Diagram(p) if p.diagram == DiagramKind::EntityRelationship));
-        let structogram = self.active_structogram(cx).is_some();
-        let entry = |id: &'static str,
-                     icon: SharedString,
-                     key: &str,
-                     enabled: bool,
-                     action: Box<dyn Action>,
-                     cx: &mut Context<Self>| {
-            let card = card(id, icon, key, enabled, cx);
-            if enabled { card.on_click(self.run(action, cx)) } else { card }
-        };
-        page(t!("file_page.export"))
-            .child(entry(
-                "export-svg",
-                fluent("image"),
-                "export_svg",
-                shown,
-                Box::new(ExportSvg),
-                cx,
-            ))
-            .child(entry(
-                "export-png",
-                fluent("image"),
-                "export_png",
-                shown,
-                Box::new(ExportPng),
-                cx,
-            ))
-            .child(entry(
-                "export-astah",
-                fluent("arrow_export_ltr"),
-                "export_astah",
-                true,
-                Box::new(ExportAstah),
-                cx,
-            ))
-            .child(entry("export-sql", fluent("code"), "export_sql", er, Box::new(ExportSql), cx))
-            .child(entry(
-                "export-nsd",
-                fluent("flowchart"),
-                "export_structogram",
-                structogram,
-                Box::new(crate::nsd::ExportStructogram),
-                cx,
-            ))
+        page(t!("file_page.export")).children(self.command_cards(FilePage::Export, cx))
     }
 }
 
 /// The languages the source import reads: what, the id of its card and its name's text.
-const SOURCE_LANGUAGES: [(SourceLanguage, &str, &str); 4] = [
+pub(super) const SOURCE_LANGUAGES: [(SourceLanguage, &str, &str); 4] = [
     (SourceLanguage::Java, "java", "menu.java"),
     (SourceLanguage::CSharp, "csharp", "menu.csharp"),
     (SourceLanguage::Cpp, "cpp", "menu.cpp"),

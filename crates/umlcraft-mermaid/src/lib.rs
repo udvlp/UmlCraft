@@ -4,10 +4,10 @@
 //! the way an MCP client builds a diagram, checked as theirs are, and laid out afterwards by
 //! `arrange_diagram`; Mermaid's own layout is not kept, as Mermaid has none in its text.
 //!
-//! Read are class, state, sequence, entity relationship diagrams, flowcharts and mind maps, from
-//! a file of Mermaid code or from the `mermaid` code blocks of a Markdown file. What a reader
-//! does not understand is left out and listed in [`Import::skipped`]; styling (`classDef`,
-//! `style`, `click`, …) is left out silently.
+//! Read are class, state, sequence, entity relationship and requirement diagrams, flowcharts and
+//! mind maps, from a file of Mermaid code or from the `mermaid` code blocks of a Markdown file.
+//! What a reader does not understand is left out and listed in [`Import::skipped`]; styling
+//! (`classDef`, `style`, `click`, …) is left out silently.
 
 use serde_json::{Value, json};
 
@@ -15,6 +15,7 @@ mod class;
 mod er;
 mod flowchart;
 mod mindmap;
+mod requirement;
 mod sequence;
 mod state;
 mod text;
@@ -28,6 +29,7 @@ pub enum Kind {
     EntityRelationship,
     Flowchart,
     MindMap,
+    Requirement,
 }
 
 /// A diagram of an import: its kind, name, and the call that creates it (whose reply has its
@@ -87,6 +89,7 @@ pub fn translate(text: &str, owner: &str, name: &str) -> Result<Import, Error> {
             "erDiagram" => Kind::EntityRelationship,
             "flowchart" | "flowchart-elk" | "graph" => Kind::Flowchart,
             "mindmap" => Kind::MindMap,
+            "requirementDiagram" => Kind::Requirement,
             other => return Err(Error::Unsupported(other.to_owned())),
         };
         // A `title` statement names the diagram as the front matter does.
@@ -106,6 +109,7 @@ pub fn translate(text: &str, owner: &str, name: &str) -> Result<Import, Error> {
             Kind::EntityRelationship => er::build(&rest, &mut out),
             Kind::Flowchart => flowchart::build(header, &rest, &mut out),
             Kind::MindMap => mindmap::build(&rest, &mut out),
+            Kind::Requirement => requirement::build(&rest, &mut out),
         }
         let call = out.diagram;
         import.diagrams.push(Diagram { kind, name, call });

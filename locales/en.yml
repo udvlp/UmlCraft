@@ -681,6 +681,7 @@ dialog:
   export_partial: "%{count} details of the project could not be carried over to the .asta format."
   export_partial_detail: "The interface to the .asta format cannot express these:\n%{items}"
   image_failed: The diagram could not be saved as an image.
+  pdf_failed: The PDF could not be saved.
   copy_image_failed: The diagram could not be copied as an image.
   astah_missing: Exporting to the .asta format needs an application that is not installed.
   astah_missing_detail: "UmlCraft writes .asta projects through the programming interface of the application the format belongs to. It must be installed, or the environment variable ASTAH_HOME must point to its install folder; then restart UmlCraft."
@@ -1232,6 +1233,12 @@ sql:
   export_generated: "%{table}.%{column}: generated in the other dialect, a plain column here"
   export_auto_increment: "%{table}.%{column}: MySQL only counts a column that leads the key or is unique, so no AUTO_INCREMENT"
   export_default: "%{table}.%{column}: %{default} has no counterpart in this dialect and is left out"
+finder:
+  elements: Find an element or diagram …
+  commands: Find a command …
+  button: Search
+  button_tip: "Find an element or diagram (Ctrl+P); commands: Ctrl+Shift+P"
+
 file_page:
   back: Back
   info: Info
@@ -1265,7 +1272,7 @@ file_page:
   import_staruml: StarUML project (.mdj)
   import_staruml_note: Take over model and class, use case, component and deployment diagrams from StarUML
   import_mermaid: Mermaid file (.mmd, .md)
-  import_mermaid_note: Class, state, sequence, ER diagrams, flowcharts and mind maps from Mermaid code, into the open project
+  import_mermaid_note: Class, state, sequence, ER and requirement diagrams, flowcharts and mind maps from Mermaid code, into the open project
   paste_mermaid: Mermaid from the clipboard
   paste_mermaid_note: Mermaid code, from an AI or a wiki page, as a diagram in the open project
   import_structogram: Structogram (.nsd)
@@ -1276,6 +1283,10 @@ file_page:
   export_svg_note: The diagram shown as a vector graphic
   export_png: Diagram as PNG
   export_png_note: The diagram shown as an image
+  export_pdf: Diagram as PDF
+  export_pdf_note: The diagram shown for printing, on one page
+  export_all_pdf: All diagrams as PDF
+  export_all_pdf_note: Every diagram and structogram of the project on a page of its own
   export_astah: Astah project (.asta)
   export_astah_note: The project as a file for Astah
   export_sql: ER diagram as SQL

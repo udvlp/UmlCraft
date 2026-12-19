@@ -616,6 +616,8 @@ pub struct DiagramCanvas {
     pub corner_radius: f32,
     /// A diagram shown for the first time waits for the layout to know where its origin goes.
     home_pending: bool,
+    /// A rectangle (diagram units) to bring into view once the canvas is drawn ([`Self::reveal`]).
+    reveal_pending: Option<Rect>,
     /// The scene as last painted; mouse handling works on what the user sees.
     scene: Rc<Scene>,
     drag: Option<Drag>,
@@ -772,6 +774,7 @@ impl DiagramCanvas {
             bounds: Rc::new(Cell::new(Bounds::default())),
             corner_radius: 0.0,
             home_pending: false,
+            reveal_pending: None,
             lanes_at_start: None,
             scene: Rc::new(Scene::empty()),
             drag: None,
@@ -882,6 +885,35 @@ impl DiagramCanvas {
             f32::from(center.y) - c.y * self.zoom,
         );
         cx.notify();
+    }
+
+    /// Brings `rect` (diagram units) into view when the canvas is drawn next, after a diagram
+    /// it opens has its zoom and pan: centered, unless it is wholly visible already.
+    pub fn reveal(&mut self, rect: Rect, cx: &mut Context<Self>) {
+        self.reveal_pending = Some(rect);
+        cx.notify();
+    }
+
+    fn pan_to(&mut self, rect: Rect) {
+        let area = self.view_area();
+        let (w, h) = (f32::from(area.size.width), f32::from(area.size.height));
+        let (left, top) = (
+            (f32::from(area.origin.x) - self.pan.x) / self.zoom,
+            (f32::from(area.origin.y) - self.pan.y) / self.zoom,
+        );
+        let inside = rect.x >= left
+            && rect.y >= top
+            && rect.x + rect.width <= left + w / self.zoom
+            && rect.y + rect.height <= top + h / self.zoom;
+        if inside {
+            return;
+        }
+        let c = rect.center();
+        let center = area.center();
+        self.pan = MPoint::new(
+            f32::from(center.x) - c.x * self.zoom,
+            f32::from(center.y) - c.y * self.zoom,
+        );
     }
 
     /// The middle of the view, in diagram units.
@@ -3779,6 +3811,11 @@ impl Render for DiagramCanvas {
         if self.home_pending && !self.bounds.get().is_empty() {
             self.home_pending = false;
             self.pan = self.home();
+        }
+        if !self.bounds.get().is_empty()
+            && let Some(rect) = self.reveal_pending.take()
+        {
+            self.pan_to(rect);
         }
         let font_family = diagram_font();
         let key = {

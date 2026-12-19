@@ -37,12 +37,14 @@ usage:
       Adds an `umlcraft` server with this program to each installed AI client. Without a
       folder the server may read and write in the Documents folder. Missing folders are
       made.
-  umlcraft-cli export PROJECT.ucraft --diagram NAME|ID --out FILE
-  umlcraft-cli export PROJECT.ucraft --all --out-dir DIR [--format svg|png]
+  umlcraft-cli export PROJECT.ucraft --diagram NAME|ID --out FILE [--page PAPER]
+  umlcraft-cli export PROJECT.ucraft --all --out FILE.pdf [--page PAPER]
+  umlcraft-cli export PROJECT.ucraft --all --out-dir DIR [--format svg|png|pdf] [--page PAPER]
       Writes a diagram or structogram as an image, as the MCP tool `export_image` does: the
-      format by the extension of FILE (.svg, .png, .nsd for a structogram), or each one to a
-      file in DIR named after it (default svg). Existing files are replaced, missing folders
-      made.
+      format by the extension of FILE (.svg, .png, .pdf, .nsd for a structogram), all of them
+      into one PDF, a page each, or each one to a file in DIR named after it (default svg).
+      A PDF's pages are as large as the drawing, or sheets of PAPER (a4, a3, letter).
+      Existing files are replaced, missing folders made.
   umlcraft-cli --version";
 
 fn main() -> ExitCode {

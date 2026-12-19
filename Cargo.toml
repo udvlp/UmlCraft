@@ -21,6 +21,7 @@ umlcraft-asta = { path = "crates/umlcraft-asta" }
 umlcraft-asta-export = { path = "crates/umlcraft-asta-export" }
 umlcraft-mdj = { path = "crates/umlcraft-mdj" }
 umlcraft-mermaid = { path = "crates/umlcraft-mermaid" }
+umlcraft-pdf = { path = "crates/umlcraft-pdf" }
 umlcraft-reverse = { path = "crates/umlcraft-reverse" }
 umlcraft-nsd = { path = "crates/umlcraft-nsd" }
 umlcraft-nsd-code = { path = "crates/umlcraft-nsd-code" }
@@ -48,6 +49,11 @@ sys-locale = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # PNG export rasterizes the SVG export; diagrams contain no raster images.
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+# PDF export: the SVG export's tree written as PDF, its fonts subset and embedded. svg2pdf
+# would do it, but follows an older resvg; miniz_oxide is in the tree already.
+pdf-writer = "0.16"
+subsetter = "0.2"
+miniz_oxide = "0.8"
 # The app's own icons (assets/icons), embedded in umlcraft.exe.
 rust-embed = { version = "8", features = ["interpolate-folder-path", "include-exclude"] }
 # The app icon in umlcraft.exe.

@@ -6,7 +6,7 @@ The crates depend on one another only downwards, through these layers:
 
 | Layer | Crates | What they hold |
 |---|---|---|
-| 0 | `umlcraft-nsd`, `umlcraft-screenshot`, `umlcraft-mermaid` | The structogram model, which knows nothing of UML; the window capture; Mermaid read as calls of the MCP tools |
+| 0 | `umlcraft-nsd`, `umlcraft-screenshot`, `umlcraft-mermaid`, `umlcraft-pdf` | The structogram model, which knows nothing of UML; the window capture; Mermaid read as calls of the MCP tools; SVG drawings as PDF |
 | 1 | `umlcraft-model` | Elements, presentations, operations and undo |
 | 2 | `umlcraft-notation`, `umlcraft-format` | Drawing and editing the way the app does; the file format |
 | 3 | `umlcraft-asta`, `umlcraft-mdj`, `umlcraft-erm-sql` | Reading Astah's and StarUML's files; SQL in and out |
@@ -223,7 +223,22 @@ and `gpui-component`:
 - `png.rs` rasterizes the SVG export (`umlcraft_notation::svg`) with `resvg` for PNG export, at
   twice the canvas size and with the system's fonts, on a background thread. `png::copy` puts
   both on the clipboard in one item, as the formats `image/svg+xml` and `PNG` (on Windows):
-  Word and PowerPoint take the SVG as a vector image, other programs the PNG.
+  Word and PowerPoint take the SVG as a vector image, other programs the PNG. `png::pdf`
+  turns the same SVGs into a PDF (see "PDF export" below), on A4, or on Letter where the
+  locale is the US's or Canada's.
+- `finder.rs` is the quick search (Ctrl+P, or the search field in the title bar) and the
+  command palette (Ctrl+Shift+P): one dialog with a searchable gpui-component `List` over a
+  list of `finder::Entry`s, ranked by `finder::ranked` (whole name, prefix, word start,
+  substring, then the letters in order; the shorter name first among equals). The entries are
+  built when the dialog opens: for the quick search every element and diagram in the order of
+  the model tree (`element_entries`), for the palette the commands of the File page
+  (`file_page::page_commands`, the same list its cards are drawn from) and of the ribbon
+  (`ribbon::tabs` and `ribbon::groups` over the current `ribbon::State`, menus included), each
+  with its icon and the shortcut bound to its action. Choosing an element opens it if it is a
+  diagram, else selects it on the open diagram or the first one showing it and asks the
+  canvas to bring its bounds into view (`Canvas::reveal`); the canvas pans in its next render,
+  after it has laid the diagram out. A command is dispatched to the view shown, as the
+  ribbon's buttons are.
 - `settings.rs` stores recent files, language, theme, the visibility column
   (`visibilityColumn`) and whether abstract classes show «abstract» instead of `{abstract}`
   (`abstractStereotype`) in `UmlCraft/settings.json` in the platform's settings folder (`%APPDATA%` on Windows,
@@ -699,7 +714,8 @@ calls that need what it would have made. The diagrams are one undo step. The app
 File › Import › Mermaid file and Mermaid from the clipboard call the same tool through
 `AppHost` and name the step themselves. Going through the tools, an import is checked and
 laid out as a client's diagram is, and every reader stays small: one module per Mermaid
-diagram type, `class`, `state`, `sequence`, `er`, `flowchart` and `mindmap`, each reading
+diagram type, `class`, `state`, `sequence`, `er`, `requirement`, `flowchart` and
+`mindmap`, each reading
 the statements into a list and then making the calls.
 
 - **Class diagrams**: Mermaid's members (`+String name`, `+area()* double`, `count$`) are
@@ -724,11 +740,34 @@ the statements into a list and then making the calls.
   brings the foreign key, so attributes marked `FK` are left out.
 - **Flowcharts** map Mermaid's shapes to the flowchart tools (`{}` decision, `[()]` database,
   `[[]]` predefined process, …); subgraphs are not drawn, their nodes are.
+- **Requirement diagrams**: a requirement keeps `id` and `text` as identifier and text;
+  Mermaid's kinds other than `requirement` become stereotypes, `risk` and `verifymethod` the
+  documentation. An `element` that verifies something and satisfies or refines nothing
+  becomes a test case, others a class. A relation SysML does not allow between its ends (an
+  element that `copies`) is skipped with its line rather than refused, as the tools would.
 - **Mind maps** follow the indentation.
 
 Mermaid's styling (`classDef`, `style`, `click`, …) is left out silently; other statements
 not read are listed with their line. Markdown brings each ```` ```mermaid ```` block, counted
 in the Markdown file's lines.
+
+## PDF export
+
+`umlcraft-pdf` turns the SVGs the image export writes (`umlcraft_notation::svg`, and
+`umlcraft_nsd::svg` for structograms) into a PDF of one page each, with `pdf-writer`. No
+crate converting SVG to PDF builds against the `usvg` UmlCraft uses for PNG, so the crate
+walks the tree `usvg` makes itself: groups become `cm` with their clip paths, paths are
+filled and stroked with their dashes, caps and joins, opacity goes through `ExtGState`s, and
+embedded SVG pictures are drawn as groups. Text is drawn glyph by glyph from the positions
+`usvg` lays out (`positioned_glyphs`), so a PDF shows the letters where the PNG does; each
+font used is embedded as a subset (`subsetter`), as a CID font with Identity-H encoding, the
+widths from `ttf-parser` and a `ToUnicode` map so that text can be searched and copied. The
+content streams and fonts are Flate compressed (`miniz_oxide`). The fonts are found as for
+PNG (`fontdb` with the system's fonts). A page fits the drawing (`Page::Fit`) or is a paper
+size, turned to the drawing's shape, with a 15 mm margin; a drawing larger than that is
+scaled down, never up, and sits at the top, centered. The app, `export_image` (`.pdf`, with
+`diagrams` for several pages and `page`) and `umlcraft-cli export --format pdf` call
+`umlcraft_pdf::document`; the document's title is the diagrams' names.
 
 ## Source import
 

@@ -1080,11 +1080,12 @@ pub fn list() -> Vec<Value> {
             "import_mermaid",
             "Makes diagrams from Mermaid code (`text`): class diagrams (classDiagram), state \
              machines (stateDiagram-v2), sequence diagrams (sequenceDiagram, fragments \
-             included), ER diagrams in IE notation (erDiagram), flowcharts (flowchart, graph) \
-             and mind maps (mindmap); Markdown with ```mermaid blocks makes one per block. \
-             The diagrams are laid out by UmlCraft, as one undo step, the last one shown. The \
-             reply lists them, the lines not read (`skipped`: styling is left out silently) \
-             and what UmlCraft refused to draw (`failed`).",
+             included), ER diagrams in IE notation (erDiagram), requirement diagrams \
+             (requirementDiagram), flowcharts (flowchart, graph) and mind maps (mindmap); \
+             Markdown with ```mermaid blocks makes one per block. The diagrams are laid out \
+             by UmlCraft, as one undo step, the last one shown. The reply lists them, the \
+             lines not read (`skipped`: styling is left out silently) and what \
+             UmlCraft refused to draw (`failed`).",
             json!({
                 "text": text("The Mermaid code, or Markdown with Mermaid blocks."),
                 "owner": id("Package to put the diagrams in; the model's root if omitted."),
@@ -1112,16 +1113,24 @@ pub fn list() -> Vec<Value> {
         ),
         tool(
             "export_image",
-            "Writes a diagram or structogram as an SVG or PNG image to a write folder (by the \
-             extension); a structogram also as a Structorizer file (.nsd). A very large \
-             diagram comes out as a smaller PNG. An existing file is replaced only with \
-             `overwrite`.",
+            "Writes a diagram or structogram as an SVG, PNG or PDF image to a write folder (by \
+             the extension); a structogram also as a Structorizer file (.nsd). A very large \
+             diagram comes out as a smaller PNG. A PDF keeps lines and text as vectors, its \
+             text searchable, and can hold several diagrams, a page each. An existing file is \
+             replaced only with `overwrite`.",
             json!({
-                "diagram": id("The diagram or structogram."),
-                "path": text("The file: .svg, .png, or .nsd for a structogram."),
+                "diagram": id("The diagram or structogram; the one shown if omitted."),
+                "diagrams": { "type": "array", "items": { "type": "string" },
+                              "description": "Instead of `diagram`, for a .pdf: the diagrams \
+                                              and structograms, a page each, in this order." },
+                "page": { "type": "string", "enum": ["fit", "a4", "a3", "letter"],
+                          "description": "For a .pdf: pages as large as each drawing (fit, \
+                                          the default), or sheets of paper, turned to the \
+                                          drawing, which keeps its size unless it is larger." },
+                "path": text("The file: .svg, .png, .pdf, or .nsd for a structogram."),
                 "overwrite": flag("Replace the file if it exists."),
             }),
-            &["diagram", "path"],
+            &["path"],
         ),
         tool(
             "export_sql",

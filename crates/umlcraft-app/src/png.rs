@@ -33,6 +33,30 @@ pub fn from_svg(svg: &str, scale: f32) -> anyhow::Result<Vec<u8>> {
     Ok(pixmap.encode_png()?)
 }
 
+/// The system's fonts, loaded once, for the PDF export.
+fn fonts() -> std::sync::Arc<usvg::fontdb::Database> {
+    static FONTS: std::sync::OnceLock<std::sync::Arc<usvg::fontdb::Database>> =
+        std::sync::OnceLock::new();
+    FONTS
+        .get_or_init(|| {
+            let mut fonts = usvg::fontdb::Database::new();
+            fonts.load_system_fonts();
+            std::sync::Arc::new(fonts)
+        })
+        .clone()
+}
+
+/// SVG exports as a PDF, a page each on a sheet of the paper used where the user lives (Letter
+/// in the United States and Canada, else A4), with the system's fonts embedded.
+pub fn pdf(svgs: &[String], title: &str) -> anyhow::Result<Vec<u8>> {
+    let region = sys_locale::get_locale().unwrap_or_default();
+    let letter = ["-US", "-CA", "_US", "_CA"].iter().any(|r| region.ends_with(r));
+    let paper = if letter { umlcraft_pdf::Paper::Letter } else { umlcraft_pdf::Paper::A4 };
+    let svgs: Vec<&str> = svgs.iter().map(String::as_str).collect();
+    let creator = format!("UmlCraft {}", env!("CARGO_PKG_VERSION"));
+    Ok(umlcraft_pdf::document(&svgs, umlcraft_pdf::Page::Paper(paper), fonts(), title, &creator)?)
+}
+
 /// A screenshot as a PNG image, shrunk to `scale` of its size (at most 1).
 pub fn from_rgba(image: umlcraft_screenshot::Image, scale: f32) -> Result<Vec<u8>, String> {
     let size = tiny_skia::IntSize::from_wh(image.width, image.height).ok_or("empty image")?;

@@ -3,7 +3,7 @@
 
 use super::*;
 
-const CLASS: &str = r#"---
+pub(super) const CLASS: &str = r#"---
 title: Animals
 ---
 classDiagram
@@ -58,7 +58,7 @@ const STATE: &str = "stateDiagram-v2
     note right of Crash : expensive
 ";
 
-const SEQUENCE: &str = "sequenceDiagram
+pub(super) const SEQUENCE: &str = "sequenceDiagram
     autonumber
     participant A as Alice
     actor B as Bob
@@ -308,4 +308,74 @@ fn markdown_brings_each_block_and_one_undo_takes_all() {
     assert_eq!(find(host.document().model(), "Animal"), None);
     let refused = refusal(&mut host, "import_mermaid", json!({ "text": "pie\n  \"a\" : 1" }));
     assert!(refused.contains("pie"), "{refused}");
+}
+
+const REQUIREMENTS: &str = r#"requirementDiagram
+
+    requirement test_req {
+    id: 1
+    text: the test text.
+    risk: high
+    verifymethod: test
+    }
+
+    functionalRequirement test_req2 {
+    id: 1.1
+    text: the second test text.
+    risk: low
+    verifymethod: inspection
+    }
+
+    designConstraint test_req6 {
+    id: 1.5
+    text: the sixth test text.
+    risk: medium
+    verifymethod: analysis
+    }
+
+    element test_entity {
+    type: simulation
+    }
+
+    element test_entity2 {
+    type: word doc
+    docRef: reqs/test_entity
+    }
+
+    test_entity - satisfies -> test_req2
+    test_req - traces -> test_req2
+    test_req - contains -> test_req6
+    test_entity2 - verifies -> test_req
+    test_req <- copies - test_entity2
+"#;
+
+#[test]
+fn requirement_diagrams_keep_ids_texts_and_relations() {
+    let mut host = Headless::new();
+    let reply = import(&mut host, REQUIREMENTS);
+    draw(&mut host, &reply);
+    assert_eq!(reply["failed"], json!([]), "{reply}");
+    // SysML copies only requirements.
+    assert_eq!(
+        reply["skipped"],
+        json!([{ "line": 37, "text": "test_req <- copies - test_entity2" }])
+    );
+    let diagram = shown(&mut host, &reply["diagrams"][0]);
+    assert_eq!(names(&diagram, "nodes", "requirement"), ["test_req", "test_req2", "test_req6"]);
+    assert_eq!(names(&diagram, "nodes", "testCase"), ["test_entity2"]);
+    assert_eq!(names(&diagram, "nodes", "class"), ["test_entity"]);
+    let model = host.document().model();
+    let req = model.get(find(model, "test_req2").unwrap()).unwrap();
+    let ElementKind::Requirement(props) = req.kind() else { panic!("{req:?}") };
+    assert_eq!((props.identifier.as_str(), props.text.as_str()), ("1.1", "the second test text."));
+    assert_eq!(req.data().stereotypes, ["functionalRequirement"]);
+    assert_eq!(req.data().documentation, "risk: low\nverifymethod: inspection");
+    // `contains` moves the contained requirement into its container.
+    let six = model.get(find(model, "test_req6").unwrap()).unwrap();
+    assert_eq!(six.owner(), find(model, "test_req"));
+    let entity = model.get(find(model, "test_entity2").unwrap()).unwrap();
+    assert_eq!(entity.data().documentation, "type: word doc\ndocref: reqs/test_entity");
+    let lines = diagram["lines"].as_array().unwrap();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    checked(&host);
 }
