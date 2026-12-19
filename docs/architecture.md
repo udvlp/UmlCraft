@@ -9,7 +9,7 @@ The crates depend on one another only downwards, through these layers:
 | 0 | `umlcraft-nsd`, `umlcraft-screenshot` | The structogram model, which knows nothing of UML; the window capture |
 | 1 | `umlcraft-model` | Elements, presentations, operations and undo |
 | 2 | `umlcraft-notation`, `umlcraft-format` | Drawing and editing the way the app does; the file format |
-| 3 | `umlcraft-asta`, `umlcraft-erm-sql` | Reading Astah's files; SQL in and out |
+| 3 | `umlcraft-asta`, `umlcraft-mdj`, `umlcraft-erm-sql` | Reading Astah's and StarUML's files; SQL in and out |
 | 4 | `umlcraft-reverse`, `umlcraft-asta-export`, `umlcraft-mcp` | Source import, export through Astah, the MCP tools |
 | 5 | `umlcraft-nsd-code`, `umlcraft-cli` | Structograms from and to code; the command line |
 | 6 | `umlcraft-app` | The app |
@@ -667,6 +667,26 @@ subtype group becomes the IS-A node at its symbol with right-angled lines to the
 The format details are kept in local notes (`docs/asta-format.md`) that are not published.
 Two examples help when exploring files: `asta-dump` (raw objects) and `asta-import` (the
 resulting model).
+
+## .mdj import
+
+`umlcraft-mdj` reads StarUML's `.mdj` files, which are JSON: a `Project` whose
+`ownedElements` hold models, packages, classifiers and diagrams, every object typed by
+`_type`, references written as `{"$ref": id}`, fields left out while they keep their default.
+`map` indexes every object by `_id`, then builds the model through `Model::apply` in the same
+order as the `.asta` import: elements, then features (so `type` texts link to the classifiers
+they name, through `member::parse_type`), objects' classifiers and slots, relationships, and
+last the diagrams. The project's only `UMLModel` becomes the root; several become packages.
+Class, package, object, use case, component and deployment diagrams keep the boxes' bounds;
+a line keeps the points between its first and last, which lie on the boxes' borders, and a
+right-angled one (line style 0 or 2) also where it leaves and reaches its boxes, so its end
+segments stay straight. StarUML's notes are views only; each becomes a comment next to the
+diagram, annotating what its links reach. Labels on lines are placed anew. Navigability is
+read in both forms StarUML has written: `navigable`/`notNavigable` since StarUML 6, a flag
+before. What is skipped, refused or not placed is counted as for `.asta` files. The format is
+described in BurkhalterY/umlcraft's `MECHANICS.md`, read from StarUML 7.1.1; no code of
+either was taken over. `UMLCRAFT_MDJ_DIR` lets `cargo test -p umlcraft-mdj` import every
+`.mdj` in a folder and check the model's rules.
 
 ## Source import
 

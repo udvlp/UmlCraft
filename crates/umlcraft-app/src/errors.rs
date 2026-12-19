@@ -164,6 +164,16 @@ pub fn asta_error(err: &umlcraft_asta::AstaError) -> String {
     }
 }
 
+/// Why an `.mdj` file could not be imported.
+pub fn mdj_error(err: &umlcraft_mdj::MdjError) -> String {
+    use umlcraft_mdj::MdjError;
+    match err {
+        MdjError::Io(err) => err.to_string(),
+        MdjError::Json(_) | MdjError::NoProject => t!("error.not_mdj").to_string(),
+        MdjError::TooLarge => t!("error.mdj_too_large").to_string(),
+    }
+}
+
 /// Why the export to an `.asta` file failed. What Astah or Java say themselves stays as they
 /// say it.
 pub fn export_error(err: &umlcraft_asta_export::ExportError) -> String {

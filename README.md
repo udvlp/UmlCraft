@@ -1,7 +1,8 @@
 # UmlCraft
 
 A UML modeling tool written in Rust with [GPUI](https://gpui.rs), built from scratch. It opens
-and writes `.asta` project files and imports Java, C#, C++ and Python source code. Developed
+and writes `.asta` project files, opens StarUML's `.mdj` files and imports Java, C#, C++ and
+Python source code. Developed
 and maintained by Ulf Haueisen ([@udvlp](https://github.com/udvlp)).
 
 ![UmlCraft with the sample project's state machine diagram](assets/screenshot.png)
@@ -61,6 +62,13 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
 - **Open `.asta` files** (File › Import .asta project, or simply open the file): Astah project
   files with the model, all UML diagram kinds above, ER, requirement, communication and data flow diagrams, requirement tables, CRUD matrices, mind maps, traceability maps, timing diagrams and flowcharts, positions, sizes, waypoints, line styles, notes,
   free texts and lines, and colors. Anything UmlCraft cannot represent yet is skipped and reported.
+- **Open StarUML's `.mdj` files** (File › Import › StarUML project (.mdj), or simply open the
+  file): the model with packages, classes, interfaces, enumerations, data types, actors, use
+  cases, components, nodes, artifacts and objects, their members, relationships, constraints
+  and tags, and class, package, object, use case, component and deployment diagrams with
+  positions, sizes, waypoints, line styles, notes and colors. Labels on lines are placed anew.
+  Sequence, state machine, activity and StarUML's other diagram kinds are skipped and
+  reported.
 - **Export to `.asta`** (File › Export › .asta project …): writes `.asta` files through the
   official API of an installed Astah; without one the menu item explains what is missing. What
   the API cannot express is reported. See

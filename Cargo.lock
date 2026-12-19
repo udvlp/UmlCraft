@@ -7210,6 +7210,7 @@ dependencies = [
  "umlcraft-erm-sql",
  "umlcraft-format",
  "umlcraft-mcp",
+ "umlcraft-mdj",
  "umlcraft-model",
  "umlcraft-notation",
  "umlcraft-nsd",
@@ -7294,6 +7295,17 @@ dependencies = [
  "umlcraft-nsd",
  "umlcraft-reverse",
  "uuid",
+]
+
+[[package]]
+name = "umlcraft-mdj"
+version = "0.29.1"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.21",
+ "umlcraft-format",
+ "umlcraft-model",
+ "umlcraft-notation",
 ]
 
 [[package]]

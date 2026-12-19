@@ -48,8 +48,37 @@ enum Busy {
     Opening,
     ExportingAstah,
     ImportingAstah,
+    ImportingStarUml,
     ImportingSource,
     ImportingSql,
+}
+
+/// Another tool whose projects open as new UmlCraft projects.
+#[derive(Clone, Copy)]
+enum Foreign {
+    Astah,
+    StarUml,
+}
+
+impl Foreign {
+    /// A metaclass the import names, without the tool's prefixes: `UClassImp` and
+    /// `UMLStateMachine` give `Class` and `StateMachine`.
+    fn class_label(self, class: &str) -> &str {
+        match self {
+            Self::Astah => astah_class_label(class),
+            Self::StarUml => {
+                class.strip_prefix("UML").filter(|rest| !rest.is_empty()).unwrap_or(class)
+            }
+        }
+    }
+}
+
+/// What an import of another tool's project brought.
+struct Imported {
+    model: umlcraft_model::Model,
+    skipped: std::collections::BTreeMap<String, usize>,
+    failed: std::collections::BTreeMap<String, usize>,
+    lost_presentations: usize,
 }
 
 /// The check for a new version the user asked for in the About dialog.
@@ -624,6 +653,11 @@ impl MainView {
         self.prompt_and_open(window, cx);
     }
 
+    /// Opening an `.mdj` file imports it, so this is the same as "Open".
+    fn import_star_uml(&mut self, _: &ImportStarUml, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_and_open(window, cx);
+    }
+
     /// The file first, then unsaved changes: an ER diagram leaves the project open.
     fn prompt_and_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions {
@@ -747,7 +781,11 @@ impl MainView {
             return;
         }
         if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("asta")) {
-            self.import(&path, window, cx);
+            self.import(&path, Foreign::Astah, window, cx);
+            return;
+        }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mdj")) {
+            self.import(&path, Foreign::StarUml, window, cx);
             return;
         }
         if self.refuse_while_busy(window, cx) {
@@ -849,24 +887,54 @@ impl MainView {
         }
     }
 
-    /// Imports an Astah project in the background as a new, not yet saved project. Says so
-    /// when parts of it could not be carried over.
-    fn import(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    /// Imports an Astah or StarUML project in the background as a new, not yet saved project.
+    /// Says so when parts of it could not be carried over.
+    fn import(
+        &mut self,
+        path: &Path,
+        format: Foreign,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.refuse_while_busy(window, cx) {
             return;
         }
-        self.busy = Some(Busy::ImportingAstah);
+        self.busy = Some(match format {
+            Foreign::Astah => Busy::ImportingAstah,
+            Foreign::StarUml => Busy::ImportingStarUml,
+        });
         cx.notify();
         let generation = self.generation;
         let revision = self.workspace.read(cx).doc.revision();
         let path = path.to_owned();
         cx.spawn_in(window, async move |this, cx| {
-            let result =
-                cx.background_executor().spawn(async move { umlcraft_asta::import(&path) }).await;
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match format {
+                        Foreign::Astah => umlcraft_asta::import(&path)
+                            .map(|i| Imported {
+                                model: i.model,
+                                skipped: i.skipped,
+                                failed: i.failed,
+                                lost_presentations: i.lost_presentations,
+                            })
+                            .map_err(|e| crate::errors::asta_error(&e)),
+                        Foreign::StarUml => umlcraft_mdj::import(&path)
+                            .map(|i| Imported {
+                                model: i.model,
+                                skipped: i.skipped,
+                                failed: i.failed,
+                                lost_presentations: i.lost_presentations,
+                            })
+                            .map_err(|e| crate::errors::mdj_error(&e)),
+                    }
+                })
+                .await;
             this.update_in(cx, |this, window, cx| {
                 let replaces = result.is_ok();
                 let then: Continuation =
-                    Box::new(move |this, window, cx| this.apply_import(result, window, cx));
+                    Box::new(move |this, window, cx| this.apply_import(format, result, window, cx));
                 this.finish_load(generation, revision, replaces, then, window, cx);
             })
             .ok();
@@ -876,7 +944,8 @@ impl MainView {
 
     fn apply_import(
         &mut self,
-        result: Result<umlcraft_asta::Imported, umlcraft_asta::AstaError>,
+        format: Foreign,
+        result: Result<Imported, String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -888,7 +957,7 @@ impl MainView {
                 let kinds = |counts: &std::collections::BTreeMap<String, usize>| {
                     let list: Vec<String> = counts
                         .iter()
-                        .map(|(class, n)| format!("{} ({n})", astah_class_label(class)))
+                        .map(|(class, n)| format!("{} ({n})", format.class_label(class)))
                         .collect();
                     list.join(", ")
                 };
@@ -907,18 +976,22 @@ impl MainView {
                     lines.push(t!("dialog.import_lost_shapes", count = lost));
                 }
                 if !lines.is_empty() {
-                    let message = if count > 0 {
-                        t!("dialog.import_partial", count = count)
-                    } else {
-                        t!("dialog.import_shapes_partial")
+                    let message = match (format, count > 0) {
+                        (Foreign::Astah, true) => t!("dialog.import_partial", count = count),
+                        (Foreign::Astah, false) => t!("dialog.import_shapes_partial"),
+                        (Foreign::StarUml, true) => t!("dialog.mdj_import_partial", count = count),
+                        (Foreign::StarUml, false) => t!("dialog.mdj_shapes_partial"),
                     };
                     let detail = lines.join("\n");
                     self.inform(PromptLevel::Info, &message, &detail, window, cx);
                 }
             }
-            Err(err) => {
-                let detail = crate::errors::asta_error(&err);
-                self.show_error(&t!("dialog.import_failed"), &detail, window, cx)
+            Err(detail) => {
+                let message = match format {
+                    Foreign::Astah => t!("dialog.import_failed"),
+                    Foreign::StarUml => t!("dialog.mdj_import_failed"),
+                };
+                self.show_error(&message, &detail, window, cx)
             }
         }
     }
@@ -2427,6 +2500,7 @@ impl MainView {
             Busy::ExportingAstah => t!("status.exporting"),
             Busy::ImportingSource => t!("status.importing"),
             Busy::ImportingAstah => t!("status.importing_astah"),
+            Busy::ImportingStarUml => t!("status.importing_mdj"),
             Busy::ImportingSql => t!("status.importing_sql"),
         };
         let cancel = (self.busy == Some(Busy::ExportingAstah)).then(|| {
@@ -2826,6 +2900,7 @@ impl Render for MainView {
                 crate::sql::prompt(cx.entity().downgrade(), window, cx)
             }))
             .on_action(cx.listener(Self::import_astah))
+            .on_action(cx.listener(Self::import_star_uml))
             .on_action(cx.listener(Self::export_astah))
             .on_action(cx.listener(Self::export_sql))
             .on_action(cx.listener(Self::import_source))

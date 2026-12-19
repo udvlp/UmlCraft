@@ -647,6 +647,7 @@ status:
   no_diagram_font: Weder Arial noch Liberation Sans ist installiert, deshalb nutzen Diagrammtexte eine andere Schrift und passen eventuell nicht in ihre Kästen.
   cancel: Abbrechen
   importing_astah: .asta-Projekt wird importiert …
+  importing_mdj: .mdj-Projekt wird importiert …
   importing_sql: Tabellen des SQL-Dumps werden angeordnet …
   imported: "%{files} Dateien importiert: %{created} neue Typen, %{updated} aktualisiert, %{associations} Assoziationen."
   imported_structograms: "%{count} Struktogramme erstellt oder erneuert."
@@ -669,6 +670,9 @@ dialog:
   import_failed_detail: "Diese Elemente ließen sich nicht ins Modell einfügen: %{kinds}"
   import_lost_shapes: "%{count} Formen in Diagrammen wurden weggelassen."
   import_shapes_partial: Einige Formen des .asta-Projekts wurden nicht übernommen.
+  mdj_import_failed: Das .mdj-Projekt konnte nicht importiert werden.
+  mdj_import_partial: "%{count} Elemente des .mdj-Projekts wurden nicht übernommen."
+  mdj_shapes_partial: Einige Formen des .mdj-Projekts wurden nicht übernommen.
   export_done: Das .asta-Projekt wurde exportiert.
   export_failed: Das .asta-Projekt konnte nicht exportiert werden.
   export_partial: "%{count} Details des Projekts konnten nicht ins .asta-Format übernommen werden."
@@ -1101,6 +1105,8 @@ error:
   not_astah: Die Datei ist kein .asta-Projekt oder beschädigt.
   astah_no_model: Das .asta-Projekt enthält kein Modell.
   astah_too_large: Das .asta-Projekt ist zu groß.
+  not_mdj: Die Datei ist kein StarUML-Projekt (.mdj) oder beschädigt.
+  mdj_too_large: Das .mdj-Projekt ist zu groß.
   java_launch: "Java konnte nicht gestartet werden (%{java}): %{reason}"
   astah_reported: "Beim Export gemeldet: %{message}"
   export_tool: "Das Export-Werkzeug ist gescheitert (%{status}): %{output}"
@@ -1252,6 +1258,8 @@ file_page:
   no_recent: Noch keine Projekte geöffnet.
   import_astah: Astah-Projekt (.asta)
   import_astah_note: Modell und Diagramme aus Astah übernehmen
+  import_staruml: StarUML-Projekt (.mdj)
+  import_staruml_note: Modell sowie Klassen-, Anwendungsfall-, Komponenten- und Verteilungsdiagramme aus StarUML übernehmen
   import_structogram: Struktogramm (.nsd)
   import_structogram_note: Ein Struktogramm aus einer .nsd-Datei
   import_sql: SQL-Dump

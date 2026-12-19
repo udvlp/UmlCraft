@@ -640,6 +640,7 @@ status:
   exporting: Exporting to .asta …
   importing: Importing source code …
   importing_astah: Importing the .asta project …
+  importing_mdj: Importing the .mdj project …
   importing_sql: Laying out the tables of the SQL dump …
   opening: Opening the project …
   nothing_to_show: The open diagram already shows all of it that it can show.
@@ -669,6 +670,9 @@ dialog:
   import_failed_detail: "These elements could not be placed in the model: %{kinds}"
   import_lost_shapes: "%{count} shapes on diagrams were left out."
   import_shapes_partial: Some shapes of the .asta project were not carried over.
+  mdj_import_failed: The .mdj project could not be imported.
+  mdj_import_partial: "%{count} elements of the .mdj project were not carried over."
+  mdj_shapes_partial: Some shapes of the .mdj project were not carried over.
   export_done: The .asta project was exported.
   export_failed: The .asta project could not be exported.
   export_partial: "%{count} details of the project could not be carried over to the .asta format."
@@ -1102,6 +1106,8 @@ error:
   not_astah: The file is not an .asta project, or it is damaged.
   astah_no_model: The .asta project contains no model.
   astah_too_large: The .asta project is too large.
+  not_mdj: The file is not a StarUML project (.mdj), or it is damaged.
+  mdj_too_large: The .mdj project is too large.
   java_launch: "Java could not be started (%{java}): %{reason}"
   astah_reported: "Reported during export: %{message}"
   export_tool: "The export tool failed (%{status}): %{output}"
@@ -1252,6 +1258,8 @@ file_page:
   no_recent: No projects opened yet.
   import_astah: Astah project (.asta)
   import_astah_note: Take over model and diagrams from Astah
+  import_staruml: StarUML project (.mdj)
+  import_staruml_note: Take over model and class, use case, component and deployment diagrams from StarUML
   import_structogram: Structogram (.nsd)
   import_structogram_note: A structogram from an .nsd file
   import_sql: SQL dump

@@ -5,6 +5,10 @@ today.
 
 ## Unreleased
 
+- **StarUML import**: StarUML projects (`.mdj`) open as new projects, from File › Import or
+  by opening the file: the model and its class, package, object, use case, component and
+  deployment diagrams with their layout, notes and colors. What UmlCraft cannot take over
+  yet, such as sequence, state machine and activity diagrams, is listed after the import.
 - **Downloads for Arm**: Windows 11 on Arm gets an installer and a `.zip` of its own
   (`windows-arm64`), Linux on arm64 a `.deb`, `.rpm`, AppImage (`aarch64`) and `.tar.gz`.
   They run natively instead of emulated; the update in the app fetches the package for the

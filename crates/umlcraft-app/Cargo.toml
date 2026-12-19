@@ -18,6 +18,7 @@ umlcraft-format.workspace = true
 umlcraft-notation.workspace = true
 umlcraft-asta.workspace = true
 umlcraft-asta-export.workspace = true
+umlcraft-mdj.workspace = true
 umlcraft-reverse.workspace = true
 umlcraft-nsd.workspace = true
 umlcraft-nsd-code.workspace = true

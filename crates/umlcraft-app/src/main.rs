@@ -55,6 +55,7 @@ actions!(
         // The entities of the open ER diagram as CREATE TABLE statements.
         ExportSql,
         ImportAstah,
+        ImportStarUml,
         ExportAstah,
         ExportSvg,
         ExportPng,

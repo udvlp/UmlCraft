@@ -244,6 +244,10 @@ impl MainView {
                     .on_click(self.run(Box::new(ImportAstah), cx)),
             )
             .child(
+                card("import-mdj", fluent("arrow_import"), "import_staruml", true, cx)
+                    .on_click(self.run(Box::new(ImportStarUml), cx)),
+            )
+            .child(
                 card("import-nsd", fluent("flowchart"), "import_structogram", true, cx)
                     .on_click(self.run(Box::new(ImportStructogram), cx)),
             )
