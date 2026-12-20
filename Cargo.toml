@@ -17,6 +17,7 @@ publish = false
 umlcraft-model = { path = "crates/umlcraft-model" }
 umlcraft-format = { path = "crates/umlcraft-format" }
 umlcraft-notation = { path = "crates/umlcraft-notation" }
+umlcraft-check = { path = "crates/umlcraft-check" }
 umlcraft-asta = { path = "crates/umlcraft-asta" }
 umlcraft-asta-export = { path = "crates/umlcraft-asta-export" }
 umlcraft-mdj = { path = "crates/umlcraft-mdj" }

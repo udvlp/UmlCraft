@@ -76,6 +76,10 @@ you draw.
    avoids, a box that belongs into a package, a missing multiplicity. On a diagram the user
    drew by hand, `tidy_diagram` instead of `arrange_diagram`: it keeps their layout and only
    lines up, evens out gaps, removes overlaps and puts the nodes on the grid.
+7. `check_model` with `severity` `warning`: fix its errors and warnings (a class that does not
+   implement its interface, a type written as text although the class exists, a state no
+   transition reaches) before you call the model done. When the user asks you to review
+   their model, start with `check_model` and explain each finding.
 
 Use `batch` for a whole diagram or any change of several steps: it is one undo step for the
 user, and nothing changes if one call fails. A string `$0.element` in a later call takes the

@@ -58,6 +58,7 @@ ribbon:
     edit: Bearbeiten
     arrange: Anordnen
     layout: Layout
+    check: Prüfen
     select: Auswahl
     elements: Elemente
     relations: Beziehungen
@@ -79,6 +80,7 @@ ribbon:
   wrap_in_fragment: In Fragment
   auto_arrange: Automatisch anordnen
   route_lines: Linien führen
+  check_model: Modell prüfen
   tidy: Aufräumen
   order: Reihenfolge
   picture: Bild
@@ -1238,6 +1240,31 @@ finder:
   commands: Befehl suchen …
   button: Suchen
   button_tip: "Element oder Diagramm suchen (Strg+P); Befehle: Strg+Umschalt+P"
+
+check:
+  title: Modellprüfung
+  close: Schließen
+  empty: Keine Befunde
+  error: Fehler
+  warning: Warnungen
+  hint: Hinweise
+  unnamed: (ohne Namen)
+  more: "… und %{count} weitere"
+  rule:
+    missing_name: "%{kind} ohne Namen"
+    duplicate_name: "%{kind} „%{name}“ gibt es in „%{owner}“ mehrfach"
+    duplicate_operation: "Operation „%{name}“ ist mit denselben Parametern mehrfach deklariert"
+    abstract_operation: "Operation „%{name}“ ist abstrakt, %{other_kind} „%{other}“ aber nicht"
+    unimplemented_operation: "%{kind} „%{name}“ implementiert die Operation „%{other}“ von „%{owner}“ nicht"
+    type_as_text: "Der Typ „%{other}“ von %{kind} „%{name}“ ist nur Text, nicht %{other_kind} „%{other}“ des Modells"
+    missing_type: "%{kind} „%{name}“ hat keinen Typ"
+    empty_enumeration: "Aufzählung „%{name}“ hat keine Literale"
+    no_initial_node: "%{kind} „%{name}“ hat keinen Startknoten"
+    unreachable: "%{kind} „%{name}“ ist vom Start aus nicht erreichbar"
+    missing_guard: "Ein Fluss aus „%{other}“ hat keine Bedingung"
+    unconnected: "%{kind} „%{name}“ hat keine Beziehungen"
+    not_on_diagram: "%{kind} „%{name}“ ist auf keinem Diagramm zu sehen"
+    lowercase_name: "%{kind} „%{name}“ beginnt mit einem Kleinbuchstaben"
 
 file_page:
   back: Zurück

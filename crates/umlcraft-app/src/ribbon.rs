@@ -365,6 +365,13 @@ fn home(state: &State) -> Vec<Group> {
                     .enabled(state.diagram().is_some_and(|k| k != DiagramKind::Sequence)),
             ],
         ),
+        group(
+            "check",
+            vec![
+                Item::new("check-model", fluent("task_list_square_ltr"), t!("ribbon.check_model"))
+                    .action(CheckModel),
+            ],
+        ),
     ]
 }
 

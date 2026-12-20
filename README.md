@@ -187,6 +187,18 @@ an element is selected on the open diagram or the first one showing it and scrol
 view. Ctrl+Shift+P does the same for commands: every button and menu item of the ribbon and
 of the File page, with its shortcut beside it.
 
+Edit › Check › Check model (Ctrl+Shift+M) lists below the diagram what is wrong with the
+model or worth a look, and keeps the list up to date while you edit; a click on a finding
+goes to its element. Errors: two elements of the same name in one package or class, an
+operation declared twice, an abstract operation in a class that is not abstract, a class that
+does not implement an operation of its interface or an abstract one it inherits. Warnings: an
+element without a name, a type written as text although the class exists in the model, an
+activity or state machine without a start, nodes and states no flow or transition reaches,
+flows out of a decision without a guard. Hints: attributes and parameters without a type,
+enumerations without literals, actors and use cases without relationships, classes on no
+diagram, class names starting with a lowercase letter. The buttons in the list's header hide
+errors, warnings or hints.
+
 The wheel scrolls the diagram, Ctrl+wheel and two fingers on a touchpad zoom, and the middle
 or the right button held down pans it; the right button released without moving opens the
 context menu.
@@ -295,6 +307,17 @@ umlcraft-cli export project.ucraft --all --out diagrams.pdf --page a4
 `.nsd`); `--all` writes one file per diagram and structogram, named after it, or with
 `--out` a `.pdf` one page each. `--page` (`fit`, `a4`, `a3`, `letter`) sets the PDF's paper. Diagrams are
 drawn with the app's settings (column, guillemets, …), as by the MCP server.
+
+`umlcraft-cli check project.ucraft` runs the model check and prints a finding a line; it
+fails when the model has errors, so a build or a teacher's script can stop there:
+
+```text
+error: Shop: class `order` does not implement operation `pay` of `Payable` [unimplemented-operation]
+hint: Shop: class `order` starts with a lowercase letter [lowercase-name]
+```
+
+`--severity error|warning` leaves out less severe findings, `--json` prints the reply of the
+MCP tool `check_model`.
 
 ## Not yet supported
 
@@ -421,6 +444,7 @@ one.
 | `crates/umlcraft-model` | Metamodel, diagrams/presentations, `Op`, `Document`/`Tx` (undo/redo) |
 | `crates/umlcraft-format` | `.ucraft` files: JSON, stably sorted, versioned |
 | `crates/umlcraft-notation` | UML notation without UI: scene, hit testing, palettes, connection rules |
+| `crates/umlcraft-check` | Model check: rules a model should keep, reported as findings |
 | `crates/umlcraft-asta` | Import of Astah `.asta` files; reads and writes their object graphs |
 | `crates/umlcraft-mdj` | Import of StarUML `.mdj` files |
 | `crates/umlcraft-mermaid` | Mermaid code read as calls of the MCP tools |

@@ -1,7 +1,9 @@
 //! `umlcraft-cli`: UmlCraft on the command line. `umlcraft-cli mcp` is the MCP server that AI
 //! clients start (on stdin and stdout); `umlcraft-cli mcp setup` registers it with them;
-//! `umlcraft-cli export` writes a project's diagrams as images.
+//! `umlcraft-cli export` writes a project's diagrams as images; `umlcraft-cli check` checks its
+//! model.
 
+mod check;
 mod export;
 
 use std::ffi::OsString;
@@ -45,6 +47,10 @@ usage:
       into one PDF, a page each, or each one to a file in DIR named after it (default svg).
       A PDF's pages are as large as the drawing, or sheets of PAPER (a4, a3, letter).
       Existing files are replaced, missing folders made.
+  umlcraft-cli check PROJECT.ucraft [--severity error|warning|hint] [--json]
+      Checks the model as the app's model check does and prints a finding a line (errors,
+      then warnings, then hints), or the reply of the MCP tool `check_model` with --json.
+      --severity leaves out less severe findings. Fails when the model has errors.
   umlcraft-cli --version";
 
 fn main() -> ExitCode {
@@ -79,6 +85,7 @@ fn run(args: &[String]) -> Result<(), String> {
         ["mcp", "setup" | "install", rest @ ..] => setup(rest),
         ["mcp", rest @ ..] => serve(rest),
         ["export", rest @ ..] => export::run(rest, USAGE),
+        ["check", rest @ ..] => check::run(rest, USAGE),
         [] | ["--help" | "-h" | "help"] => {
             println!("{USAGE}");
             Ok(())

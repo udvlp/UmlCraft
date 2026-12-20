@@ -16,7 +16,7 @@ const LAYERS: &[&[&str]] = &[
     // Elements, presentations, operations and undo.
     &["umlcraft-model"],
     // Drawing and editing the way the app does; the file format.
-    &["umlcraft-notation", "umlcraft-format"],
+    &["umlcraft-notation", "umlcraft-format", "umlcraft-check"],
     // Reading Astah's and StarUML's files; SQL in and out.
     &["umlcraft-asta", "umlcraft-erm-sql", "umlcraft-mdj"],
     // Source import, export through Astah, the MCP tools.

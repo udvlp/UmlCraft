@@ -80,6 +80,45 @@ pub(super) fn list_elements(host: &mut dyn Host, args: &Value) -> Outcome {
     Ok(Reply::json(tree(model, under, depth.saturating_add(1))))
 }
 
+pub(super) fn check_model(host: &mut dyn Host, args: &Value) -> Outcome {
+    use umlcraft_check::Severity;
+    let least = match opt_str(args, "severity") {
+        Some(s) => *Severity::ALL
+            .iter()
+            .find(|v| v.as_str() == s)
+            .ok_or_else(|| format!("unknown severity `{s}`"))?,
+        None => Severity::Hint,
+    };
+    let model = host.document().model();
+    let findings = umlcraft_check::check(model);
+    let count = |s: Severity| findings.iter().filter(|f| f.severity() == s).count();
+    let listed: Vec<Value> = findings
+        .iter()
+        .filter(|f| f.severity() <= least)
+        .map(|f| {
+            let mut entry = json!({
+                "severity": f.severity().as_str(),
+                "rule": f.rule.code(),
+                "element": f.element,
+                "kind": model.get(f.element).map_or("", |e| e.kind().type_name()),
+                "name": model.get(f.element).map_or("", |e| e.name()),
+                "location": umlcraft_check::location(model, f.element),
+                "message": f.message(model),
+            });
+            if let Some(related) = f.related {
+                entry["related"] = json!(related);
+            }
+            entry
+        })
+        .collect();
+    Ok(Reply::json(json!({
+        "errors": count(Severity::Error),
+        "warnings": count(Severity::Warning),
+        "hints": count(Severity::Hint),
+        "findings": listed,
+    })))
+}
+
 pub(super) fn get_element(host: &mut dyn Host, args: &Value) -> Outcome {
     let model = host.document().model();
     let id = id_arg(args, "id")?;

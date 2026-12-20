@@ -5,6 +5,14 @@ today.
 
 ## Unreleased
 
+- **Model check**: Edit › Check › Check model (Ctrl+Shift+M) lists below the diagram what is
+  wrong with the model: errors such as two classes of the same name in a package or a class
+  that does not implement its interface, warnings such as elements without a name, types
+  written as text although the class exists, states no transition reaches and decisions
+  without guards, and hints such as attributes without a type or classes on no diagram. The
+  list follows every change, a click goes to the element, and its header hides errors,
+  warnings or hints. AI clients get the same from the MCP tool `check_model`, scripts from
+  `umlcraft-cli check`, which fails when the model has errors.
 - **PDF export**: File › Export › Diagram as PDF … writes the open diagram or structogram,
   All diagrams as PDF … every diagram and structogram of the project, one per page in the
   order of the model tree. Text stays text (searchable, with the fonts embedded), lines stay

@@ -177,7 +177,7 @@ fn export(
 }
 
 /// The JSON of a tool's reply, or its error.
-fn reply(reply: Reply) -> Result<Value, String> {
+pub(crate) fn reply(reply: Reply) -> Result<Value, String> {
     let text = match reply.content.first() {
         Some(Content::Text(text)) => text.clone(),
         _ => String::new(),

@@ -58,6 +58,7 @@ ribbon:
     edit: Edit
     arrange: Arrange
     layout: Layout
+    check: Check
     select: Select
     elements: Elements
     relations: Relationships
@@ -79,6 +80,7 @@ ribbon:
   wrap_in_fragment: In fragment
   auto_arrange: Arrange automatically
   route_lines: Route lines
+  check_model: Check model
   tidy: Tidy up
   order: Order
   picture: Picture
@@ -1238,6 +1240,31 @@ finder:
   commands: Find a command …
   button: Search
   button_tip: "Find an element or diagram (Ctrl+P); commands: Ctrl+Shift+P"
+
+check:
+  title: Model check
+  close: Close
+  empty: No findings
+  error: Errors
+  warning: Warnings
+  hint: Hints
+  unnamed: (no name)
+  more: "… and %{count} more"
+  rule:
+    missing_name: "%{kind} without a name"
+    duplicate_name: "%{kind} “%{name}” is not the only one of that name in “%{owner}”"
+    duplicate_operation: "Operation “%{name}” is declared twice with the same parameters"
+    abstract_operation: "Operation “%{name}” is abstract, but %{other_kind} “%{other}” is not"
+    unimplemented_operation: "%{kind} “%{name}” does not implement operation “%{other}” of “%{owner}”"
+    type_as_text: "The type “%{other}” of %{kind} “%{name}” is text, not %{other_kind} “%{other}” of the model"
+    missing_type: "%{kind} “%{name}” has no type"
+    empty_enumeration: "Enumeration “%{name}” has no literals"
+    no_initial_node: "%{kind} “%{name}” has no initial node"
+    unreachable: "%{kind} “%{name}” cannot be reached from the start"
+    missing_guard: "A flow out of “%{other}” has no guard"
+    unconnected: "%{kind} “%{name}” has no relationships"
+    not_on_diagram: "%{kind} “%{name}” is shown on no diagram"
+    lowercase_name: "%{kind} “%{name}” starts with a lowercase letter"
 
 file_page:
   back: Back

@@ -1688,3 +1688,30 @@ fn artifacts_hold_the_artifacts_drawn_inside_them() {
     assert!(war.contains_rect(&jar), "{jar:?} not in {war:?}");
     assert!(server.contains_rect(&war), "{war:?} not in {server:?}");
 }
+
+#[test]
+fn the_model_check_lists_findings_by_severity() {
+    let mut host = Headless::new();
+    let d = run(&mut host, "create_diagram", json!({ "kind": "class", "name": "Shop" }));
+    let create = |host: &mut Headless, tool: &str, name: &str| {
+        run(host, "create_element", json!({ "diagram": d["diagram"], "tool": tool, "name": name }))
+    };
+    let payable = create(&mut host, "interface", "Payable");
+    run(&mut host, "add_member", json!({ "owner": payable["element"], "text": "+ pay()" }));
+    let order = create(&mut host, "class", "order");
+    run(
+        &mut host,
+        "connect",
+        json!({ "diagram": d["diagram"], "tool": "realization", "source": order["element"], "target": payable["element"] }),
+    );
+    let all = run(&mut host, "check_model", json!({}));
+    assert_eq!((all["errors"].as_u64(), all["hints"].as_u64()), (Some(1), Some(1)), "{all}");
+    let error = &all["findings"][0];
+    assert_eq!(error["rule"], "unimplemented-operation");
+    assert_eq!(error["element"], order["element"]);
+    assert_eq!(error["message"], "class `order` does not implement operation `pay` of `Payable`");
+    assert_eq!(all["findings"][1]["rule"], "lowercase-name");
+    let errors = run(&mut host, "check_model", json!({ "severity": "error" }));
+    assert_eq!(errors["findings"].as_array().unwrap().len(), 1);
+    refusal(&mut host, "check_model", json!({ "severity": "fatal" }));
+}

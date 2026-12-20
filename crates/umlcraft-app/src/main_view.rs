@@ -36,6 +36,7 @@ use crate::settings::Settings;
 use crate::workspace::{NewItem, Workspace};
 use crate::*;
 
+mod check_panel;
 mod file_page;
 use file_page::FilePage;
 
@@ -151,6 +152,9 @@ pub struct MainView {
     /// The widths of the model tree and the properties.
     tree_width: Pixels,
     properties_width: Pixels,
+    /// The model check's results under the canvas, while they are open, and their height.
+    check: Option<check_panel::CheckResults>,
+    check_height: Pixels,
     /// The views of the structograms opened so far, kept while they exist.
     structograms: HashMap<Id, Entity<NsdView>>,
     /// What the import of a structogram from code could not show, for its view.
@@ -261,6 +265,8 @@ impl MainView {
             file_page: None,
             tree_width: TREE_WIDTH,
             properties_width: PROPERTIES_WIDTH,
+            check: None,
+            check_height: CHECK_HEIGHT,
             structograms: HashMap::new(),
             structogram_notes: HashMap::new(),
             shown: None,
@@ -3035,6 +3041,7 @@ fn tree_item(
 /// The widths the model tree and the properties start with.
 const TREE_WIDTH: Pixels = px(260.0);
 const PROPERTIES_WIDTH: Pixels = px(300.0);
+const CHECK_HEIGHT: Pixels = px(180.0);
 
 /// A card's heading: an optional icon, the title and, muted, a detail such as a count.
 fn panel_header(
@@ -3239,6 +3246,15 @@ impl Render for MainView {
             .overflow_hidden()
             .child(diagram_area)
             .child(bottom);
+        // The model check's results, if open, below the canvas.
+        let check = self.check_area(cx).map(|content| bottom_panel(content, self.check_height, cx));
+        let center = v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .gap(shell::GAP)
+            .child(canvas_panel)
+            .children(check);
         // The file page covers all of it but the title bar.
         let file_page = self
             .file_page
@@ -3256,7 +3272,7 @@ impl Render for MainView {
                     .gap(shell::GAP)
                     .p(shell::GAP)
                     .child(side_panel(model_browser, self.tree_width, PanelResize::Tree, cx))
-                    .child(canvas_panel)
+                    .child(center)
                     .child(side_panel(
                         properties_area,
                         self.properties_width,
@@ -3268,6 +3284,12 @@ impl Render for MainView {
                 let x = e.event.position.x;
                 let window_width = window.viewport_size().width;
                 match e.drag(cx) {
+                    PanelResize::Check => {
+                        let y = e.event.position.y;
+                        let window_height = window.viewport_size().height;
+                        this.check_height =
+                            (window_height - y - shell::GAP * 1.5).clamp(px(80.0), px(640.0));
+                    }
                     PanelResize::Tree => {
                         this.tree_width = (x - shell::GAP * 1.5).clamp(px(160.0), px(520.0));
                     }
@@ -3314,6 +3336,7 @@ impl Render for MainView {
             .on_action(cx.listener(Self::export_pdf))
             .on_action(cx.listener(Self::export_all_pdf))
             .on_action(cx.listener(Self::quick_open))
+            .on_action(cx.listener(Self::check_model))
             .on_action(cx.listener(Self::command_palette))
             .on_action(cx.listener(Self::copy_image))
             .on_action(cx.listener(Self::open_recent))
@@ -3442,6 +3465,8 @@ fn toast(note: Notification, window: &mut Window, cx: &mut Context<MainView>) {
 enum PanelResize {
     Tree,
     Properties,
+    /// The model check's results below the canvas, by their top edge.
+    Check,
 }
 
 impl Render for PanelResize {
@@ -3458,7 +3483,7 @@ fn side_panel(content: AnyElement, width: Pixels, side: PanelResize, cx: &App) -
     let grip = div()
         .id(match side {
             PanelResize::Tree => "tree-grip",
-            PanelResize::Properties => "properties-grip",
+            PanelResize::Properties | PanelResize::Check => "properties-grip",
         })
         .absolute()
         .top_0()
@@ -3471,12 +3496,32 @@ fn side_panel(content: AnyElement, width: Pixels, side: PanelResize, cx: &App) -
     let outside = -(shell::GAP + GRIP) / 2.0;
     let grip = match side {
         PanelResize::Tree => grip.right(outside),
-        PanelResize::Properties => grip.left(outside),
+        PanelResize::Properties | PanelResize::Check => grip.left(outside),
     };
     div()
         .relative()
         .flex_none()
         .w(width)
+        .child(shell::panel_card(cx).size_full().overflow_hidden().child(content))
+        .child(grip)
+}
+
+/// A panel of height `height` below the canvas with a grip in the gap at its top edge.
+fn bottom_panel(content: AnyElement, height: Pixels, cx: &App) -> impl IntoElement {
+    let grip = div()
+        .id("check-grip")
+        .absolute()
+        .left_0()
+        .right_0()
+        .h(GRIP)
+        .top(-(shell::GAP + GRIP) / 2.0)
+        .occlude()
+        .cursor_row_resize()
+        .on_drag(PanelResize::Check, |side, _, _, cx| cx.new(|_| *side));
+    div()
+        .relative()
+        .flex_none()
+        .h(height)
         .child(shell::panel_card(cx).size_full().overflow_hidden().child(content))
         .child(grip)
 }

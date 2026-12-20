@@ -169,6 +169,7 @@ pub fn call(host: &mut dyn Host, access: &Access, name: &str, args: &Value) -> R
         "list_elements" => list_elements(host, args),
         "get_element" => get_element(host, args),
         "get_diagram" => get_diagram(host, args),
+        "check_model" => check_model(host, args),
         "render_diagram" => render_diagram(host, args),
         "set_display" => set_display(host, args),
         // The app answers this one itself, with its window; it never comes here from the app

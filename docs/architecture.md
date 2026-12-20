@@ -8,7 +8,7 @@ The crates depend on one another only downwards, through these layers:
 |---|---|---|
 | 0 | `umlcraft-nsd`, `umlcraft-screenshot`, `umlcraft-mermaid`, `umlcraft-pdf` | The structogram model, which knows nothing of UML; the window capture; Mermaid read as calls of the MCP tools; SVG drawings as PDF |
 | 1 | `umlcraft-model` | Elements, presentations, operations and undo |
-| 2 | `umlcraft-notation`, `umlcraft-format` | Drawing and editing the way the app does; the file format |
+| 2 | `umlcraft-notation`, `umlcraft-format`, `umlcraft-check` | Drawing and editing the way the app does; the file format; the model check |
 | 3 | `umlcraft-asta`, `umlcraft-mdj`, `umlcraft-erm-sql` | Reading Astah's and StarUML's files; SQL in and out |
 | 4 | `umlcraft-reverse`, `umlcraft-asta-export`, `umlcraft-mcp` | Source import, export through Astah, the MCP tools |
 | 5 | `umlcraft-nsd-code`, `umlcraft-cli` | Structograms from and to code; the command line |
@@ -750,6 +750,29 @@ the statements into a list and then making the calls.
 Mermaid's styling (`classDef`, `style`, `click`, …) is left out silently; other statements
 not read are listed with their line. Markdown brings each ```` ```mermaid ```` block, counted
 in the Markdown file's lines.
+
+## Model check
+
+`umlcraft-check` checks what `Model::apply` lets through because a model under construction
+breaks it all the time: `check(&Model)` walks the model tree once (after an `Index` of
+references, realizations, type names and shown elements) and returns `Finding`s, each a
+`Rule` with the element to look at and, for some rules, a related one (the first of a
+duplicate name, the class of an abstract operation, the operation not implemented, the
+classifier a text type names, the decision of an unguarded flow). Errors come first, then
+warnings, then hints, each in the order of the model tree. Names clash within one owner and
+family (types and packages, attributes and ports, literals, parameters, template parameters,
+states, ER attributes); operations by name and parameter types. A concrete class must have,
+by name and number of parameters, the operations of the interfaces it or its superclasses
+realize (and their general interfaces) and the abstract ones of its superclasses. In an
+activity the flows run from the initial nodes, activity parameters and accept event actions,
+a pin standing for its action and connectors of one name for each other; in a state machine
+from its initial pseudostates, entering a state entering everything it holds and being in a
+substate being in the states around it, so that composite states give no false findings.
+`Finding::message` is English (MCP, CLI); the app tells a finding from `Rule::code` and
+`Finding::parts` with the locale keys `check.rule.*`. `check_panel.rs` (in `main_view/`) keeps
+the findings with the document revision and generation they are of and checks again when
+either changed, on render; `check_model` (MCP) and `umlcraft-cli check` call the same
+function.
 
 ## PDF export
 
@@ -1933,7 +1956,7 @@ Its files go by area: `schema` (descriptions, input schemas, argument check), `a
 `update_activity`), `fragments`, `structograms`, `arrange`, `delete`, `batch`, `project`,
 `export`; the end-to-end tests are in `tools/tests/`, by diagram kind. The tools:
 
-- reading: `get_document`, `list_elements`, `get_element`, `get_structogram`, `get_diagram`,
+- reading: `get_document`, `list_elements`, `get_element`, `check_model`, `get_structogram`, `get_diagram`,
   `render_diagram` (a PNG through resvg, as MCP image content, so the client sees what it
   drew; of a structogram too), `screenshot` (the app's window, see below);
 - the app's window and view: `set_window` (size, on screen, off screen or minimized),

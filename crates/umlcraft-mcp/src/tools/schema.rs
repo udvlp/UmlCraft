@@ -445,6 +445,23 @@ pub fn list() -> Vec<Value> {
             &["id"],
         )),
         read_only(tool(
+            "check_model",
+            "Checks the model as the app's model check does and lists what it found, errors \
+             first, then warnings, then hints, each with its `rule`, the `element` to look at, \
+             its `location` (owners joined by `::`), a `related` element where the rule has \
+             one, and a `message`. Rules: duplicate-name, duplicate-operation, \
+             abstract-operation, unimplemented-operation (errors); missing-name, type-as-text, \
+             no-initial-node, unreachable, missing-guard (warnings); missing-type, \
+             empty-enumeration, unconnected, not-on-diagram, lowercase-name (hints).",
+            json!({
+                "severity": { "type": "string", "enum": ["error", "warning", "hint"],
+                              "description": "The least severe findings to list: `error` \
+                                              lists errors only, `warning` errors and \
+                                              warnings; all if omitted." },
+            }),
+            &[],
+        )),
+        read_only(tool(
             "get_structogram",
             "A structogram (Nassi-Shneiderman diagram) as the tree `create_structogram` takes, \
              with its owner and the operation whose method it shows.",

@@ -7251,6 +7251,7 @@ dependencies = [
  "sys-locale",
  "umlcraft-asta",
  "umlcraft-asta-export",
+ "umlcraft-check",
  "umlcraft-erm-sql",
  "umlcraft-format",
  "umlcraft-mcp",
@@ -7290,6 +7291,14 @@ dependencies = [
  "umlcraft-model",
  "umlcraft-notation",
  "umlcraft-nsd",
+]
+
+[[package]]
+name = "umlcraft-check"
+version = "0.29.1"
+dependencies = [
+ "pretty_assertions",
+ "umlcraft-model",
 ]
 
 [[package]]
@@ -7333,6 +7342,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "umlcraft-asta",
+ "umlcraft-check",
  "umlcraft-erm-sql",
  "umlcraft-format",
  "umlcraft-mermaid",

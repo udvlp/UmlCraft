@@ -1,0 +1,17 @@
+[package]
+name = "umlcraft-check"
+description = "Model checks: rules a UML model should keep, reported as a list of findings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+umlcraft-model.workspace = true
+
+[dev-dependencies]
+pretty_assertions.workspace = true
+
+[lints]
+workspace = true

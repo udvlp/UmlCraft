@@ -66,6 +66,8 @@ actions!(
         ExportAllPdf,
         QuickOpen,
         CommandPalette,
+        // Opens the model check's results below the canvas.
+        CheckModel,
         // Puts the open diagram on the clipboard as SVG and PNG.
         CopyImage,
         SaveProject,
@@ -389,6 +391,7 @@ fn main() {
             // As in Visual Studio Code: go to an element, run a command.
             key(cx, "secondary-p", QuickOpen, None),
             key(cx, "secondary-shift-p", CommandPalette, None),
+            key(cx, "secondary-shift-m", CheckModel, None),
         ]);
         nsd::bind_keys(cx);
 
