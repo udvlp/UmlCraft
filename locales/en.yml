@@ -47,6 +47,7 @@ toolbar:
   update_tip: A new version is out on GitHub; opens its page in the browser
   update_install_tip: A new version is out on GitHub; downloads and installs it and restarts UmlCraft
   zoom_reset: "Reset zoom to 100 % (Ctrl+0)"
+  zoom_reset_mac: "Reset zoom to 100 % (⌘0)"
   zoom_fit: Fit
 ribbon:
   tab:
@@ -94,6 +95,7 @@ ribbon:
   dark: Dark
   copy_as_image: Copy as image
   new_diagram: New diagram
+  menu_label: "%{label} options"
 menu:
   file: File
   quit: Exit
@@ -1238,6 +1240,7 @@ finder:
   commands: Find a command …
   button: Search
   button_tip: "Find an element or diagram (Ctrl+P); commands: Ctrl+Shift+P"
+  button_tip_mac: "Find an element or diagram (⌘P); commands: ⌘⇧P"
 
 file_page:
   back: Back

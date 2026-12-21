@@ -2114,7 +2114,20 @@ fn heading(muted: Hsla, label: impl Into<SharedString>) -> Div {
 
 /// A one-line text field labelled by the text of `key`.
 fn input(muted: Hsla, key: &str, state: &Entity<InputState>) -> Div {
-    field(muted, t!(key), Input::new(state).small())
+    let label = t!(key);
+    field(
+        muted,
+        label.clone(),
+        Input::new(state).small().accessibility_id(key.to_owned()).aria_label(label),
+    )
+}
+
+/// A one-line text field for one end of an association or link (`i` is 0 or 1).
+fn input_end(muted: Hsla, key: &str, i: usize, state: &Entity<InputState>) -> Div {
+    let end = ["A", "B"][i];
+    let aria = format!("{} {end} – {}", t!("prop.end"), t!(key));
+    let id = format!("{key}-{}", ["a", "b"][i]);
+    field(muted, t!(key), Input::new(state).small().accessibility_id(id).aria_label(aria))
 }
 
 /// A choice labelled by the text of `key`.
@@ -2124,7 +2137,12 @@ fn select(muted: Hsla, key: &str, state: &Entity<Choice>) -> Div {
 
 /// A text area labelled by the text of `key`.
 fn area(muted: Hsla, key: &str, state: &Entity<TextareaState>) -> Div {
-    field(muted, t!(key), Textarea::new(state).small())
+    let label = t!(key);
+    field(
+        muted,
+        label.clone(),
+        Textarea::new(state).small().accessibility_id(key.to_owned()).aria_label(label),
+    )
 }
 
 /// A checkbox that flips one boolean of the element via `set`.
@@ -2368,12 +2386,9 @@ impl Render for PropertiesPanel {
         if has_constraints(&kind) {
             body = body.child(area(muted, "prop.element_constraints", &self.constraints));
         }
-        let text_label = if matches!(kind, ElementKind::Comment(_)) {
-            t!("prop.text")
-        } else {
-            t!("prop.documentation")
-        };
-        body = body.child(field(muted, text_label, Textarea::new(&self.text).small())).child(
+        let text_key =
+            if matches!(kind, ElementKind::Comment(_)) { "prop.text" } else { "prop.documentation" };
+        body = body.child(area(muted, text_key, &self.text)).child(
             field(muted, t!("prop.owner"), div().text_sm().child(labels::owner_path(model, id))),
         );
 
@@ -2842,9 +2857,9 @@ impl PropertiesPanel {
                             muted,
                             format!("{} {} – {participant}", t!("prop.end"), ["A", "B"][i]),
                         ))
-                        .child(input(muted, "prop.role", &fields.role))
-                        .child(input(muted, "prop.multiplicity", &fields.multiplicity))
-                        .child(input(muted, "prop.constraints", &fields.constraints))
+                        .child(input_end(muted, "prop.role", i, &fields.role))
+                        .child(input_end(muted, "prop.multiplicity", i, &fields.multiplicity))
+                        .child(input_end(muted, "prop.constraints", i, &fields.constraints))
                         .child(select(muted, "prop.navigability", &fields.navigability))
                         .child(select(muted, "prop.aggregation", &fields.aggregation));
                 }
@@ -3083,7 +3098,7 @@ impl PropertiesPanel {
                             muted,
                             format!("{} {} – {object}", t!("prop.end"), ["A", "B"][i]),
                         ))
-                        .child(input(muted, "prop.role", &fields.role))
+                        .child(input_end(muted, "prop.role", i, &fields.role))
                         .child(select(muted, "prop.navigability", &fields.navigability))
                         .child(select(muted, "prop.aggregation", &fields.aggregation));
                 }
@@ -3191,7 +3206,7 @@ impl PropertiesPanel {
                     ("prop.guard", &self.guard),
                     ("prop.effect", &self.effect),
                 ] {
-                    body = body.child(field(muted, t!(label), Input::new(state).small()));
+                    body = body.child(input(muted, label, state));
                 }
                 if matches!(kind, ElementKind::InternalTransition(_)) {
                     body = body.child(delete_button(
@@ -3219,7 +3234,7 @@ impl PropertiesPanel {
                     ("prop.do_activity", &self.do_activity),
                     ("prop.exit", &self.exit),
                 ] {
-                    body = body.child(field(muted, t!(label), Input::new(state).small()));
+                    body = body.child(input(muted, label, state));
                 }
                 // Internal transitions and regions, each selectable, and buttons to add more.
                 let children = |pick: fn(&ElementKind) -> bool| -> Vec<(Id, String)> {

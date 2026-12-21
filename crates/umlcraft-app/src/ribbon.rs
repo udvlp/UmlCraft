@@ -1036,6 +1036,7 @@ fn large_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) ->
             .child(
                 base(format!("{}-menu", item.id).into())
                     .h(SPLIT_LOWER)
+                    .accessibility_label(t!("ribbon.menu_label", label = item.label))
                     .child(label)
                     .dropdown_menu(entries_menu(menu, focus.clone())),
             )

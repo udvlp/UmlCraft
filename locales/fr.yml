@@ -47,6 +47,7 @@ toolbar:
   update_tip: Une nouvelle version est disponible sur GitHub ; ouvre sa page dans le navigateur
   update_install_tip: Une nouvelle version est disponible sur GitHub ; la télécharge, l'installe et redémarre UmlCraft
   zoom_reset: "Réinitialiser le zoom à 100 % (Ctrl+0)"
+  zoom_reset_mac: "Réinitialiser le zoom à 100 % (⌘0)"
   zoom_fit: Ajuster
 ribbon:
   tab:

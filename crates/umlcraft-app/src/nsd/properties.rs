@@ -267,7 +267,12 @@ impl Render for NsdProperties {
             let mut field = v_flex()
                 .gap_1()
                 .child(label(text_label.to_string()))
-                .child(Textarea::new(&self.text).small());
+                .child(
+                    Textarea::new(&self.text)
+                        .small()
+                        .accessibility_id("nsd.text")
+                        .aria_label(text_label.to_string()),
+                );
             if let Some(hint) = hint {
                 field = field.child(div().text_xs().text_color(muted).child(hint.to_string()));
             }
@@ -277,7 +282,12 @@ impl Render for NsdProperties {
             v_flex()
                 .gap_1()
                 .child(label(t!("nsd.comment").to_string()))
-                .child(Textarea::new(&self.comment).small()),
+                .child(
+                    Textarea::new(&self.comment)
+                        .small()
+                        .accessibility_id("nsd.comment")
+                        .aria_label(t!("nsd.comment")),
+                ),
         );
         match &shown.target {
             Target::Root => {
