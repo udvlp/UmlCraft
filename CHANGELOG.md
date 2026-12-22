@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.30.0 – 2026-12-22
 
 - **Model check**: Edit › Check › Check model (Ctrl+Shift+M) lists below the diagram what is
   wrong with the model: errors such as two classes of the same name in a package or a class
