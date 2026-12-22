@@ -58,6 +58,7 @@ ribbon:
     edit: Édition
     arrange: Organiser
     layout: Disposition
+    check: Vérification
     select: Sélection
     elements: Éléments
     relations: Relations
@@ -79,6 +80,7 @@ ribbon:
   wrap_in_fragment: Dans un fragment
   auto_arrange: Disposer automatiquement
   route_lines: Tracer les lignes
+  check_model: Vérifier le modèle
   tidy: Ranger
   order: Ordre
   picture: Image
@@ -640,10 +642,12 @@ status:
   exporting: Export vers .asta…
   importing: Import du code source…
   importing_astah: Import du projet .asta…
+  importing_mdj: Import du projet .mdj…
   importing_sql: Disposition des tables du dump SQL…
   opening: Ouverture du projet…
   nothing_to_show: Le diagramme ouvert en montre déjà tout ce qu'il peut montrer.
   picture_unreadable: "%{file} n'est pas une image SVG que UmlCraft sait dessiner."
+  axis_full: "L'axe du temps a déjà %{max} graduations, soit le maximum."
   busy: Attendez que l'opération de fichier en cours soit terminée.
   no_diagram_font: "Ni Arial ni Liberation Sans n'est installée : les textes des diagrammes utilisent une autre police et risquent de dépasser de leurs cadres."
   cancel: Annuler
@@ -668,11 +672,18 @@ dialog:
   import_failed_detail: "Ces éléments n'ont pas pu être placés dans le modèle : %{kinds}"
   import_lost_shapes: "%{count} formes des diagrammes ont été laissées de côté."
   import_shapes_partial: Certaines formes du projet .asta n'ont pas été reprises.
+  mdj_import_failed: Le projet .mdj n'a pas pu être importé.
+  mermaid_import_failed: Le code Mermaid n'a pas pu être importé.
+  mermaid_import_partial: Une partie du code Mermaid n'a pas été reprise.
+  mermaid_no_text: Le presse-papiers ne contient pas de texte.
+  mdj_import_partial: "%{count} éléments du projet .mdj n'ont pas été repris."
+  mdj_shapes_partial: Certaines formes du projet .mdj n'ont pas été reprises.
   export_done: Le projet .asta a été exporté.
   export_failed: Le projet .asta n'a pas pu être exporté.
   export_partial: "%{count} détails du projet n'ont pas pu être repris dans le format .asta."
   export_partial_detail: "L'interface vers le format .asta ne peut pas exprimer ceci :\n%{items}"
   image_failed: Le diagramme n'a pas pu être enregistré comme image.
+  pdf_failed: Le PDF n'a pas pu être enregistré.
   copy_image_failed: Le diagramme n'a pas pu être copié comme image.
   astah_missing: L'export au format .asta nécessite une application qui n'est pas installée.
   astah_missing_detail: "UmlCraft écrit les projets .asta par l'interface de programmation de l'application à laquelle appartient ce format. Elle doit être installée, ou la variable d'environnement ASTAH_HOME doit indiquer son dossier d'installation ; redémarrez ensuite UmlCraft."
@@ -866,6 +877,7 @@ edit:
   show_contents: Afficher le contenu dans le diagramme
   picture: Insérer une image
   import_sql: Importer un dump SQL
+  import_mermaid: Importer du code Mermaid
 skipped:
   method_body: corps des méthodes
   initializer: blocs d'initialisation
@@ -1101,6 +1113,8 @@ error:
   not_astah: Le fichier n'est pas un projet .asta, ou il est endommagé.
   astah_no_model: Le projet .asta ne contient aucun modèle.
   astah_too_large: Le projet .asta est trop volumineux.
+  not_mdj: Le fichier n'est pas un projet StarUML (.mdj), ou il est endommagé.
+  mdj_too_large: Le projet .mdj est trop volumineux.
   java_launch: "Java n'a pas pu être lancé (%{java}) : %{reason}"
   astah_reported: "Signalé pendant l'export : %{message}"
   export_tool: "L'outil d'export a échoué (%{status}) : %{output}"
@@ -1221,6 +1235,35 @@ sql:
   export_generated: "%{table}.%{column} : générée dans l'autre dialecte, colonne simple ici"
   export_auto_increment: "%{table}.%{column} : MySQL ne numérote qu'une colonne en tête de clé ou unique, donc pas d'AUTO_INCREMENT"
   export_default: "%{table}.%{column} : %{default} n'a pas d'équivalent dans ce dialecte et est laissé de côté"
+finder:
+  elements: Rechercher un élément ou un diagramme…
+  commands: Rechercher une commande…
+  button: Rechercher
+  button_tip: "Rechercher un élément ou un diagramme (Ctrl+P) ; commandes : Ctrl+Maj+P"
+check:
+  title: Vérification du modèle
+  close: Fermer
+  empty: Rien à signaler
+  error: Erreurs
+  warning: Avertissements
+  hint: Remarques
+  unnamed: (sans nom)
+  more: "… et %{count} de plus"
+  rule:
+    missing_name: "%{kind} sans nom"
+    duplicate_name: "%{kind} « %{name} » partage son nom avec un autre élément de « %{owner} »"
+    duplicate_operation: "L'opération « %{name} » est déclarée deux fois avec les mêmes paramètres"
+    abstract_operation: "L'opération « %{name} » est abstraite, mais %{other_kind} « %{other} » ne l'est pas"
+    unimplemented_operation: "%{kind} « %{name} » n'implémente pas l'opération « %{other} » de « %{owner} »"
+    type_as_text: "Le type « %{other} » de %{kind} « %{name} » est du texte, et non %{other_kind} « %{other} » du modèle"
+    missing_type: "%{kind} « %{name} » n'a pas de type"
+    empty_enumeration: "L'énumération « %{name} » n'a pas de littéraux"
+    no_initial_node: "%{kind} « %{name} » n'a pas de nœud initial"
+    unreachable: "%{kind} « %{name} » est inaccessible depuis le départ"
+    missing_guard: "Un flux sortant de « %{other} » n'a pas de garde"
+    unconnected: "%{kind} « %{name} » n'a aucune relation"
+    not_on_diagram: "%{kind} « %{name} » n'apparaît sur aucun diagramme"
+    lowercase_name: "%{kind} « %{name} » commence par une minuscule"
 file_page:
   back: Retour
   info: Infos
@@ -1251,6 +1294,12 @@ file_page:
   no_recent: Aucun projet ouvert pour l'instant.
   import_astah: Projet Astah (.asta)
   import_astah_note: Reprendre le modèle et les diagrammes d'Astah
+  import_staruml: Projet StarUML (.mdj)
+  import_staruml_note: Reprendre de StarUML le modèle et les diagrammes de classes, de cas d'utilisation, de composants et de déploiement
+  import_mermaid: Fichier Mermaid (.mmd, .md)
+  import_mermaid_note: Des diagrammes de classes, d'états-transitions, de séquence, entité-association et d'exigences, des organigrammes et des cartes mentales à partir de code Mermaid, dans le projet ouvert
+  paste_mermaid: Mermaid depuis le presse-papiers
+  paste_mermaid_note: Du code Mermaid, venant d'une IA ou d'une page de wiki, sous forme de diagramme dans le projet ouvert
   import_structogram: Structogramme (.nsd)
   import_structogram_note: Un structogramme d'un fichier .nsd
   import_sql: Dump SQL
@@ -1259,6 +1308,10 @@ file_page:
   export_svg_note: Le diagramme affiché, en image vectorielle
   export_png: Diagramme en PNG
   export_png_note: Le diagramme affiché, en image
+  export_pdf: Diagramme en PDF
+  export_pdf_note: Le diagramme affiché, à imprimer, sur une page
+  export_all_pdf: Tous les diagrammes en PDF
+  export_all_pdf_note: Chaque diagramme et chaque structogramme du projet sur sa propre page
   export_astah: Projet Astah (.asta)
   export_astah_note: Le projet sous forme de fichier pour Astah
   export_sql: Diagramme entité-association en SQL

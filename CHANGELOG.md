@@ -3,6 +3,11 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **French**: the texts new in 0.30.0 (model check, quick search, Mermaid and StarUML import,
+  PDF export) are translated.
+
 ## 0.30.0 – 2026-12-22
 
 - **Model check**: Edit › Check › Check model (Ctrl+Shift+M) lists below the diagram what is
