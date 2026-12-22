@@ -1,6 +1,6 @@
-//! The locale files against the English one. German and English come with every new text;
-//! another language may lag behind: rust-i18n shows a text it lacks in English. No file has a
-//! key that English has not, which would be a text nobody shows.
+//! The locale files against the English one. English, German and French come with every new
+//! text; another language may lag behind: rust-i18n shows a text it lacks in English. No file
+//! has a key that English has not, which would be a text nobody shows.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -10,8 +10,8 @@ use serde_json::Value;
 /// The folder of the locale files.
 const LOCALES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../locales");
 
-/// The languages every new text comes in, the maintainer's; the others may lag behind.
-pub(crate) const COMPLETE: [&str; 2] = ["de", "en"];
+/// The languages every new text comes in; the others may lag behind.
+pub(crate) const COMPLETE: [&str; 3] = ["de", "en", "fr"];
 
 /// The texts of `value` by their keys as dotted paths (`toolbar.undo`). Only maps go deeper;
 /// anything else, lists included, is a text.

@@ -195,7 +195,7 @@ mod runtime_keys {
         crate::_rust_i18n_backend().translate(locale, key).is_some()
     }
 
-    /// The keys of `keys` that German or English has no text for, with the language.
+    /// The keys of `keys` that a language of `COMPLETE` has no text for, with the language.
     fn missing(keys: impl IntoIterator<Item = String>) -> Vec<String> {
         let keys: Vec<String> = keys.into_iter().collect();
         COMPLETE

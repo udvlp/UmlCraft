@@ -20,10 +20,10 @@ licenses and sources, `deny.toml`). On Debian and Ubuntu,
 
 - Identifiers, code comments, commit messages and all project docs are in English.
 - UI texts go only through the files in `locales/` (`t!("…")`), never hard-coded. Every new
-  key goes into `en.yml` and `de.yml`; the other languages may lag behind and show the
-  English text until someone translates it. A test fails when `de.yml` or `en.yml` lacks a
-  key of the other, or when any file has a key `en.yml` has not. rust-i18n reads the locales
-  at compile time: after changing them, touch `crates/umlcraft-app/src/main.rs`.
+  key goes into `en.yml`, `de.yml` and `fr.yml`; any other language may lag behind and show
+  the English text until someone translates it. A test fails when one of these three lacks a
+  key, or when any file has a key `en.yml` has not. rust-i18n reads the locales at compile
+  time: after changing them, touch `crates/umlcraft-app/src/main.rs`.
 - The model changes only through `Document::edit` / `Tx`, never around it. Edits of sequence
   diagrams end with `sequence_edit::tidy` (or `tidy_all`), so that bars, lifelines, fragments,
   frames and the order of the interaction match the drawing.
