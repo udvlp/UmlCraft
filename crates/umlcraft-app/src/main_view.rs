@@ -433,6 +433,18 @@ impl MainView {
         }
     }
 
+    /// Deletes the element selected in the tree, as the tree's menu does; the project itself
+    /// stays.
+    fn delete_from_tree(&mut self, _: &DeleteFromTree, _: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.tree.read(cx).selected_item().map(|item| item.id.clone());
+        let Some(meta) = selected.and_then(|id| self.tree_meta.get(&id)) else { return };
+        if meta.is_root {
+            return;
+        }
+        let target = meta.id;
+        self.with_workspace(cx, move |ws| ws.delete_element(target));
+    }
+
     // ----- Files ---------------------------------------------------------------------------
 
     /// Commits text typed into the canvas or the properties panel but not yet confirmed, so
@@ -2736,7 +2748,7 @@ impl MainView {
         let count = self.workspace.read(cx).doc.model().len();
         let header = panel_header(None, t!("panel.model"), Some(count.to_string()), cx);
         v_flex().size_full().child(header).child(
-            div().flex_1().min_h_0().py_1().child(
+            div().flex_1().min_h_0().py_1().key_context("ModelTree").child(
                 tree(&self.tree, move |ix, entry, selected, window, cx| {
                     let item = entry.item();
                     let meta = meta.get(&item.id);
@@ -3436,6 +3448,7 @@ impl Render for MainView {
             .on_action(cx.listener(Self::save_project_as))
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::tree_command))
+            .on_action(cx.listener(Self::delete_from_tree))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))

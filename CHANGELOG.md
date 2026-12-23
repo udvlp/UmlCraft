@@ -15,7 +15,8 @@ today.
   Texts, buttons, panels and dialogs grow with it; the diagram keeps its own zoom.
 - **Model tree**: the menu of a package offers new diagrams in four groups (structure, behavior,
   data and processes, requirements and ideas) and new elements in a menu of their own, each
-  with its icon, instead of one long list.
+  with its icon, instead of one long list. Del deletes the element selected in the tree, a
+  package with all it holds.
 
 ## 0.30.0 – 2026-12-22
 

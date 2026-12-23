@@ -122,6 +122,8 @@ actions!(
         AddSubtopic,
         AddSiblingTopic,
         ToggleFold,
+        // Deletes the element selected in the model tree from the model.
+        DeleteFromTree,
         // Folds the ribbon to its tabs, or unfolds it.
         ToggleRibbon,
         // Shows the file page (new, open, save, import, export) over the window.
@@ -364,6 +366,7 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             key(cx, "ctrl-shift-z", gpui_kit::component::input::Redo, Some("Input")),
             key(cx, "delete", DeleteSelection, Some("Canvas")),
+            key(cx, "delete", DeleteFromTree, Some("ModelTree")),
             key(cx, "secondary-delete", RemoveFromDiagram, Some("Canvas")),
             key(cx, "secondary-a", SelectAll, Some("Canvas")),
             key(cx, "secondary-c", Copy, Some("Canvas")),
