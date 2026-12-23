@@ -43,12 +43,13 @@ Ctrl+Delete instead. Every change can be undone.
 
 ## The window
 
-- **Title bar**, at the very top: Save, Undo, Redo and the project's name, and on the right
-  About UmlCraft and the settings (the gear).
-- **Ribbon**, below it, with its tabs on top. **File** opens a page over the window for new,
+- **Title bar**, at the very top: Save, Undo and Redo, the ribbon's tabs, the project's name
+  and the search, and on the right two buttons that hide the panels beside the diagram, About
+  UmlCraft and the settings (the gear).
+- **Ribbon**, below it: the commands of the tab chosen above. **File** opens a page over the window for new,
   open, save, import and export; Back or Escape returns to the diagram. **Edit** holds the
   clipboard, delete, alignment, line style, layout and New diagram, **View** the zoom, the
-  light or dark theme and the language. While a diagram is open, a last tab for its kind
+  light or dark theme, the language and the size of the interface. While a diagram is open, a last tab for its kind
   holds its elements and relationships.
 - **Model**, the panel on the left: the model tree. Clicking a diagram opens it; clicking an
   element selects it.
@@ -57,11 +58,12 @@ Ctrl+Delete instead. Every change can be undone.
   name, its attributes or the color of its box.
 
 The canvas sits between the two panels. Drag a panel's inner edge to make it wider or
-narrower.
+narrower; Ctrl+B hides the model, Ctrl+Shift+B the properties, and shows them again.
 
 Moving around the canvas: the mouse wheel scrolls, Ctrl+wheel (or two fingers on a touchpad)
 zooms, and holding the middle or right mouse button down pans. The zoom box at the bottom
-has a button that fits the whole diagram into the window (Ctrl+Shift+0).
+has a button that fits the whole diagram into the window (Ctrl+Shift+0), and an arrow and a
+hand: with the hand, the left button moves the view, and the arrow goes back to selecting.
 
 ## A look at the sample project
 
@@ -143,6 +145,7 @@ You do not have to place every box and bend every line by hand.
 | Ctrl+Shift+L | Arrange automatically |
 | Ctrl+Shift+R | Route lines |
 | Ctrl+0, Ctrl+Shift+0 | Zoom to 100 %, fit the diagram |
+| Ctrl+B, Ctrl+Shift+B | Hide or show the model tree, the properties |
 | Ctrl+Shift+C | Copy the diagram as an image |
 | Ctrl+, | Settings |
 

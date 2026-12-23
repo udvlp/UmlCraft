@@ -45,13 +45,14 @@ sur Ctrl+Z et utilisez plutôt Ctrl+Suppr. Toute modification peut être annulé
 
 ## La fenêtre
 
-- **Barre de titre**, tout en haut : Enregistrer, Annuler, Rétablir et le nom du projet, et à
-  droite À propos d'UmlCraft et les paramètres (la roue dentée).
-- **Ruban**, juste en dessous, avec ses onglets en haut. **Fichier** ouvre une page par-dessus
+- **Barre de titre**, tout en haut : Enregistrer, Annuler et Rétablir, les onglets du ruban,
+  le nom du projet et la recherche, et à droite deux boutons qui masquent les panneaux à côté du
+  diagramme, À propos d'UmlCraft et les paramètres (la roue dentée).
+- **Ruban**, juste en dessous : les commandes de l'onglet choisi au-dessus. **Fichier** ouvre une page par-dessus
   la fenêtre pour créer, ouvrir, enregistrer, importer et exporter. Retour ou Échap ramène au
   diagramme. **Édition** réunit le presse-papiers, la suppression, l'alignement, le style des
-  lignes, la disposition et Nouveau diagramme, **Affichage** le zoom, le thème clair ou sombre
-  et la langue. Tant qu'un diagramme est ouvert, un dernier onglet, nommé d'après son type,
+  lignes, la disposition et Nouveau diagramme, **Affichage** le zoom, le thème clair ou sombre,
+  la langue et la taille de l'interface. Tant qu'un diagramme est ouvert, un dernier onglet, nommé d'après son type,
   contient ses éléments et ses relations.
 - **Modèle**, le panneau de gauche : l'arbre du modèle. Un clic sur un diagramme l'ouvre, un
   clic sur un élément le sélectionne.
@@ -60,12 +61,14 @@ sur Ctrl+Z et utilisez plutôt Ctrl+Suppr. Toute modification peut être annulé
   attributs ou la couleur de son rectangle.
 
 La zone de dessin se trouve entre les deux panneaux. Faites glisser le bord intérieur d'un
-panneau pour l'élargir ou le rétrécir.
+panneau pour l'élargir ou le rétrécir ; Ctrl+B masque ou affiche le modèle, Ctrl+Maj+B les
+propriétés.
 
 Se déplacer dans la zone de dessin : la molette de la souris fait défiler, Ctrl+molette (ou deux
 doigts sur un pavé tactile) zoome, et le bouton du milieu ou le bouton droit maintenu enfoncé
 déplace la vue. La zone de zoom, en bas, a un bouton qui fait tenir tout le diagramme dans la
-fenêtre (Ctrl+Maj+0).
+fenêtre (Ctrl+Maj+0), ainsi qu'une flèche et une main : avec la main, le bouton gauche déplace
+la vue, et la flèche revient à la sélection.
 
 ## Un coup d'œil au projet d'exemple
 
@@ -153,6 +156,7 @@ Vous n'avez pas à placer chaque rectangle ni à couder chaque ligne à la main.
 | Ctrl+Maj+L | Disposer automatiquement |
 | Ctrl+Maj+R | Tracer les lignes |
 | Ctrl+0, Ctrl+Maj+0 | Zoom à 100 %, faire tenir le diagramme dans la fenêtre |
+| Ctrl+B, Ctrl+Maj+B | Masquer ou afficher l'arbre du modèle, les propriétés |
 | Ctrl+Maj+C | Copier le diagramme comme image |
 | Ctrl+, | Paramètres |
 

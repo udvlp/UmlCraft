@@ -46,13 +46,14 @@ drück Strg+Z und nimm stattdessen Strg+Entf. Jede Änderung lässt sich rückg�
 
 ## Das Fenster
 
-- **Titelleiste**, ganz oben: Speichern, Rückgängig, Wiederholen und der Name des Projekts,
-  rechts „Über UmlCraft“ und die Einstellungen (das Zahnrad).
-- **Menüband** darunter, mit seinen Registerkarten obenauf. **Datei** öffnet eine Seite über
+- **Titelleiste**, ganz oben: Speichern, Rückgängig und Wiederholen, die Registerkarten des
+  Menübands, der Name des Projekts und die Suche, rechts zwei Knöpfe, die die Leisten neben dem
+  Diagramm ausblenden, „Über UmlCraft“ und die Einstellungen (das Zahnrad).
+- **Menüband** darunter: die Befehle der oben gewählten Registerkarte. **Datei** öffnet eine Seite über
   dem Fenster für Neu, Öffnen, Speichern, Import und Export; Zurück oder Escape führt zum
   Diagramm zurück. **Bearbeiten** hat Zwischenablage, Löschen, Ausrichten, Linienstil,
-  Layout und Neues Diagramm, **Ansicht** den Zoom, das helle oder dunkle Design und die
-  Sprache. Solange ein Diagramm offen ist, hat eine letzte Karte für seine Art dessen
+  Layout und Neues Diagramm, **Ansicht** den Zoom, das helle oder dunkle Design, die
+  Sprache und die Größe der Oberfläche. Solange ein Diagramm offen ist, hat eine letzte Karte für seine Art dessen
   Elemente und Beziehungen.
 - **Modell**, die Leiste links: der Modellbaum. Ein Klick auf ein Diagramm öffnet es, ein
   Klick auf ein Element wählt es aus.
@@ -61,12 +62,14 @@ drück Strg+Z und nimm stattdessen Strg+Entf. Jede Änderung lässt sich rückg�
   Attribute oder die Farbe seines Kastens.
 
 Die Zeichenfläche liegt zwischen den beiden Leisten. Ziehst du am inneren Rand einer Leiste,
-wird sie breiter oder schmaler.
+wird sie breiter oder schmaler; Strg+B blendet das Modell aus und wieder ein, Strg+Umschalt+B
+die Eigenschaften.
 
 Bewegen auf der Zeichenfläche: Das Mausrad scrollt, Strg+Mausrad (oder zwei Finger auf dem
 Touchpad) zoomt, und mit gedrückter mittlerer oder rechter Maustaste verschiebst du die
 Ansicht. Das Zoomfeld unten hat einen Knopf, der das ganze Diagramm ins Fenster einpasst
-(Strg+Umschalt+0).
+(Strg+Umschalt+0), dazu einen Pfeil und eine Hand: Mit der Hand verschiebt die linke Maustaste
+die Ansicht, mit dem Pfeil wählst du wieder aus.
 
 ## Ein Blick ins Beispielprojekt
 
@@ -152,6 +155,7 @@ Du musst nicht jeden Kasten selbst platzieren und jede Linie selbst knicken.
 | Strg+Umschalt+L | Automatisch anordnen |
 | Strg+Umschalt+R | Linien führen |
 | Strg+0, Strg+Umschalt+0 | Zoom auf 100 %, Diagramm einpassen |
+| Strg+B, Strg+Umschalt+B | Modellbaum, Eigenschaften aus- und einblenden |
 | Strg+Umschalt+C | Diagramm als Bild kopieren |
 | Strg+, | Einstellungen |
 
