@@ -13,8 +13,8 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tree::{TreeEvent, TreeItem, TreeState, tree};
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt, Theme, ThemeMode, TitleBar,
-    WindowExt, h_flex, v_flex,
+    ActiveTheme, Disableable, Icon, IconName, Sizable, StyledExt, TITLE_BAR_HEIGHT, Theme,
+    ThemeMode, TitleBar, WindowExt, h_flex, v_flex,
 };
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -33,7 +33,7 @@ use crate::nsd::{NsdView, source};
 use crate::properties::PropertiesPanel;
 use crate::ribbon::{self, RibbonTab};
 use crate::settings::Settings;
-use crate::workspace::{NewItem, Workspace};
+use crate::workspace::{DIAGRAM_BLOCKS, NewItem, Workspace};
 use crate::*;
 
 mod check_panel;
@@ -171,7 +171,7 @@ pub struct MainView {
 
 impl MainView {
     pub fn new(settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        apply_theme(settings.dark, window, cx);
+        apply_theme(&settings, window, cx);
         let (display, keywords) = (settings.display(), settings.keywords());
         let workspace = cx.new(|cx| {
             Workspace::new(blank_document(), None)
@@ -217,7 +217,7 @@ impl MainView {
             // Without a theme of its own, the window turns light or dark with the system.
             cx.observe_window_appearance(window, |this, window, cx| {
                 if this.settings.dark.is_none() {
-                    apply_theme(None, window, cx);
+                    apply_theme(&this.settings, window, cx);
                 }
             }),
         ];
@@ -2159,6 +2159,15 @@ impl MainView {
         self.set_dark(theme.dark, window, cx);
     }
 
+    fn choose_interface_scale(
+        &mut self,
+        choice: &SetInterfaceScale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_interface_scale(choice.percent, window, cx);
+    }
+
     fn choose_language(
         &mut self,
         choice: &SetLanguage,
@@ -2260,6 +2269,7 @@ impl MainView {
             can_paste: structogram.is_some() || (self.clipboard.is_some() && diagram.is_some()),
             can_wrap: has_selection && diagram == Some(DiagramKind::Sequence),
             theme: self.settings.dark,
+            interface_scale: self.settings.scale(),
             language: self.settings.language.clone(),
         }
     }
@@ -2273,8 +2283,9 @@ impl MainView {
         } else {
             RibbonTab::Home
         };
-        // The gaps and the window's edges take about 40 px.
-        let room = f32::from(window.viewport_size().width) - 40.0;
+        // The gaps and the window's edges take about 40 px. The ribbon measures at an interface
+        // scale of 100 %, so the room is what it would be then.
+        let room = (f32::from(window.viewport_size().width) - 40.0) / shell::scale(cx);
         let (groups, compact) =
             ribbon::fit(|| ribbon::groups(active, &state), room, ribbon::text_width(window, cx));
         let collapsed = self.settings.ribbon_collapsed;
@@ -2321,9 +2332,22 @@ impl MainView {
 
     /// Switches to a dark or light theme, or with `None` to the system's appearance.
     pub fn set_dark(&mut self, dark: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
-        apply_theme(dark, window, cx);
         self.settings.dark = dark;
+        apply_theme(&self.settings, window, cx);
         self.settings.save();
+    }
+
+    /// Shows the interface at `percent` of its size; the diagram keeps its own zoom.
+    pub fn set_interface_scale(
+        &mut self,
+        percent: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.interface_scale = Some(percent);
+        apply_theme(&self.settings, window, cx);
+        self.settings.save();
+        cx.notify();
     }
 
     /// Switches the user interface to `language`, or with `None` to the system's language.
@@ -2543,13 +2567,16 @@ impl MainView {
         let redo_tip = named(ws.doc.redo_label(), "toolbar.redo_named", "toolbar.redo");
         let project = ws.file_name().unwrap_or_else(|| ws.project_name());
         let muted = cx.theme().muted_foreground;
-        let divider = || div().w(px(1.0)).h(px(16.0)).mx_1().bg(cx.theme().border);
+        let divider = || div().w(px(1.0)).h(shell::ui(16.0)).mx_1().bg(cx.theme().border);
         // A grey strip of its own above the diagram, with no line.
-        TitleBar::new().bg(shell::title_bar_background(cx)).border_b_0().child(
+        // The window's controls keep their size: the bar grows with the interface, but does not
+        // get lower than they are.
+        let height = TITLE_BAR_HEIGHT.max(shell::ui_px(f32::from(TITLE_BAR_HEIGHT), cx));
+        TitleBar::new().h(height).bg(shell::title_bar_background(cx)).border_b_0().child(
             h_flex()
                 .flex_1()
                 .gap_1()
-                .child(img(icons::LOGO).size(px(18.0)).mr_1())
+                .child(img(icons::LOGO).size(shell::ui(18.0)).mr_1())
                 .child(
                     shell::name_and_note(
                         "UmlCraft",
@@ -2595,13 +2622,13 @@ impl MainView {
                         Button::new("find")
                             .outline()
                             .small()
-                            .w(px(280.0))
+                            .w(shell::ui(280.0))
                             .child(
                                 h_flex()
                                     .w_full()
                                     .gap_2()
                                     .text_color(muted)
-                                    .child(shell::icon("icons/search.svg").size(px(14.0)))
+                                    .child(shell::icon("icons/search.svg").size(shell::ui(14.0)))
                                     .child(div().flex_1().text_left().child(t!("finder.button")))
                                     .children(gpui_kit::component::kbd::Kbd::binding_for_action(
                                         &QuickOpen, None, window,
@@ -2784,12 +2811,12 @@ impl MainView {
                         .selected(selected)
                         // One level in is a chevron and its gap: a child's chevron sits below
                         // its parent's icon.
-                        .pl(px(4.0 + 20.0 * entry.depth() as f32))
+                        .pl(shell::ui(4.0 + 20.0 * entry.depth() as f32))
                         .child(row)
                 })
-                .context_menu(move |_, entry, menu, _, _| {
+                .context_menu(move |_, entry, menu, window, cx| {
                     match menu_meta.get(&entry.item().id) {
-                        Some(meta) => tree_menu(meta, menu),
+                        Some(meta) => tree_menu(meta, menu, window, cx),
                         None => menu,
                     }
                 }),
@@ -2917,7 +2944,34 @@ impl MainView {
     }
 }
 
-fn tree_menu(meta: &TreeMeta, menu: PopupMenu) -> PopupMenu {
+/// How many new elements or diagrams the tree's menu lists itself, not in a menu of their own.
+const MAX_FLAT: usize = 6;
+
+/// The menu that adds one of `items` to `target`, each with its icon.
+fn new_items_menu(
+    target: Id,
+    items: Vec<NewItem>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _, _| {
+        items.iter().fold(menu, |menu, &item| {
+            let action = Box::new(TreeCommand { target, command: TreeCommandKind::New(item) });
+            let key = item.key();
+            let label = t!(key.as_str());
+            match icons::new_item_icon(item) {
+                Some(icon) => menu.menu_with_icon(label, shell::icon(icon), action),
+                None => menu.menu(label, action),
+            }
+        })
+    }
+}
+
+/// The menu of an element in the model tree.
+fn tree_menu(
+    meta: &TreeMeta,
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
     let target = meta.id;
     let command = |command| Box::new(TreeCommand { target, command });
     let mut menu = menu;
@@ -2952,25 +3006,39 @@ fn tree_menu(meta: &TreeMeta, menu: PopupMenu) -> PopupMenu {
         NewItem::ExtensionPoint,
         NewItem::TemplateParameter,
     ];
-    // The object diagram follows the class diagram, the structogram the diagrams.
-    let diagrams = DiagramKind::ALL.into_iter().flat_map(|kind| {
-        let object = (kind == DiagramKind::Class).then_some(NewItem::ObjectDiagram);
-        std::iter::once(NewItem::Diagram(kind)).chain(object)
-    });
-    let diagrams = diagrams.chain([NewItem::Structogram]);
-    // "New …" for each item that applies, the group closed by a separator.
-    let section = |menu: PopupMenu, items: &mut dyn Iterator<Item = NewItem>| {
-        let mut items = items.filter(|i| i.applies_to(&meta.kind)).peekable();
-        let any = items.peek().is_some();
-        let menu = items.fold(menu, |menu, item| {
+    let elements: Vec<NewItem> = items.into_iter().filter(|i| i.applies_to(&meta.kind)).collect();
+    let blocks: Vec<(&str, Vec<NewItem>)> = DIAGRAM_BLOCKS
+        .into_iter()
+        .map(|(key, kinds)| (key, kinds.iter().copied().filter(|i| i.applies_to(&meta.kind))))
+        .map(|(key, kinds)| (key, kinds.collect()))
+        .filter(|(_, kinds): &(_, Vec<_>)| !kinds.is_empty())
+        .collect();
+    // A few items stand in the menu itself as "New: …"; more, as a package offers, in menus of
+    // their own, the diagrams in blocks.
+    let flat = |menu: PopupMenu, items: &[NewItem]| {
+        items.iter().fold(menu, |menu, &item| {
             let key = item.key();
             let label = format!("{} {}", t!("menu.new_prefix"), t!(key.as_str()));
             menu.menu(label, command(TreeCommandKind::New(item)))
-        });
-        if any { menu.separator() } else { menu }
+        })
     };
-    menu = section(menu, &mut items.into_iter());
-    menu = section(menu, &mut diagrams.into_iter());
+    if elements.len() > MAX_FLAT {
+        let submenu = new_items_menu(target, elements);
+        menu = menu.submenu(t!("menu.new_element"), window, cx, submenu).separator();
+    } else if !elements.is_empty() {
+        menu = flat(menu, &elements).separator();
+    }
+    if blocks.iter().map(|(_, kinds)| kinds.len()).sum::<usize>() > MAX_FLAT {
+        menu = menu.label(t!("ribbon.new_diagram"));
+        for (key, kinds) in blocks {
+            let label = t!(format!("menu.new_{key}"));
+            menu = menu.submenu(label, window, cx, new_items_menu(target, kinds));
+        }
+        menu = menu.separator();
+    } else if !blocks.is_empty() {
+        let kinds: Vec<NewItem> = blocks.into_iter().flat_map(|(_, kinds)| kinds).collect();
+        menu = flat(menu, &kinds).separator();
+    }
     menu = menu.menu(t!("menu.rename"), command(TreeCommandKind::Rename));
     if !meta.is_root {
         menu = menu.menu(t!("menu.delete"), command(TreeCommandKind::Delete));
@@ -3115,9 +3183,10 @@ fn install_menus(cx: &mut App) {
     cx.set_menus(menus());
 }
 
-/// The dark or light theme, or with `None` the one of the system's appearance.
-fn apply_theme(dark: Option<bool>, window: &mut Window, cx: &mut App) {
-    match dark {
+/// The dark or light theme `settings` choose, or without a choice the one of the system's
+/// appearance, and the interface's size.
+fn apply_theme(settings: &Settings, window: &mut Window, cx: &mut App) {
+    match settings.dark {
         Some(dark) => {
             Theme::change(if dark { ThemeMode::Dark } else { ThemeMode::Light }, Some(window), cx)
         }
@@ -3128,6 +3197,8 @@ fn apply_theme(dark: Option<bool>, window: &mut Window, cx: &mut App) {
     if cx.theme().is_dark() {
         Theme::update(cx, |theme| theme.input = hsla(0.0, 0.0, 0.40, 1.0));
     }
+    // Last: a theme may bring a font size of its own.
+    shell::set_scale(settings.scale(), cx);
 }
 
 /// A new project: only the model, no diagram yet.
@@ -3231,6 +3302,8 @@ impl Render for MainView {
             view_focus.focus(window, cx);
         }
         let backdrop = shell::backdrop(cx);
+        // The panels' sizes are kept at an interface scale of 100 %.
+        let scale = shell::scale(cx);
         let model_browser = self.model_browser(cx).into_any_element();
         let diagram_area = self.diagram_area().into_any_element();
         let properties_area = self.properties_area(cx).into_any_element();
@@ -3258,7 +3331,8 @@ impl Render for MainView {
             .child(diagram_area)
             .child(bottom);
         // The model check's results, if open, below the canvas.
-        let check = self.check_area(cx).map(|content| bottom_panel(content, self.check_height, cx));
+        let check =
+            self.check_area(cx).map(|content| bottom_panel(content, self.check_height * scale, cx));
         let center = v_flex()
             .flex_1()
             .min_w_0()
@@ -3282,31 +3356,37 @@ impl Render for MainView {
                     .items_stretch()
                     .gap(shell::GAP)
                     .p(shell::GAP)
-                    .child(side_panel(model_browser, self.tree_width, PanelResize::Tree, cx))
+                    .child(side_panel(
+                        model_browser,
+                        self.tree_width * scale,
+                        PanelResize::Tree,
+                        cx,
+                    ))
                     .child(center)
                     .child(side_panel(
                         properties_area,
-                        self.properties_width,
+                        self.properties_width * scale,
                         PanelResize::Properties,
                         cx,
                     )),
             )
-            .on_drag_move(cx.listener(|this, e: &DragMoveEvent<PanelResize>, window, cx| {
+            .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<PanelResize>, window, cx| {
                 let x = e.event.position.x;
                 let window_width = window.viewport_size().width;
                 match e.drag(cx) {
                     PanelResize::Check => {
                         let y = e.event.position.y;
                         let window_height = window.viewport_size().height;
-                        this.check_height =
-                            (window_height - y - shell::GAP * 1.5).clamp(px(80.0), px(640.0));
+                        this.check_height = ((window_height - y - shell::GAP * 1.5) / scale)
+                            .clamp(px(80.0), px(640.0));
                     }
                     PanelResize::Tree => {
-                        this.tree_width = (x - shell::GAP * 1.5).clamp(px(160.0), px(520.0));
+                        this.tree_width =
+                            ((x - shell::GAP * 1.5) / scale).clamp(px(160.0), px(520.0));
                     }
                     PanelResize::Properties => {
-                        this.properties_width =
-                            (window_width - x - shell::GAP * 1.5).clamp(px(180.0), px(560.0));
+                        this.properties_width = ((window_width - x - shell::GAP * 1.5) / scale)
+                            .clamp(px(180.0), px(560.0));
                     }
                 }
                 cx.notify();
@@ -3361,6 +3441,7 @@ impl Render for MainView {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::paste_as_reference))
             .on_action(cx.listener(Self::set_theme))
+            .on_action(cx.listener(Self::choose_interface_scale))
             .on_action(cx.listener(Self::choose_language))
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_about))

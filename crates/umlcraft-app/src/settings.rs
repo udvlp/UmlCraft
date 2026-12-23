@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 
 const MAX_RECENT: usize = 8;
 
+/// The sizes of the interface to choose from, in percent.
+pub const SCALES: [u16; 8] = [80, 90, 100, 110, 125, 150, 175, 200];
+
 /// (code, native name) of every locale file, by code.
 pub fn languages() -> Vec<(String, String)> {
     let mut codes = rust_i18n::available_locales!();
@@ -32,6 +35,8 @@ pub struct Settings {
     pub language: Option<String>,
     /// `None` follows the system's appearance.
     pub dark: Option<bool>,
+    /// The size of the interface in percent; `None` is 100. The diagrams have their own zoom.
+    pub interface_scale: Option<u16>,
     /// Draw members' visibility in a column of its own, so all names of a compartment start
     /// in one line. Off by default: members then look as in Astah.
     pub visibility_column: bool,
@@ -102,6 +107,7 @@ impl Settings {
             recent,
             language: field(&fields, "language"),
             dark: field(&fields, "dark"),
+            interface_scale: field(&fields, "interfaceScale"),
             visibility_column: field(&fields, "visibilityColumn"),
             abstract_stereotype: field(&fields, "abstractStereotype"),
             read_only_constraint: field(&fields, "readOnlyConstraint"),
@@ -145,6 +151,12 @@ impl Settings {
         }
         self.add_recent(path);
         self.save();
+    }
+
+    /// The size of the interface in percent. A size written into the file by hand counts as
+    /// long as the window stays usable with it.
+    pub fn scale(&self) -> u16 {
+        self.interface_scale.unwrap_or(100).clamp(50, 300)
     }
 
     /// How diagrams are drawn, as far as the settings decide it.
@@ -287,6 +299,20 @@ mod tests {
         assert_eq!(Settings::from_json("not json"), Settings::default());
         let round = Settings::from_json(&serde_json::to_string(&s).unwrap());
         assert_eq!(round, s);
+    }
+
+    #[test]
+    fn the_interface_scale_is_100_percent_unless_chosen_and_stays_usable() {
+        assert_eq!(Settings::default().scale(), 100);
+        assert!(SCALES.contains(&100));
+        for (json, percent) in [
+            (r#"{"interfaceScale": 125}"#, 125),
+            (r#"{"interfaceScale": 5}"#, 50),
+            (r#"{"interfaceScale": 1000}"#, 300),
+            (r#"{"interfaceScale": "big"}"#, 100),
+        ] {
+            assert_eq!(Settings::from_json(json).scale(), percent, "{json}");
+        }
     }
 
     #[test]

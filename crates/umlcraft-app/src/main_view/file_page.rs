@@ -123,7 +123,7 @@ impl MainView {
         ];
         let mut nav = v_flex()
             .flex_none()
-            .w(px(260.0))
+            .w(shell::ui(260.0))
             .h_full()
             .gap_1()
             .px_3()
@@ -168,7 +168,7 @@ impl MainView {
                     .h_full()
                     .overflow_y_scroll()
                     .bg(shell::card_background(cx))
-                    .px(px(56.0))
+                    .px(shell::ui(56.0))
                     .py_8()
                     .child(content),
             )
@@ -316,7 +316,7 @@ impl MainView {
                     .rounded_md()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .child(shell::icon(lucide("file")).size(px(20.0)).flex_none())
+                    .child(shell::icon(lucide("file")).size(shell::ui(20.0)).flex_none())
                     .child(
                         v_flex()
                             .min_w_0()
@@ -380,11 +380,13 @@ pub(super) const SOURCE_LANGUAGES: [(SourceLanguage, &str, &str); 4] = [
 ];
 
 /// How wide cards and lists get on a wide window.
-const CARD_WIDTH: Pixels = px(720.0);
+const CARD_WIDTH: Rems = shell::ui(720.0);
 
 /// A page: its title, large, and below it what `child` adds.
 fn page(title: impl Into<SharedString>) -> Div {
-    v_flex().gap_2().child(div().mb_2().text_size(px(28.0)).font_semibold().child(title.into()))
+    v_flex()
+        .gap_2()
+        .child(div().mb_2().text_size(shell::ui(28.0)).font_semibold().child(title.into()))
 }
 
 /// The heading of a section of a page, in the accent color.
@@ -408,20 +410,20 @@ fn nav_item(
         .id(id)
         .relative()
         .flex_none()
-        .h(px(40.0))
+        .h(shell::ui(40.0))
         .gap_3()
         .px_3()
         .rounded_md()
         .cursor_pointer()
-        .child(shell::icon(icon).size(px(20.0)))
+        .child(shell::icon(icon).size(shell::ui(20.0)))
         .child(label.into())
         .when(selected, |this| {
             this.bg(bg).text_color(text).font_semibold().child(
                 div()
                     .absolute()
                     .left_0()
-                    .top(px(10.0))
-                    .bottom(px(10.0))
+                    .top(shell::ui(10.0))
+                    .bottom(shell::ui(10.0))
                     .w(px(3.0))
                     .rounded_full()
                     .bg(text),
@@ -448,7 +450,7 @@ fn card_frame(
         .border_1()
         .border_color(shell::panel_border(cx))
         .bg(shell::panel_background(cx))
-        .child(shell::icon(icon).size(px(24.0)).flex_none())
+        .child(shell::icon(icon).size(shell::ui(24.0)).flex_none())
         .child(v_flex().flex_1().min_w_0().child(div().font_semibold().child(title.into())).child(
             div().text_sm().text_color(cx.theme().muted_foreground).truncate().child(note.into()),
         ))

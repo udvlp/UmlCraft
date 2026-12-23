@@ -94,7 +94,7 @@ pub fn open(view: WeakEntity<MainView>, window: &mut Window, cx: &mut App) {
             .children(install);
         dialog
             .title(t!("about.title").to_string())
-            .width(px(380.0))
+            .width(crate::shell::ui_px(380.0, cx))
             .child(
                 v_flex()
                     .gap_3()
@@ -103,7 +103,7 @@ pub fn open(view: WeakEntity<MainView>, window: &mut Window, cx: &mut App) {
                         h_flex()
                             .gap_3()
                             .items_center()
-                            .child(img(icons::LOGO).size(px(40.0)))
+                            .child(img(icons::LOGO).size(crate::shell::ui(40.0)))
                             .child(
                                 v_flex()
                                     .child(div().text_lg().font_semibold().child("UmlCraft"))

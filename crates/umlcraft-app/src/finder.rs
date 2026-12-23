@@ -78,15 +78,23 @@ impl ListDelegate for Finder {
             }
             Target::Element(_) => None,
         };
-        let icon =
-            entry.icon.clone().map(|icon| crate::shell::icon(icon).size(px(16.0)).flex_none());
+        let icon = entry
+            .icon
+            .clone()
+            .map(|icon| crate::shell::icon(icon).size(crate::shell::ui(16.0)).flex_none());
         Some(
             ListItem::new(ix.row).selected(self.selected == Some(ix.row)).child(
                 h_flex()
                     .w_full()
                     .gap_2()
                     .children(icon)
-                    .child(div().flex_none().max_w(px(300.0)).truncate().child(entry.label.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(crate::shell::ui(300.0))
+                            .truncate()
+                            .child(entry.label.clone()),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -143,13 +151,13 @@ pub fn open(
         list
     });
     let shown = list.clone();
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         // The search field's own button clears it; Escape or a click beside closes.
-        dialog
-            .close_button(false)
-            .width(px(680.0))
-            .p_2()
-            .child(List::new(&shown).search_placeholder(placeholder.clone()).max_h(px(440.0)))
+        dialog.close_button(false).width(crate::shell::ui_px(680.0, cx)).p_2().child(
+            List::new(&shown)
+                .search_placeholder(placeholder.clone())
+                .max_h(crate::shell::ui(440.0)),
+        )
     });
     // Only now: closing gives the focus back to what had it on opening.
     list.update(cx, |list, cx| list.focus(window, cx));

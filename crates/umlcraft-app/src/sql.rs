@@ -198,7 +198,7 @@ fn choose(
         let go_click = go.clone();
         dialog
             .title(t!("sql.title").to_string())
-            .width(px(520.0))
+            .width(crate::shell::ui_px(520.0, cx))
             .child(body)
             .on_ok(move |_, window, cx| {
                 go(window, cx);
@@ -278,7 +278,7 @@ pub fn export(
     cx: &mut App,
 ) {
     let chosen = Rc::new(Cell::new(dialect));
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
         let c1 = chosen.clone();
         let dialects = RadioGroup::horizontal("sql-export-dialect")
             .children(Dialect::ALL.map(|d| d.name().to_owned()))
@@ -303,7 +303,7 @@ pub fn export(
             .child(section(t!("sql.dialect").to_string(), dialects));
         dialog
             .title(t!("sql.export_title").to_string())
-            .width(px(480.0))
+            .width(crate::shell::ui_px(480.0, cx))
             .child(body)
             .on_ok(move |_, window, cx| {
                 go(window, cx);

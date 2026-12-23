@@ -1554,6 +1554,50 @@ pub enum NewItem {
     Structogram,
 }
 
+/// The kinds of diagrams in blocks, each the key of its name (`menu.new_<key>`) and its kinds.
+pub const DIAGRAM_BLOCKS: [(&str, &[NewItem]); 4] = [
+    (
+        "structure",
+        &[
+            NewItem::Diagram(DiagramKind::Class),
+            NewItem::ObjectDiagram,
+            NewItem::Diagram(DiagramKind::Component),
+            NewItem::Diagram(DiagramKind::CompositeStructure),
+            NewItem::Diagram(DiagramKind::Deployment),
+        ],
+    ),
+    (
+        "behavior",
+        &[
+            NewItem::Diagram(DiagramKind::UseCase),
+            NewItem::Diagram(DiagramKind::Activity),
+            NewItem::Diagram(DiagramKind::StateMachine),
+            NewItem::Diagram(DiagramKind::Sequence),
+            NewItem::Diagram(DiagramKind::Communication),
+            NewItem::Diagram(DiagramKind::Timing),
+        ],
+    ),
+    (
+        "data",
+        &[
+            NewItem::Diagram(DiagramKind::EntityRelationship),
+            NewItem::Diagram(DiagramKind::DataFlow),
+            NewItem::Diagram(DiagramKind::CrudMatrix),
+            NewItem::Diagram(DiagramKind::Flowchart),
+            NewItem::Structogram,
+        ],
+    ),
+    (
+        "planning",
+        &[
+            NewItem::Diagram(DiagramKind::Requirement),
+            NewItem::Diagram(DiagramKind::RequirementTable),
+            NewItem::Diagram(DiagramKind::TraceabilityMap),
+            NewItem::Diagram(DiagramKind::MindMap),
+        ],
+    ),
+];
+
 impl NewItem {
     /// Whether the menu should offer this item for an element of `kind`.
     pub fn applies_to(self, kind: &ElementKind) -> bool {
@@ -1996,6 +2040,18 @@ mod tests {
     use umlcraft_model::sample::order_system;
 
     use super::*;
+
+    #[test]
+    fn every_kind_of_diagram_is_in_one_block_of_the_new_menu() {
+        let blocks: Vec<NewItem> =
+            super::DIAGRAM_BLOCKS.iter().flat_map(|(_, kinds)| kinds.iter().copied()).collect();
+        let mut all: Vec<NewItem> = DiagramKind::ALL.into_iter().map(NewItem::Diagram).collect();
+        all.extend([NewItem::ObjectDiagram, NewItem::Structogram]);
+        assert_eq!(blocks.len(), all.len());
+        for item in all {
+            assert!(blocks.contains(&item), "{item:?}");
+        }
+    }
 
     #[test]
     fn aligned_lifelines_only_move_sideways() {

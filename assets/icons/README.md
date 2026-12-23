@@ -27,6 +27,9 @@ icons are embedded.
 | Delete, remove from diagram, select all | `ic_fluent_delete_…`, `ic_fluent_dismiss_…`, `ic_fluent_select_all_on_…` |
 | Line style, wrap in fragment | `ic_fluent_line_style_…`, `ic_fluent_group_…` |
 | Arrange automatically, route lines, tidy up | `ic_fluent_flowchart_…`, `ic_fluent_arrow_routing_…`, `ic_fluent_broom_…` |
+| Interface size | `ic_fluent_text_font_size_24_regular.svg` |
+| Hand tool | `ic_fluent_hand_left_24_regular.svg` |
+| Model panel, properties panel | `ic_fluent_panel_left_…`, `ic_fluent_panel_right_…` |
 | 100 %, light, dark, language, settings | `ic_fluent_ratio_one_to_one_…`, `ic_fluent_weather_sunny_…`, `ic_fluent_weather_moon_…`, `ic_fluent_local_language_…`, `ic_fluent_settings_…` |
 | Source import, Astah import and export, image export, image to clipboard | `ic_fluent_code_…`, `ic_fluent_arrow_import_…`, `ic_fluent_arrow_export_ltr_…`, `ic_fluent_image_arrow_forward_…`, `ic_fluent_image_copy_…` |
 | PDF export | `ic_fluent_document_pdf_…` |

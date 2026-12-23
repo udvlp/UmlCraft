@@ -138,7 +138,7 @@ pub fn offer(
         let go_click = go.clone();
         dialog
             .title(t!("nsd.source_title").to_string())
-            .width(px(600.0))
+            .width(crate::shell::ui_px(600.0, cx))
             .child(
                 v_flex()
                     .gap_2()
@@ -147,7 +147,11 @@ pub fn offer(
                         div().text_xs().text_color(muted).child(t!("nsd.source_hint").to_string()),
                     )
                     .child(
-                        div().id("source-methods").max_h(px(380.0)).overflow_y_scroll().child(list),
+                        div()
+                            .id("source-methods")
+                            .max_h(crate::shell::ui(380.0))
+                            .overflow_y_scroll()
+                            .child(list),
                     ),
             )
             .on_ok(move |_, window, cx| {

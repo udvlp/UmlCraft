@@ -248,6 +248,13 @@ pub struct SetTheme {
     pub dark: Option<bool>,
 }
 
+/// Shows the interface at a percentage of its size.
+#[derive(Clone, PartialEq, Debug, Action)]
+#[action(namespace = umlcraft, no_json)]
+pub struct SetInterfaceScale {
+    pub percent: u16,
+}
+
 /// Chooses the language of the user interface, or with `None` the system's.
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = umlcraft, no_json)]

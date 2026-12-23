@@ -183,7 +183,7 @@ impl MainView {
                         row.child(
                             div()
                                 .flex_none()
-                                .max_w(px(280.0))
+                                .max_w(shell::ui(280.0))
                                 .truncate()
                                 .text_xs()
                                 .text_color(muted)

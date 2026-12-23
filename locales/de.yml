@@ -172,6 +172,11 @@ menu:
   about: Über UmlCraft …
   open_diagram: Diagramm öffnen
   new_prefix: "Neu:"
+  new_element: Neues Element
+  new_structure: Struktur
+  new_behavior: Verhalten
+  new_data: Daten und Abläufe
+  new_planning: Anforderungen und Ideen
   rename: Umbenennen
 tool:
   select: Auswahl
@@ -825,6 +830,7 @@ settings:
   theme: Farbschema
   light: Hell
   dark: Dunkel
+  interface_scale: Größe der Oberfläche
   diagrams: Diagramme
   guillemets: "Stereotype in Guillemets: «include» statt <<include>>"
   align_to_nodes: Beim Verschieben an anderen Elementen ausrichten

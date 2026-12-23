@@ -32,6 +32,18 @@ impl AssetSource for AppAssets {
     }
 }
 
+/// The icon of what the model tree's "New" menu adds; none for the members of a class.
+pub fn new_item_icon(item: crate::workspace::NewItem) -> Option<SharedString> {
+    use crate::workspace::NewItem;
+    match item {
+        NewItem::Element(tool) => Some(tool_icon(Tool::Node(tool))),
+        NewItem::Diagram(kind) => Some(diagram_icon(kind)),
+        NewItem::ObjectDiagram => Some(object_diagram_icon()),
+        NewItem::Structogram => Some(structogram_icon()),
+        _ => None,
+    }
+}
+
 /// The app's logo, in its own colors.
 pub const LOGO: &str = "logo.svg";
 

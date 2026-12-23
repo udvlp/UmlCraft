@@ -172,6 +172,11 @@ menu:
   about: About UmlCraft …
   open_diagram: Open diagram
   new_prefix: "New:"
+  new_element: New element
+  new_structure: Structure
+  new_behavior: Behavior
+  new_data: Data and processes
+  new_planning: Requirements and ideas
   rename: Rename
 tool:
   select: Select
@@ -825,6 +830,7 @@ settings:
   theme: Theme
   light: Light
   dark: Dark
+  interface_scale: Interface size
   diagrams: Diagrams
   guillemets: "Stereotypes in guillemets: «include» instead of <<include>>"
   align_to_nodes: Line up with other elements while moving

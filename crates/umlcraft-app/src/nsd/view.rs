@@ -961,7 +961,7 @@ impl NsdView {
         let list = self.notes_open.then(|| {
             v_flex()
                 .id("nsd-notes")
-                .max_h(px(140.0))
+                .max_h(crate::shell::ui(140.0))
                 .overflow_y_scroll()
                 .pl_4()
                 .children(self.notes.iter().map(|n| div().text_xs().child(n.clone())))

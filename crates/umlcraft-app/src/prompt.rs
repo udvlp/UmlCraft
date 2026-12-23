@@ -88,7 +88,7 @@ impl Render for MessageDialog {
                 }
             }))
             .occlude()
-            .w(px(420.0))
+            .w(crate::shell::ui(420.0))
             .gap_3()
             .p_5()
             .bg(theme.popover)
@@ -104,7 +104,7 @@ impl Render for MessageDialog {
                 div()
                     .id("prompt-detail")
                     .w_full()
-                    .max_h(px(320.0))
+                    .max_h(crate::shell::ui(320.0))
                     .overflow_y_scroll()
                     .text_sm()
                     .text_color(theme.muted_foreground)

@@ -19,7 +19,7 @@ use umlcraft_notation::palette::{EdgeTool, NodeTool, Tool};
 use umlcraft_notation::tidy;
 
 use crate::icons::{self, fluent};
-use crate::shell;
+use crate::shell::{self, ui};
 use crate::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -45,6 +45,8 @@ pub struct State {
     pub can_wrap: bool,
     /// The chosen theme; `None` follows the system's appearance.
     pub theme: Option<bool>,
+    /// The size of the interface in percent.
+    pub interface_scale: u16,
     /// The chosen language; `None` follows the system's.
     pub language: Option<String>,
 }
@@ -670,11 +672,22 @@ fn view(state: &State) -> Vec<Group> {
                         SetTheme { dark: Some(true) },
                     ),
                 language_menu(state.language.as_deref()),
+                scale_menu(state.interface_scale),
                 Item::new("settings", fluent("settings"), t!("toolbar.settings"))
                     .action(OpenSettings),
             ],
         ),
     ]
+}
+
+/// The button for the interface's size: it shows the size chosen, its menu the others.
+fn scale_menu(chosen: u16) -> Item {
+    let item = Item::new("interface-scale", fluent("text_font_size"), format!("{chosen} %"))
+        .tooltip(t!("settings.interface_scale"));
+    crate::settings::SCALES.into_iter().fold(item, |item, percent| {
+        let label = format!("{percent} %");
+        item.menu_check_entry(label, percent == chosen, SetInterfaceScale { percent })
+    })
 }
 
 /// The language button: it shows the language chosen, each in its own name, and its menu
@@ -744,7 +757,7 @@ fn width(groups: &[Group], measure: impl Fn(&str, Pixels) -> f32) -> f32 {
 
 /// How wide a group is, its line after it included.
 fn group_width(g: &Group, measure: impl Fn(&str, Pixels) -> f32) -> f32 {
-    let label_width = |label: &str| measure(label, LABEL);
+    let label_width = |label: &str| measure(label, px(LABEL));
     // The widths of the group's large buttons and columns of small ones, in order.
     let mut parts: Vec<f32> = Vec::new();
     let mut column: Vec<f32> = Vec::new();
@@ -780,7 +793,7 @@ fn group_width(g: &Group, measure: impl Fn(&str, Pixels) -> f32) -> f32 {
     flush(&mut column, &mut parts);
     let gaps = COLUMN_GAP * parts.len().saturating_sub(1) as f32;
     let buttons = parts.iter().sum::<f32>() + gaps;
-    buttons.max(measure(&g.caption, CAPTION)) + GROUP_PADDING
+    buttons.max(measure(&g.caption, px(CAPTION))) + GROUP_PADDING
 }
 
 /// How a group shrinks, one step after the other: its large buttons become small ones, its
@@ -918,22 +931,22 @@ fn without_labels(group: &mut Group) -> bool {
 // ----- Drawing ------------------------------------------------------------------------------
 
 /// Room for a large button: its icon and two lines of label.
-const HEIGHT: Pixels = px(84.0);
+const HEIGHT: f32 = 84.0;
 /// The tab strip above the ribbon card.
-const STRIP: Pixels = px(28.0);
+const STRIP: Rems = ui(28.0);
 /// The size of the buttons' labels, between the tabs' and the captions'.
-const LABEL: Pixels = px(13.0);
+const LABEL: f32 = 13.0;
 /// The size of the groups' captions below their buttons.
-const CAPTION: Pixels = px(11.0);
+const CAPTION: f32 = 11.0;
 /// A line of a large button's label.
-const LABEL_LINE: Pixels = px(16.0);
+const LABEL_LINE: Rems = ui(16.0);
 /// The lower part of a split button, with the label.
-const SPLIT_LOWER: Pixels = px(36.0);
+const SPLIT_LOWER: f32 = 36.0;
 /// A large button's icon; with icons only, a smaller one.
-const LARGE_ICON: Pixels = px(28.0);
-const COMPACT_ICON: Pixels = px(22.0);
+const LARGE_ICON: Rems = ui(28.0);
+const COMPACT_ICON: Rems = ui(22.0);
 /// A small button's icon, and the title bar's.
-pub const SMALL_ICON_SIZE: Pixels = px(20.0);
+pub const SMALL_ICON_SIZE: Rems = ui(20.0);
 
 /// Background and text of the open tab and of a selected button: navy on a pale blue in the
 /// light theme, pale blue on a dark blue in the dark one (the theme's own blue is too loud).
@@ -1009,7 +1022,7 @@ fn large_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) ->
         let (first, second) = label_lines(&item.label);
         v_flex()
             .items_center()
-            .text_size(LABEL)
+            .text_size(ui(LABEL))
             .line_height(LABEL_LINE)
             .child(div().h(LABEL_LINE).child(first.to_string()))
             .child(h_flex().h(LABEL_LINE).gap_0p5().child(second.to_string()).children(caret))
@@ -1019,7 +1032,7 @@ fn large_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) ->
     let base = |id: SharedString| {
         Button::new(id)
             .ghost()
-            .min_w(px(if compact { 38.0 } else { LARGE_MIN }))
+            .min_w(ui(if compact { 38.0 } else { LARGE_MIN }))
             .px_1p5()
             .disabled(!item.enabled)
             .selected(item.selected)
@@ -1028,7 +1041,7 @@ fn large_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) ->
     };
     match &item.action {
         Some(action) if menu.is_empty() => base(item.id.clone())
-            .h(HEIGHT - px(8.0))
+            .h(ui(HEIGHT - 8.0))
             .child(content(label))
             .on_click(dispatch(action.as_ref(), focus))
             .into_any_element(),
@@ -1036,20 +1049,20 @@ fn large_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) ->
         Some(action) => v_flex()
             .child(
                 base(item.id.clone())
-                    .h(HEIGHT - px(8.0) - SPLIT_LOWER)
+                    .h(ui(HEIGHT - 8.0 - SPLIT_LOWER))
                     .child(icon.clone())
                     .on_click(dispatch(action.as_ref(), focus)),
             )
             .child(
                 base(format!("{}-menu", item.id).into())
-                    .h(SPLIT_LOWER)
+                    .h(ui(SPLIT_LOWER))
                     .accessibility_label(t!("ribbon.menu_label", label = item.label))
                     .child(label)
                     .dropdown_menu(entries_menu(menu, focus.clone())),
             )
             .into_any_element(),
         None => base(item.id.clone())
-            .h(HEIGHT - px(8.0))
+            .h(ui(HEIGHT - 8.0))
             .child(content(label))
             .dropdown_menu(entries_menu(menu, focus.clone()))
             .into_any_element(),
@@ -1062,9 +1075,9 @@ fn small_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) ->
     let button = Button::new(item.id.clone())
         .ghost()
         .xsmall()
-        .h(px(24.0))
+        .h(ui(24.0))
         .px_1p5()
-        .text_size(LABEL)
+        .text_size(ui(LABEL))
         // The icon as large as fits the row of 24 px, for the fine UML line ends. A child, not
         // `Button::icon`, which sizes it after the button.
         .child(
@@ -1090,7 +1103,7 @@ fn small_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) ->
 }
 
 fn group_view(group: Group, compact: bool, focus: &FocusHandle, cx: &App) -> impl IntoElement {
-    let mut row = h_flex().gap_1().items_start().h(HEIGHT - px(8.0));
+    let mut row = h_flex().gap_1().items_start().h(ui(HEIGHT - 8.0));
     let mut column: Vec<AnyElement> = Vec::new();
     let flush = |row: Div, column: &mut Vec<AnyElement>| {
         if column.is_empty() {
@@ -1124,10 +1137,10 @@ fn group_view(group: Group, compact: bool, focus: &FocusHandle, cx: &App) -> imp
     row = flush(row, &mut column);
 
     let caption = div()
-        .h(px(18.0))
+        .h(ui(18.0))
         .flex()
         .items_center()
-        .text_size(CAPTION)
+        .text_size(ui(CAPTION))
         .text_color(cx.theme().muted_foreground)
         .child(group.caption);
     v_flex()
@@ -1381,6 +1394,7 @@ mod tests {
             can_paste: false,
             can_wrap: false,
             theme: None,
+            interface_scale: 100,
             language: Some("de".into()),
         };
         let groups = view(&state);
@@ -1414,6 +1428,7 @@ mod tests {
             can_paste: false,
             can_wrap: false,
             theme: None,
+            interface_scale: 100,
             language: None,
         };
         assert!(!tabs(&state).iter().any(|(t, _)| *t == RibbonTab::Diagram));
@@ -1439,6 +1454,7 @@ mod tests {
             can_paste: false,
             can_wrap: false,
             theme: None,
+            interface_scale: 100,
             language: None,
         };
         let groups = groups(RibbonTab::Home, &state);

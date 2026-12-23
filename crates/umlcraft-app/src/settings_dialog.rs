@@ -1,4 +1,4 @@
-//! The settings dialog (Tools › Settings …, Ctrl+,): language, theme, how classes show
+//! The settings dialog (Tools › Settings …, Ctrl+,): language, theme, the interface's size, how classes show
 //! their members and that they are abstract, whether moved elements line up with others, the
 //! keywords of new structograms, and whether to
 //! look for new versions, in one place. Every change applies at once and is saved, so the dialog
@@ -14,7 +14,7 @@ use rust_i18n::t;
 use umlcraft_nsd::Keywords;
 
 use crate::main_view::MainView;
-use crate::settings::languages;
+use crate::settings::{SCALES, languages};
 use crate::shell::section;
 
 /// Opens the dialog on the settings of `view`, unless a dialog is open already.
@@ -78,6 +78,18 @@ pub fn open(view: WeakEntity<MainView>, window: &mut Window, cx: &mut App) {
                 v2.update(cx, |this, cx| {
                     if this.settings().dark != dark {
                         this.set_dark(dark, window, cx);
+                    }
+                })
+                .ok();
+            });
+        let v10 = view.clone();
+        let scale = RadioGroup::horizontal("settings-scale")
+            .children(SCALES.map(|percent| format!("{percent} %")))
+            .selected_index(SCALES.iter().position(|&s| s == settings.scale()))
+            .on_change(move |&ix, window, cx| {
+                v10.update(cx, |this, cx| {
+                    if this.settings().scale() != SCALES[ix] {
+                        this.set_interface_scale(SCALES[ix], window, cx);
                     }
                 })
                 .ok();
@@ -204,13 +216,14 @@ pub fn open(view: WeakEntity<MainView>, window: &mut Window, cx: &mut App) {
 
         dialog
             .title(t!("settings.title").to_string())
-            .width(px(440.0))
+            .width(crate::shell::ui_px(440.0, cx))
             .child(
                 v_flex()
                     .gap_5()
                     .pb_1()
                     .child(section(t!("settings.language").to_string(), languages))
                     .child(section(t!("settings.theme").to_string(), theme))
+                    .child(section(t!("settings.interface_scale").to_string(), scale))
                     .child(section(t!("settings.diagrams").to_string(), diagrams))
                     .child(section(t!("settings.classes").to_string(), classes))
                     .child(section(t!("settings.structograms").to_string(), structograms))

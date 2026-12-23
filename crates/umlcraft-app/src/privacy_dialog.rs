@@ -12,7 +12,7 @@ const PARAGRAPHS: [&str; 5] = ["when", "what", "who", "basis", "responsible"];
 
 /// Opens the dialog, above another one if it is opened from there (settings, About).
 pub fn open(window: &mut Window, cx: &mut App) {
-    window.open_dialog(cx, |dialog, _, _| {
+    window.open_dialog(cx, |dialog, _, cx| {
         let paragraphs = PARAGRAPHS.map(|key| {
             v_flex()
                 .gap_1()
@@ -21,7 +21,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         });
         dialog
             .title(t!("privacy.title").to_string())
-            .width(px(480.0))
+            .width(crate::shell::ui_px(480.0, cx))
             .child(
                 v_flex()
                     .gap_3()

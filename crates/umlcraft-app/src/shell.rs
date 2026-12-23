@@ -2,12 +2,40 @@
 //! buttons that show an icon.
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex};
+use gpui_kit::component::{ActiveTheme, Icon, Sizable, Theme, h_flex};
 use gpui_kit::*;
 
 /// Space between the cards and around them, as narrow as VS Code's.
 pub const GAP: Pixels = px(4.0);
 pub const RADIUS: Pixels = px(10.0);
+
+/// The root font size at an interface scale of 100 %, in pixels.
+const BASE: f32 = 16.0;
+
+/// `v` pixels at an interface scale of 100 %, a size that grows with the scale (the settings'
+/// interface size) as the texts do.
+pub const fn ui(v: f32) -> Rems {
+    rems(v / BASE)
+}
+
+/// The interface scale, 1 at 100 %.
+pub fn scale(cx: &App) -> f32 {
+    f32::from(cx.theme().font_size) / BASE
+}
+
+/// [`ui`] where pixels are asked for, such as a dialog's width.
+pub fn ui_px(v: f32, cx: &App) -> Pixels {
+    px(v * scale(cx))
+}
+
+/// Scales the interface to `percent` of its size: every size in rem, and with it all of [`ui`].
+pub fn set_scale(percent: u16, cx: &mut App) {
+    let scale = f32::from(percent) / 100.0;
+    Theme::update(cx, |theme| {
+        theme.font_size = px(BASE * scale);
+        theme.mono_font_size = px(13.0 * scale);
+    });
+}
 
 /// The surface the panels sit on, around them and in the title bar: #e8e8e8 in the light
 /// theme, #181818 in the dark one.

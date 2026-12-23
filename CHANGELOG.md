@@ -11,6 +11,11 @@ today.
   instead of Ctrl.
 - **Accessibility**: the fields of the properties panel and the menu half of split ribbon
   buttons have names for screen readers.
+- **Interface size**: from 80 to 200 percent, in the settings and in the ribbon's View tab.
+  Texts, buttons, panels and dialogs grow with it; the diagram keeps its own zoom.
+- **Model tree**: the menu of a package offers new diagrams in four groups (structure, behavior,
+  data and processes, requirements and ideas) and new elements in a menu of their own, each
+  with its icon, instead of one long list.
 
 ## 0.30.0 – 2026-12-22
 
