@@ -465,10 +465,11 @@ impl Builder<'_> {
 
     /// Types the server would refuse where they stand: a PostgreSQL identity column of
     /// another type than an integer (MySQL's `bigint unsigned`, `numeric(20)` there) becomes
-    /// `bigint`, a counted key in SQLite `integer`; in MySQL a `text` or `blob` column in a key, unique constraint, unique index
-    /// or reference becomes `varchar(255)` or `varbinary(255)`, as MySQL keys them only by a
-    /// prefix. Written for the other dialect, a foreign key column takes the type of the
-    /// column it references, as both servers want them alike.
+    /// `bigint`, a counted key in SQLite `integer`; in MySQL a `text` or `blob` column in a
+    /// key, unique constraint, unique index or reference becomes `varchar(255)` or
+    /// `varbinary(255)`, as MySQL keys them only by a prefix. Written for the other dialect, a
+    /// foreign key column takes the type of the column it references, as both servers want
+    /// them alike.
     fn fit_types(&mut self) {
         let d = self.dialect;
         for t in &mut self.tables {
@@ -1583,8 +1584,9 @@ fn string(text: &str, d: Dialect) -> String {
     format!("'{escaped}'")
 }
 
-/// A name, quoted where it has to be: with backticks in MySQL, else double quotes, where it is not a plain name (in PostgreSQL also where it has capitals, which only quotes
-/// keep) or a reserved word of the dialect.
+/// A name, quoted where it has to be, with backticks in MySQL, else double quotes: where it is
+/// not a plain name (in PostgreSQL also where it has capitals, which only quotes keep) or a
+/// reserved word of the dialect.
 fn quote(name: &str, d: Dialect) -> String {
     let mut chars = name.chars();
     let plain_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || (d.is_mysql() && c == '$');

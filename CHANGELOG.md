@@ -22,6 +22,15 @@ today.
   Types, conditions and defaults are translated between SQLite, MySQL/MariaDB and PostgreSQL;
   what a database has nothing for is listed. The MCP tool `export_sql` takes the dialect
   `sqlite`.
+- **Hand**: beside the zoom below the diagram an arrow and a hand choose what the left button
+  does: select and draw, or move the view, which helps on a touchpad. The hand is on the View
+  tab too; Escape, the arrow or any tool lays it down.
+- **More room for the diagram**: the model tree and the properties can be hidden, with the
+  buttons in the title bar, on the View tab or with Ctrl+B and Ctrl+Shift+B, and the ribbon's
+  tabs have moved up into the title bar. In a narrow window the title bar leaves out what is
+  found elsewhere, and the panels get narrower instead of covering the diagram.
+- **Fixed**: after a name typed on the diagram was confirmed with Enter, shortcuts and the
+  first click on a tab or a button of the title bar did nothing.
 
 ## 0.30.0 – 2026-12-22
 

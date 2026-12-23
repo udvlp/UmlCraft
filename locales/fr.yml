@@ -49,6 +49,10 @@ toolbar:
   zoom_reset: "Réinitialiser le zoom à 100 % (Ctrl+0)"
   zoom_reset_mac: "Réinitialiser le zoom à 100 % (⌘0)"
   zoom_fit: Ajuster
+  hide_model_tree: Masquer l'arborescence du modèle
+  show_model_tree: Afficher l'arborescence du modèle
+  hide_properties: Masquer les propriétés
+  show_properties: Afficher les propriétés
 ribbon:
   tab:
     home: Édition
@@ -65,6 +69,7 @@ ribbon:
     relations: Relations
     notes: Notes
     zoom: Zoom
+    panels: Volets
     appearance: Apparence
     nsd_simple: Simples
     nsd_branches: Branchements
@@ -85,6 +90,8 @@ ribbon:
   tidy: Ranger
   order: Ordre
   picture: Image
+  model_tree: Modèle
+  properties: Propriétés
   message_numbers: Numéros
   flat_numbers: En continu
   notation:
@@ -180,6 +187,7 @@ menu:
   rename: Renommer
 tool:
   select: Sélection
+  hand: Main
   class: Classe
   boundary: Frontière
   control: Contrôle
@@ -313,6 +321,8 @@ tool:
   dfdAnchor: Ancre
   dataFlow: Flux de données
 tool_tip:
+  arrow: "Sélection : cliquer, déplacer, dessiner"
+  hand: "Main : faire glisser déplace la vue (Échap : retour à la sélection)"
   associationClass: "Une association dotée de sa propre classe : faites glisser d'une classe à l'autre. La classe est reliée au milieu de la ligne par une ligne pointillée"
   topic: "Un clic sur un sujet ajoute un sous-sujet, un clic sur le fond un sujet flottant. Inser ajoute un sous-sujet au sujet sélectionné, Entrée un sujet après lui, Espace le replie"
   topicLink: "Un lien d'un sujet vers un autre : glisser du premier sujet au second"

@@ -1,8 +1,8 @@
 //! Entity-relationship diagrams from SQL dumps (`mysqldump`, `mariadb-dump`, `pg_dump` in
-//! plain format, SQLite's `.dump` and `.schema`): the tables become entities, their columns attributes and their foreign
-//! keys relationships, after the rules in [`map`], in a package of the model with an ER
-//! diagram laid out by [`umlcraft_notation::er_layout`]; and the way back, an ER diagram as
-//! `CREATE TABLE` statements ([`ddl`]).
+//! plain format, SQLite's `.dump` and `.schema`): the tables become entities, their columns
+//! attributes and their foreign keys relationships, after the rules in [`map`], in a package
+//! of the model with an ER diagram laid out by [`umlcraft_notation::er_layout`]; and the way
+//! back, an ER diagram as `CREATE TABLE` statements ([`ddl`]).
 //!
 //! - [`dialect`]: which database wrote the dump, and its name.
 //! - [`split`]: the dump as statements (strings, comments, `DELIMITER`, `COPY` data).

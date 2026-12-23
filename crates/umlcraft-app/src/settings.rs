@@ -55,6 +55,9 @@ pub struct Settings {
     pub structogram_keywords: Option<String>,
     /// The ribbon shows only its tabs.
     pub ribbon_collapsed: bool,
+    /// The model tree left of the diagram, or the properties right of it, are hidden.
+    pub model_tree_hidden: bool,
+    pub properties_hidden: bool,
     /// Whether UmlCraft may ask GitHub for new versions; `None` until the user answered.
     pub update_check: Option<bool>,
     /// When it last asked, in seconds since the Unix epoch.
@@ -115,6 +118,8 @@ impl Settings {
             align_to_nodes: field(&fields, "alignToNodes"),
             structogram_keywords: field(&fields, "structogramKeywords"),
             ribbon_collapsed: field(&fields, "ribbonCollapsed"),
+            model_tree_hidden: field(&fields, "modelTreeHidden"),
+            properties_hidden: field(&fields, "propertiesHidden"),
             update_check: field(&fields, "updateCheck"),
             last_update_check: field(&fields, "lastUpdateCheck"),
             latest_version: field(&fields, "latestVersion"),

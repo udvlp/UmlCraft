@@ -47,6 +47,10 @@ pub struct State {
     pub theme: Option<bool>,
     /// The size of the interface in percent.
     pub interface_scale: u16,
+    /// The hand moves the view.
+    pub hand: bool,
+    /// The panels beside the diagram are shown: the model tree, the properties.
+    pub panels: (bool, bool),
     /// The chosen language; `None` follows the system's.
     pub language: Option<String>,
 }
@@ -235,8 +239,9 @@ pub fn groups(tab: RibbonTab, state: &State) -> Vec<Group> {
                     _ => Vec::new(),
                 };
                 let palette = umlcraft_notation::palette::diagram_palette(p);
+                let tool = (!state.hand).then_some(state.tool);
                 let tips = if p.diagram == DiagramKind::Timing { "timing_" } else { "" };
-                diagram_with_tips(&palette, state.tool, numbering, notation, tips)
+                diagram_with_tips(&palette, tool, numbering, notation, tips)
             }
             (None, Some(allowed)) => structogram(allowed),
             (None, None) => Vec::new(),
@@ -460,14 +465,15 @@ fn diagram(
     numbering: Option<(bool, bool)>,
     notation: Vec<Item>,
 ) -> Vec<Group> {
-    diagram_with_tips(tools, current, numbering, notation, "")
+    diagram_with_tips(tools, Some(current), numbering, notation, "")
 }
 
 /// [`diagram`], with the tools' tips looked up under `tool_tip.{tips}{key}` first: timing
-/// diagrams use the same tools in their own way (`timing_`).
+/// diagrams use the same tools in their own way (`timing_`). With the hand no tool is
+/// `current`.
 fn diagram_with_tips(
     tools: &[Tool],
-    current: Tool,
+    current: Option<Tool>,
     numbering: Option<(bool, bool)>,
     notation: Vec<Item>,
     tips: &str,
@@ -484,7 +490,7 @@ fn diagram_with_tips(
                 )
                 .action(SelectTool { tool })
                 .size(size)
-                .selected(tool == current);
+                .selected(Some(tool) == current);
                 // Tools whose name alone does not say how they are used have a `tool_tip` text.
                 let locale = rust_i18n::locale();
                 let tip = |prefix: &str| {
@@ -650,6 +656,21 @@ fn view(state: &State) -> Vec<Group> {
                 Item::new("zoom-reset", fluent("ratio_one_to_one"), t!("menu.zoom_reset"))
                     .action(ResetZoom)
                     .size(Size::Small),
+                Item::new("hand", fluent("hand_left"), t!("tool.hand"))
+                    .action(UseHand)
+                    .tooltip(t!("tool_tip.hand"))
+                    .selected(state.hand),
+            ],
+        ),
+        group(
+            "panels",
+            vec![
+                Item::new("model-tree", fluent("panel_left"), t!("ribbon.model_tree"))
+                    .action(ToggleModelTree)
+                    .selected(state.panels.0),
+                Item::new("properties", fluent("panel_right"), t!("ribbon.properties"))
+                    .action(ToggleProperties)
+                    .selected(state.panels.1),
             ],
         ),
         group(
@@ -682,10 +703,10 @@ fn view(state: &State) -> Vec<Group> {
 
 /// The button for the interface's size: it shows the size chosen, its menu the others.
 fn scale_menu(chosen: u16) -> Item {
-    let item = Item::new("interface-scale", fluent("text_font_size"), format!("{chosen} %"))
+    let item = Item::new("interface-scale", fluent("text_font_size"), format!("{chosen}\u{a0}%"))
         .tooltip(t!("settings.interface_scale"));
     crate::settings::SCALES.into_iter().fold(item, |item, percent| {
-        let label = format!("{percent} %");
+        let label = format!("{percent}\u{a0}%");
         item.menu_check_entry(label, percent == chosen, SetInterfaceScale { percent })
     })
 }
@@ -933,7 +954,6 @@ fn without_labels(group: &mut Group) -> bool {
 /// Room for a large button: its icon and two lines of label.
 const HEIGHT: f32 = 84.0;
 /// The tab strip above the ribbon card.
-const STRIP: Rems = ui(28.0);
 /// The size of the buttons' labels, between the tabs' and the captions'.
 const LABEL: f32 = 13.0;
 /// The size of the groups' captions below their buttons.
@@ -1192,32 +1212,39 @@ fn tab_view(id: SharedString, label: &str, selected: bool, cx: &App) -> Stateful
         )
 }
 
-/// The tabs above the ribbon card, on the window's backdrop: File, which opens the file page,
-/// then the ribbon's own tabs.
+/// How wide [`tab_strip`] is with tabs of these labels, at an interface scale of 100 %.
+pub fn strip_width<'a>(
+    labels: impl Iterator<Item = &'a str>,
+    measure: impl Fn(&str, Pixels) -> f32,
+) -> f32 {
+    // Each has its padding and a gap; the bold label is a little wider than the measured one.
+    labels.map(|label| measure(label, px(14.0)) * 1.08 + 20.0).sum()
+}
+
+/// The tabs, in the title bar: File, which opens the file page, then the ribbon's own tabs.
+/// `active` is none while the file page is open or the ribbon folded.
 pub fn tab_strip(
     file_label: &str,
     tabs: &[(RibbonTab, String)],
-    active: RibbonTab,
-    collapsed: bool,
+    active: Option<RibbonTab>,
+    file_open: bool,
     cx: &App,
 ) -> Div {
-    let file = tab_view("ribbon-tab-file".into(), file_label, false, cx)
+    let file = tab_view("ribbon-tab-file".into(), file_label, file_open, cx)
         .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenFilePage), cx));
-    h_flex().h(STRIP).items_end().gap_2().px_1().child(file).children(tabs.iter().map(
-        |(tab, label)| {
-            let tab = *tab;
-            let id = SharedString::from(format!("ribbon-tab-{tab:?}"));
-            tab_view(id, label, tab == active && !collapsed, cx)
-                // A double click folds the ribbon to its tabs, or unfolds it.
-                .on_click(move |event, window, cx| {
-                    if event.click_count() >= 2 {
-                        window.dispatch_action(Box::new(ToggleRibbon), cx);
-                    } else {
-                        window.dispatch_action(Box::new(SelectRibbonTab { tab }), cx);
-                    }
-                })
-        },
-    ))
+    h_flex().flex_none().gap_1().child(file).children(tabs.iter().map(|(tab, label)| {
+        let tab = *tab;
+        let id = SharedString::from(format!("ribbon-tab-{tab:?}"));
+        tab_view(id, label, active == Some(tab), cx)
+            // A double click folds the ribbon to its tabs, or unfolds it.
+            .on_click(move |event, window, cx| {
+                if event.click_count() >= 2 {
+                    window.dispatch_action(Box::new(ToggleRibbon), cx);
+                } else {
+                    window.dispatch_action(Box::new(SelectRibbonTab { tab }), cx);
+                }
+            })
+    }))
 }
 
 /// The ribbon card: the open tab's groups.
@@ -1395,6 +1422,8 @@ mod tests {
             can_wrap: false,
             theme: None,
             interface_scale: 100,
+            hand: false,
+            panels: (true, true),
             language: Some("de".into()),
         };
         let groups = view(&state);
@@ -1429,6 +1458,8 @@ mod tests {
             can_wrap: false,
             theme: None,
             interface_scale: 100,
+            hand: false,
+            panels: (true, true),
             language: None,
         };
         assert!(!tabs(&state).iter().any(|(t, _)| *t == RibbonTab::Diagram));
@@ -1455,6 +1486,8 @@ mod tests {
             can_wrap: false,
             theme: None,
             interface_scale: 100,
+            hand: false,
+            panels: (true, true),
             language: None,
         };
         let groups = groups(RibbonTab::Home, &state);

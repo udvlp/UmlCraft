@@ -49,6 +49,10 @@ toolbar:
   zoom_reset: "Zoom auf 100 % zurücksetzen (Strg+0)"
   zoom_reset_mac: "Zoom auf 100 % zurücksetzen (⌘0)"
   zoom_fit: Einpassen
+  hide_model_tree: Modellbaum ausblenden
+  show_model_tree: Modellbaum einblenden
+  hide_properties: Eigenschaften ausblenden
+  show_properties: Eigenschaften einblenden
 ribbon:
   tab:
     home: Bearbeiten
@@ -65,6 +69,7 @@ ribbon:
     relations: Beziehungen
     notes: Notizen
     zoom: Zoom
+    panels: Bereiche
     appearance: Darstellung
     nsd_simple: Einfach
     nsd_branches: Verzweigungen
@@ -85,6 +90,8 @@ ribbon:
   tidy: Aufräumen
   order: Reihenfolge
   picture: Bild
+  model_tree: Modell
+  properties: Eigenschaften
   message_numbers: Nummern
   flat_numbers: Durchgehend
   notation:
@@ -180,6 +187,7 @@ menu:
   rename: Umbenennen
 tool:
   select: Auswahl
+  hand: Hand
   class: Klasse
   boundary: Boundary
   control: Control
@@ -313,6 +321,8 @@ tool:
   dfdAnchor: Anker
   dataFlow: Datenfluss
 tool_tip:
+  arrow: "Auswählen: anklicken, verschieben, zeichnen"
+  hand: "Hand: Ziehen verschiebt den Ausschnitt (Esc: zurück zur Auswahl)"
   associationClass: "Eine Assoziation mit eigener Klasse: von einer Klasse zur anderen ziehen. Die Klasse hängt mit einer gestrichelten Linie an der Mitte der Linie"
   topic: "Ein Klick auf ein Thema legt ein Unterthema an, einer auf die leere Fläche ein freies Thema. Einfg fügt dem gewählten Thema ein Unterthema an, Eingabe eines danach, Leertaste klappt es zu"
   topicLink: "Ein Verweis von einem Thema auf ein anderes: vom ersten Thema zum zweiten ziehen"

@@ -170,19 +170,22 @@ whole CPython standard library imports in one go.
 
 ## Editing
 
-The window has its own title bar (Save, Undo, Redo, About, Settings) and a ribbon whose tabs
-sit above it. File, the first tab, opens a page of its own over the window: project
+The window has its own title bar with Save, Undo, Redo, the ribbon's tabs, the search, About
+and Settings, and below it the ribbon. File, the first tab, opens a page of its own over the
+window: project
 information, new, open (with the recently used projects), save, save as, import, export,
 settings, about and exit; Back or Escape closes it. All importing and exporting is there,
 the source import too. The other tabs are Edit (clipboard with copy as image, delete, align,
-line style, layout), View (zoom, theme, language) and, last, the open diagram's kind (its
-tools; for a structogram its elements and the `.nsd` export). Below
-the ribbon, model tree, diagram and properties sit side by side as panels of their own; the
-inner edges of tree and properties can be dragged to resize them. A double click on a ribbon tab folds
-the ribbon to its tabs; in a narrow window its buttons show icons only. Errors and notices
+line style, layout), View (zoom, hand, panels, theme, language, interface size from 80 to
+200 percent) and, last, the open diagram's kind (its tools; for a structogram its elements and
+the `.nsd` export). Below the ribbon, model tree, diagram and properties sit side by side as
+panels of their own; the inner edges of tree and properties can be dragged to resize them, and
+two buttons in the title bar hide them and show them again (Ctrl+B, Ctrl+Shift+B). A double
+click on a ribbon tab folds the ribbon to its tabs; in a narrow window its buttons show icons
+only. Errors and notices
 show as toasts at the bottom right. A new project starts empty, without a diagram.
 
-Ctrl+P, or the search field in the middle of the title bar, finds any element or diagram by
+Ctrl+P, or the search field in the title bar, finds any element or diagram by
 name (letters in order are enough, `cstm` finds `Customer`) and goes there: a diagram opens,
 an element is selected on the open diagram or the first one showing it and scrolled into
 view. Ctrl+Shift+P does the same for commands: every button and menu item of the ribbon and
@@ -202,7 +205,8 @@ errors, warnings or hints.
 
 The wheel scrolls the diagram, Ctrl+wheel and two fingers on a touchpad zoom, and the middle
 or the right button held down pans it; the right button released without moving opens the
-context menu.
+context menu. With the hand, beside the zoom at the bottom, the left button pans too, until
+the arrow next to it, a tool or Escape goes back to selecting.
 
 Inline editing by double-click with a parser for `+ name : Type [0..*] = init` and
 `+ op(p : T) : R`; a properties panel for everything else. A new box opens its name for typing
@@ -226,7 +230,9 @@ diagram puts its classes on the open diagram, arranged; a class just drawn and n
 existing one shows that one.
 The model tree lists the contents of packages sorted: packages, diagrams, then elements by
 kind and name. A new diagram goes into the package selected or right-clicked in the tree,
-else into the model itself; packages are made only on purpose.
+else into the model itself; packages are made only on purpose. A package's context menu offers
+the diagrams in groups and new elements in a menu of their own. Del deletes the element
+selected in the tree from the model, a package with all it holds; Undo brings it back.
 Automatic layout: new lines are routed around the nodes at right angles and follow when their
 nodes move, until their route is edited by hand (on use case and composite structure diagrams they start straight);
 Route lines (Ctrl+Shift+R) does that for the selected lines or the whole diagram. Arrange automatically (Ctrl+Shift+L) lays out every

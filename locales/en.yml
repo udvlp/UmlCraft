@@ -49,6 +49,10 @@ toolbar:
   zoom_reset: "Reset zoom to 100 % (Ctrl+0)"
   zoom_reset_mac: "Reset zoom to 100 % (⌘0)"
   zoom_fit: Fit
+  hide_model_tree: Hide the model tree
+  show_model_tree: Show the model tree
+  hide_properties: Hide the properties
+  show_properties: Show the properties
 ribbon:
   tab:
     home: Edit
@@ -65,6 +69,7 @@ ribbon:
     relations: Relationships
     notes: Notes
     zoom: Zoom
+    panels: Panels
     appearance: Appearance
     nsd_simple: Simple
     nsd_branches: Branches
@@ -85,6 +90,8 @@ ribbon:
   tidy: Tidy up
   order: Order
   picture: Picture
+  model_tree: Model
+  properties: Properties
   message_numbers: Numbers
   flat_numbers: Straight through
   notation:
@@ -180,6 +187,7 @@ menu:
   rename: Rename
 tool:
   select: Select
+  hand: Hand
   class: Class
   boundary: Boundary
   control: Control
@@ -313,6 +321,8 @@ tool:
   dfdAnchor: Anchor
   dataFlow: Data flow
 tool_tip:
+  arrow: "Select: click, move, draw"
+  hand: "Hand: dragging moves the view (Esc: back to selecting)"
   associationClass: "An association with a class of its own: drag from one class to the other. The class joins the middle of the line with a dashed line"
   topic: "Click a topic for a subtopic below it, or the empty canvas for a floating topic. Insert adds a subtopic to the selected topic, Enter one after it, Space folds it"
   topicLink: "A link from one topic to another: drag from the first topic to the second"

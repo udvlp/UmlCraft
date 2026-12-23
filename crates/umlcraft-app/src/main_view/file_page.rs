@@ -79,7 +79,8 @@ impl MainView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.file_page = Some(FilePage::Info);
+        // Its tab stays in reach in the title bar: a second click closes the page.
+        self.file_page = if self.file_page.is_some() { None } else { Some(FilePage::Info) };
         cx.notify();
     }
 
@@ -107,7 +108,7 @@ impl MainView {
         }))
     }
 
-    /// The whole page, covering the tabs, the ribbon and the panels.
+    /// The whole page, covering the ribbon and the panels.
     pub(super) fn file_page_view(&self, page: FilePage, cx: &mut Context<Self>) -> AnyElement {
         let back = nav_item("file-back", lucide("chevron-left"), t!("file_page.back"), false, cx)
             .mb_4()

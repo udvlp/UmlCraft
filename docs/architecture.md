@@ -174,7 +174,7 @@ and `gpui-component`:
   passes over every view, and the model tree is not rebuilt for it (`Workspace::content_edit`).
 - `canvas.rs` paints the scene's primitives (`umlcraft_notation::draw`) and texts with
   `paint_quad`/`PathBuilder`/`shape_line` and handles pan and
-  zoom itself, separately for each diagram. Scrolling and panning stop where a quarter of
+  zoom itself, separately for each diagram. With `hand` every left drag pans. Scrolling and panning stop where a quarter of
   the view, or all of a smaller diagram, still shows it (`keep_axis`). Pictures are
   rasterized with GPUI's SVG renderer at the size drawn and kept until their text or that
   size changes (`images.rs`); SVG files dropped on the canvas become pictures. Drag operations (move, resize, rubber band, connect)
@@ -187,8 +187,11 @@ and `gpui-component`:
   fields that were typed into. Placeholders and choices come from the locales and are set again
   when the language changes.
 - `main_view.rs` lays out the window and holds the file operations: the title bar (gpui-component's
-  `TitleBar` with save, undo and redo; the window draws its own title bar), the ribbon's tabs
-  on the backdrop and below them its card, model tree and properties. Below the ribbon, model
+  `TitleBar` with save, undo and redo, the ribbon's tabs, the search and the switches for the
+  panels; the window draws its own title bar) and below it the ribbon's card, model tree and
+  properties. `TitleBarFit` drops what does not fit beside the window's controls, `panel_widths`
+  narrows the panels so that the diagram keeps room; `modelTreeHidden` and `propertiesHidden`
+  in the settings hide them. Below the ribbon, model
   tree, diagram view and properties sit side by side as cards on the backdrop; the zoom and
   running work float over the bottom of the diagram's card. The File tab (`OpenFilePage`)
   shows `main_view/file_page.rs` over all of it but the title bar: pages on the left, commands

@@ -83,6 +83,8 @@ actions!(
         ZoomIn,
         ZoomOut,
         ZoomToFit,
+        // The left button moves the view instead of selecting.
+        UseHand,
         AlignLeft,
         AlignCenter,
         AlignRight,
@@ -126,6 +128,9 @@ actions!(
         DeleteFromTree,
         // Folds the ribbon to its tabs, or unfolds it.
         ToggleRibbon,
+        // Hides the model tree or the properties beside the diagram, or shows them again.
+        ToggleModelTree,
+        ToggleProperties,
         // Shows the file page (new, open, save, import, export) over the window.
         OpenFilePage,
     ]
@@ -397,6 +402,8 @@ fn main() {
             key(cx, "secondary-+", ZoomIn, None),
             key(cx, "secondary--", ZoomOut, None),
             key(cx, "secondary-shift-0", ZoomToFit, None),
+            key(cx, "secondary-b", ToggleModelTree, None),
+            key(cx, "secondary-shift-b", ToggleProperties, None),
             key(cx, "secondary-,", OpenSettings, None),
             // As in Visual Studio Code: go to an element, run a command.
             key(cx, "secondary-p", QuickOpen, None),

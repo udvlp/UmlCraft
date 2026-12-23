@@ -183,6 +183,15 @@ pub fn title_bar_button(
         .on_click(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx))
 }
 
+/// `button` pressed in while `on`, as the accent of the ribbon's selected tool.
+pub fn toggled(button: Button, on: bool, cx: &App) -> Button {
+    if !on {
+        return button;
+    }
+    let (fill, accent) = crate::ribbon::selected_colors(cx);
+    button.bg(fill).text_color(accent)
+}
+
 /// A borderless button with an icon that dispatches `action`; `tooltip` names it.
 pub fn icon_button(
     id: impl Into<ElementId>,

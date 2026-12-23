@@ -1,6 +1,6 @@
-//! The settings dialog (Tools › Settings …, Ctrl+,): language, theme, the interface's size, how classes show
-//! their members and that they are abstract, whether moved elements line up with others, the
-//! keywords of new structograms, and whether to
+//! The settings dialog (Tools › Settings …, Ctrl+,): language, theme, the interface's size, how
+//! classes show their members and that they are abstract, whether moved elements line up with
+//! others, the keywords of new structograms, and whether to
 //! look for new versions, in one place. Every change applies at once and is saved, so the dialog
 //! only has to be closed.
 
@@ -84,7 +84,7 @@ pub fn open(view: WeakEntity<MainView>, window: &mut Window, cx: &mut App) {
             });
         let v10 = view.clone();
         let scale = RadioGroup::horizontal("settings-scale")
-            .children(SCALES.map(|percent| format!("{percent} %")))
+            .children(SCALES.map(|percent| format!("{percent}\u{a0}%")))
             .selected_index(SCALES.iter().position(|&s| s == settings.scale()))
             .on_change(move |&ix, window, cx| {
                 v10.update(cx, |this, cx| {

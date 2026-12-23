@@ -642,6 +642,8 @@ pub struct DiagramCanvas {
     pub display: Display,
     /// Moved nodes line up with the others when they come close (settings).
     pub align_to_nodes: bool,
+    /// The hand: the left button moves the view instead of selecting and drawing.
+    pub hand: bool,
     /// What the scene was built from: revision, diagram, display settings and locale. Without a
     /// drag the scene is only built again when one of them changes, not on every pan, zoom or
     /// caret blink.
@@ -787,6 +789,7 @@ impl DiagramCanvas {
             new_member_when_drawn: None,
             display: Display::default(),
             align_to_nodes: true,
+            hand: false,
             scene_key: None,
             hover: None,
             offer: None,
@@ -1290,8 +1293,9 @@ impl DiagramCanvas {
         self.focus_handle.focus(window, cx);
         // A drag cancelled with Escape leaves its lanes behind; this one measures afresh.
         self.lanes_at_start = None;
-        // Without a diagram the canvas is only its grid: the left button pans it.
-        if self.shown_diagram.is_none() {
+        // Without a diagram the canvas is only its grid: the left button pans it, as it does
+        // everywhere with the hand.
+        if self.shown_diagram.is_none() || self.hand {
             self.drag = Some(Drag::Pan { last: ev.position });
             cx.notify();
             return;
@@ -2667,6 +2671,7 @@ impl DiagramCanvas {
         self.editing = None;
         self.new_member_when_drawn = None;
         self.offer = None;
+        self.hand = false;
         self.update_workspace(cx, |ws| ws.tool = Tool::Select);
     }
 
@@ -2885,8 +2890,13 @@ impl DiagramCanvas {
             let state = cx.new(|cx| InputState::new(window, cx).default_value(text));
             focus_when_drawn!(state);
             let subscription =
-                cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, _, cx| match ev {
-                    InputEvent::PressEnter { .. } => this.finish_edit(true, cx),
+                cx.subscribe_in(&state, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                    InputEvent::PressEnter { .. } => {
+                        // The field goes away with the focus in it, and with no focus commands
+                        // reach nothing; a row that follows takes it when it is drawn.
+                        this.focus_handle.focus(window, cx);
+                        this.finish_edit(true, cx);
+                    }
                     InputEvent::Blur => this.commit_edit(cx),
                     _ => {}
                 });
@@ -3919,6 +3929,12 @@ impl Render for DiagramCanvas {
         let bounds_cell = self.bounds.clone();
         let this = cx.entity();
         let cursor = match tool {
+            // Windows has no open and closed hand of its own, only the pointing one.
+            _ if self.hand && cfg!(windows) => CursorStyle::PointingHand,
+            _ if self.hand && matches!(self.drag, Some(Drag::Pan { .. })) => {
+                CursorStyle::ClosedHand
+            }
+            _ if self.hand => CursorStyle::OpenHand,
             _ if structogram.is_some() => CursorStyle::Arrow,
             Tool::Select => CursorStyle::Arrow,
             _ => CursorStyle::Crosshair,
@@ -3929,7 +3945,7 @@ impl Render for DiagramCanvas {
                 div().absolute().left_0().right_0().bottom_0().bg(cx.theme().background).child(bar)
             });
 
-        let handles = self.hover_handles(cx).filter(|_| tool == Tool::Select);
+        let handles = self.hover_handles(cx).filter(|_| tool == Tool::Select && !self.hand);
         let offer_menu = self.offer_menu(window, cx);
         let context_menu = self.open_menu(window, cx);
 

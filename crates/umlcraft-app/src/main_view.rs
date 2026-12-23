@@ -1,6 +1,6 @@
-//! Main window: title bar, ribbon, model tree, the canvas with the diagram and structogram
-//! tabs, properties panel, the cards over the canvas and toasts. Also owns file handling (new, open, save,
-//! recent files, imports and exports).
+//! Main window: title bar with the ribbon's tabs, ribbon, model tree, the canvas with the
+//! diagram or structogram, properties panel, the cards over the canvas and toasts. Also owns
+//! file handling (new, open, save, recent files, imports and exports).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -22,7 +22,7 @@ use rust_i18n::t;
 use umlcraft_format::FILE_EXTENSION;
 use umlcraft_model::{DiagramKind, Document, ElementData, ElementKind, Id, Model};
 use umlcraft_notation::clipboard::Clip;
-use umlcraft_notation::palette::NodeTool;
+use umlcraft_notation::palette::{NodeTool, Tool};
 use umlcraft_notation::scene::{self, Alignment, Preview};
 use umlcraft_notation::zorder::ZOrder;
 use umlcraft_reverse::Problem;
@@ -2204,10 +2204,52 @@ impl MainView {
 
     fn select_tool(&mut self, action: &SelectTool, _: &mut Window, cx: &mut Context<Self>) {
         let tool = action.tool;
+        self.canvas.update(cx, |canvas, _| canvas.hand = false);
         self.workspace.update(cx, |ws, cx| {
             ws.tool = tool;
             cx.notify();
         });
+    }
+
+    /// Takes the hand, which moves the view, or lays it down again.
+    fn use_hand(&mut self, _: &UseHand, _: &mut Window, cx: &mut Context<Self>) {
+        self.canvas.update(cx, |canvas, cx| {
+            canvas.hand = !canvas.hand;
+            cx.notify();
+        });
+        self.workspace.update(cx, |ws, cx| {
+            ws.tool = Tool::Select;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    fn toggle_model_tree(
+        &mut self,
+        _: &ToggleModelTree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.model_tree_hidden = !self.settings.model_tree_hidden;
+        self.panels_changed(window, cx);
+    }
+
+    fn toggle_properties(
+        &mut self,
+        _: &ToggleProperties,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings.properties_hidden = !self.settings.properties_hidden;
+        self.panels_changed(window, cx);
+    }
+
+    /// What had the focus may be in a panel now hidden, where no key reaches it: the view shown
+    /// takes it.
+    fn panels_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.view_focus(cx).focus(window, cx);
+        self.settings.save();
+        cx.notify();
     }
 
     fn new_diagram(&mut self, action: &NewDiagram, _: &mut Window, cx: &mut Context<Self>) {
@@ -2238,6 +2280,12 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.ribbon_tab = action.tab;
+        // From the file page, the tab leads back to the diagram; the ribbon stays as it was.
+        if self.file_page.is_some() {
+            self.close_file_page(cx);
+            self.ribbon_unfolded_by_click = false;
+            return;
+        }
         // Choosing a tab of a folded ribbon unfolds it; the second click of a double click
         // must not fold it again.
         self.ribbon_unfolded_by_click = self.settings.ribbon_collapsed;
@@ -2282,60 +2330,80 @@ impl MainView {
             can_wrap: has_selection && diagram == Some(DiagramKind::Sequence),
             theme: self.settings.dark,
             interface_scale: self.settings.scale(),
+            hand: self.canvas.read(cx).hand,
+            panels: (!self.settings.model_tree_hidden, !self.settings.properties_hidden),
             language: self.settings.language.clone(),
         }
     }
 
-    /// The tabs and below them, unless folded, the ribbon card.
-    fn ribbon(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The ribbon's tabs, and the open one: the chosen one, unless it is not offered now.
+    fn ribbon_tabs(&self, state: &ribbon::State) -> (Vec<(RibbonTab, String)>, RibbonTab) {
+        let tabs = ribbon::tabs(state);
+        let chosen = tabs.iter().any(|(t, _)| *t == self.ribbon_tab);
+        (tabs, if chosen { self.ribbon_tab } else { RibbonTab::Home })
+    }
+
+    /// The ribbon's tabs for the title bar.
+    fn tab_strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (tabs, active) = self.ribbon_tabs(&self.ribbon_state(cx));
+        let file_open = self.file_page.is_some();
+        let active = (!file_open && !self.settings.ribbon_collapsed).then_some(active);
+        ribbon::tab_strip(&t!("menu.file"), &tabs, active, file_open, cx)
+            .id("ribbon-tabs")
+            .on_scroll(cx.listener(Self::step_ribbon))
+    }
+
+    /// Below the title bar, unless folded, the ribbon card.
+    fn ribbon(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.settings.ribbon_collapsed {
+            return None;
+        }
         let state = self.ribbon_state(cx);
-        let tabs = ribbon::tabs(&state);
-        let active = if tabs.iter().any(|(t, _)| *t == self.ribbon_tab) {
-            self.ribbon_tab
-        } else {
-            RibbonTab::Home
-        };
+        let (_, active) = self.ribbon_tabs(&state);
         // The gaps and the window's edges take about 40 px. The ribbon measures at an interface
         // scale of 100 %, so the room is what it would be then.
         let room = (f32::from(window.viewport_size().width) - 40.0) / shell::scale(cx);
         let (groups, compact) =
             ribbon::fit(|| ribbon::groups(active, &state), room, ribbon::text_width(window, cx));
-        let collapsed = self.settings.ribbon_collapsed;
         let focus = self.view_focus(cx);
-        let order: Vec<RibbonTab> = tabs.iter().map(|(t, _)| *t).collect();
-        let strip = ribbon::tab_strip(&t!("menu.file"), &tabs, active, collapsed, cx);
-        let card = (!collapsed).then(|| ribbon::render(groups, compact, &focus, cx).mt(shell::GAP));
-        v_flex()
-            .id("ribbon-area")
-            .px(shell::GAP)
-            .child(strip)
-            .children(card)
-            // As in Word: the wheel over the ribbon steps through its tabs, down to the right.
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                if collapsed || !window.is_window_active() {
-                    return;
-                }
-                let steps = match event.delta {
-                    // One notch, however many lines the system scrolls for it, is one tab.
-                    ScrollDelta::Lines(lines) if lines.y == 0.0 => 0,
-                    ScrollDelta::Lines(lines) => -lines.y.signum() as i32,
-                    ScrollDelta::Pixels(pixels) => {
-                        // A touchpad scrolls in small steps: one tab per line's height.
-                        this.ribbon_wheel -= f32::from(pixels.y);
-                        let line = f32::from(window.line_height());
-                        let steps = (this.ribbon_wheel / line).trunc();
-                        this.ribbon_wheel -= steps * line;
-                        steps as i32
-                    }
-                };
-                let Some(ix) = order.iter().position(|t| *t == active) else { return };
-                let next = (ix as i32 + steps).clamp(0, order.len() as i32 - 1) as usize;
-                if next != ix {
-                    this.ribbon_tab = order[next];
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            }))
+        Some(
+            div()
+                .id("ribbon-area")
+                .px(shell::GAP)
+                .pt_0p5()
+                .child(ribbon::render(groups, compact, &focus, cx))
+                .on_scroll(cx.listener(Self::step_ribbon)),
+        )
+    }
+
+    /// As in Word: the wheel over the ribbon or its tabs steps through the tabs, down to the
+    /// right.
+    fn step_ribbon(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let away = self.settings.ribbon_collapsed || self.file_page.is_some();
+        if away || !window.is_window_active() {
+            return;
+        }
+        let steps = match event.delta {
+            // One notch, however many lines the system scrolls for it, is one tab.
+            ScrollDelta::Lines(lines) if lines.y == 0.0 => 0,
+            ScrollDelta::Lines(lines) => -lines.y.signum() as i32,
+            ScrollDelta::Pixels(pixels) => {
+                // A touchpad scrolls in small steps: one tab per line's height.
+                self.ribbon_wheel -= f32::from(pixels.y);
+                let line = f32::from(window.line_height());
+                let steps = (self.ribbon_wheel / line).trunc();
+                self.ribbon_wheel -= steps * line;
+                steps as i32
+            }
+        };
+        let (tabs, active) = self.ribbon_tabs(&self.ribbon_state(cx));
+        let Some(ix) = tabs.iter().position(|(t, _)| *t == active) else { return };
+        let next = (ix as i32 + steps).clamp(0, tabs.len() as i32 - 1) as usize;
+        if next != ix {
+            self.ribbon_tab = tabs[next].0;
+            cx.notify();
+        }
+        cx.stop_propagation();
     }
 
     pub fn settings(&self) -> &Settings {
@@ -2566,9 +2634,25 @@ impl MainView {
 
     // ----- Rendering -------------------------------------------------------------------------
 
-    /// Logo, File menu, save, undo and redo, and the project's name; the window's controls on
+    /// All above the ribbon in one row: logo, save, undo and redo, the ribbon's tabs, the
+    /// project's name, the search, and the panels, about and settings; the window's controls on
     /// the right are the title bar's own.
     fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (tabs, _) = self.ribbon_tabs(&self.ribbon_state(cx));
+        let file = t!("menu.file");
+        let labels = tabs.iter().map(|(_, label)| label.as_str()).chain([file.as_ref()]);
+        let tabs_width = ribbon::strip_width(labels, ribbon::text_width(window, cx));
+        let tabs = self.tab_strip(cx).into_any_element();
+        let update = self.settings.available_update();
+        // What the bar has beside the window's controls, which must not be pushed out of the
+        // window; and what is left of it beside the logo, Save and the tabs, at an interface
+        // scale of 100 %.
+        let bar = window.viewport_size().width - WINDOW_CONTROLS;
+        let mut room = f32::from(bar) / shell::scale(cx) - 86.0 - tabs_width;
+        if update.is_some() {
+            room -= 140.0;
+        }
+        let shown = TitleBarFit::new(room);
         let ws = self.workspace.read(cx);
         // The step's name, e.g. "Undo Delete".
         let named = |label: Option<&str>, key: &str, plain: &str| match label {
@@ -2578,6 +2662,22 @@ impl MainView {
         let undo_tip = named(ws.doc.undo_label(), "toolbar.undo_named", "toolbar.undo");
         let redo_tip = named(ws.doc.redo_label(), "toolbar.redo_named", "toolbar.redo");
         let project = ws.file_name().unwrap_or_else(|| ws.project_name());
+        let find_tip = if cfg!(target_os = "macos") {
+            t!("finder.button_tip_mac")
+        } else {
+            t!("finder.button_tip")
+        }
+        .to_string();
+        let panel = |id: &'static str,
+                     icon: &str,
+                     hidden: bool,
+                     tips: [&str; 2],
+                     action: Box<dyn Action>| {
+            let tip = t!(tips[usize::from(hidden)]).to_string();
+            let button =
+                shell::title_bar_button(id, icons::fluent(icon), tip.clone(), action.boxed_clone());
+            shell::in_title_bar(button.tooltip_with_action(tip, action.as_ref(), None))
+        };
         let muted = cx.theme().muted_foreground;
         let divider = || div().w(px(1.0)).h(shell::ui(16.0)).mx_1().bg(cx.theme().border);
         // A grey strip of its own above the diagram, with no line.
@@ -2587,79 +2687,85 @@ impl MainView {
         TitleBar::new().h(height).bg(shell::title_bar_background(cx)).border_b_0().child(
             h_flex()
                 .flex_1()
+                .max_w(bar)
+                .overflow_hidden()
                 .gap_1()
-                .child(img(icons::LOGO).size(shell::ui(18.0)).mr_1())
-                .child(
-                    shell::name_and_note(
-                        "UmlCraft",
-                        env!("CARGO_PKG_VERSION"),
-                        FontWeight::SEMIBOLD,
-                        window,
-                        cx,
-                    )
-                    .gap_1()
-                    .mr_2(),
-                )
+                .child(img(icons::LOGO).flex_none().size(shell::ui(18.0)).mr_1())
                 .child(shell::in_title_bar(shell::title_bar_button(
                     "save",
                     icons::fluent("save"),
                     t!("toolbar.save"),
                     Box::new(SaveProject),
                 )))
-                .child(shell::in_title_bar(
-                    shell::title_bar_button(
-                        "undo",
-                        icons::fluent("arrow_undo"),
-                        undo_tip,
-                        Box::new(Undo),
-                    )
-                    .disabled(!ws.doc.can_undo()),
-                ))
-                .child(shell::in_title_bar(
-                    shell::title_bar_button(
-                        "redo",
-                        icons::fluent("arrow_redo"),
-                        redo_tip,
-                        Box::new(Redo),
-                    )
-                    .disabled(!ws.doc.can_redo()),
-                ))
-                .child(divider())
-                .child(div().text_sm().ml_1().child(project))
-                .when(ws.doc.is_dirty(), |this| {
-                    this.child(div().text_sm().text_color(muted).child("•"))
+                .when(shown.undo, |this| {
+                    this.child(shell::in_title_bar(
+                        shell::title_bar_button(
+                            "undo",
+                            icons::fluent("arrow_undo"),
+                            undo_tip,
+                            Box::new(Undo),
+                        )
+                        .disabled(!ws.doc.can_undo()),
+                    ))
+                    .child(shell::in_title_bar(
+                        shell::title_bar_button(
+                            "redo",
+                            icons::fluent("arrow_redo"),
+                            redo_tip,
+                            Box::new(Redo),
+                        )
+                        .disabled(!ws.doc.can_redo()),
+                    ))
                 })
-                .child(
-                    div().flex_1().flex().justify_center().child(shell::in_title_bar(
+                .child(divider())
+                .child(shell::in_title_bar(tabs))
+                .child(h_flex().flex_1().min_w_0().justify_center().gap_1().px_2().text_sm().when(
+                    shown.name,
+                    |this| {
+                        this.child(div().min_w_0().truncate().child(project))
+                            .when(ws.doc.is_dirty(), |this| {
+                                this.child(div().text_color(muted).child("•"))
+                            })
+                    },
+                ))
+                .when(shown.search, |this| {
+                    this.child(shell::in_title_bar(if shown.search_field {
                         Button::new("find")
                             .outline()
                             .small()
-                            .w(shell::ui(280.0))
+                            .w(shell::ui(220.0))
                             .child(
                                 h_flex()
                                     .w_full()
                                     .gap_2()
                                     .text_color(muted)
                                     .child(shell::icon("icons/search.svg").size(shell::ui(14.0)))
-                                    .child(div().flex_1().text_left().child(t!("finder.button")))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_left()
+                                            .truncate()
+                                            .child(t!("finder.button")),
+                                    )
                                     .children(gpui_kit::component::kbd::Kbd::binding_for_action(
                                         &QuickOpen, None, window,
                                     )),
                             )
-                            .tooltip(
-                                if cfg!(target_os = "macos") {
-                                    t!("finder.button_tip_mac")
-                                } else {
-                                    t!("finder.button_tip")
-                                }
-                                .to_string(),
-                            )
+                            .tooltip(find_tip)
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(Box::new(QuickOpen), cx)
-                            }),
-                    )),
-                )
-                .when_some(self.settings.available_update(), |this, version| {
+                            })
+                    } else {
+                        shell::title_bar_button(
+                            "find",
+                            "icons/search.svg",
+                            find_tip,
+                            Box::new(QuickOpen),
+                        )
+                    }))
+                })
+                .when_some(update, |this, version| {
                     let plain = t!("toolbar.update", version = version).to_string();
                     let label = self.update_label(&version, plain);
                     let tip = match (self.update_download, update::install()) {
@@ -2679,21 +2785,39 @@ impl MainView {
                             })),
                     ))
                 })
-                .child(shell::in_title_bar(shell::title_bar_button(
-                    "about",
-                    icons::fluent("info"),
-                    t!("toolbar.about"),
-                    Box::new(OpenAbout),
-                )))
-                .child(
-                    shell::in_title_bar(shell::title_bar_button(
-                        "settings",
-                        icons::fluent("settings"),
-                        t!("toolbar.settings"),
-                        Box::new(OpenSettings),
+                .when(shown.panels, |this| {
+                    this.child(panel(
+                        "toggle-model-tree",
+                        "panel_left",
+                        self.settings.model_tree_hidden,
+                        ["toolbar.hide_model_tree", "toolbar.show_model_tree"],
+                        Box::new(ToggleModelTree),
                     ))
-                    .mr_1(),
-                ),
+                    .child(panel(
+                        "toggle-properties",
+                        "panel_right",
+                        self.settings.properties_hidden,
+                        ["toolbar.hide_properties", "toolbar.show_properties"],
+                        Box::new(ToggleProperties),
+                    ))
+                })
+                .when(shown.app, |this| {
+                    this.child(shell::in_title_bar(shell::title_bar_button(
+                        "about",
+                        icons::fluent("info"),
+                        t!("toolbar.about"),
+                        Box::new(OpenAbout),
+                    )))
+                    .child(
+                        shell::in_title_bar(shell::title_bar_button(
+                            "settings",
+                            icons::fluent("settings"),
+                            t!("toolbar.settings"),
+                            Box::new(OpenSettings),
+                        ))
+                        .mr_1(),
+                    )
+                }),
         )
     }
 
@@ -2874,9 +2998,32 @@ impl MainView {
         )
     }
 
-    /// Zoom out, the zoom (resets it), zoom in and zoom to fit, floating over the canvas.
+    /// The arrow and the hand, then zoom out, the zoom (resets it), zoom in and zoom to fit,
+    /// floating over the canvas.
     fn zoom_pill(&self, zoom: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let zoom = (zoom * 100.0).round();
+        let hand = self.canvas.read(cx).hand;
+        let arrow = !hand && self.workspace.read(cx).tool == Tool::Select;
+        let arrow = shell::toggled(
+            shell::icon_button(
+                "use-arrow",
+                icons::fluent("cursor"),
+                t!("tool_tip.arrow"),
+                Box::new(SelectTool { tool: Tool::Select }),
+            ),
+            arrow,
+            cx,
+        );
+        let hand = shell::toggled(
+            shell::icon_button(
+                "use-hand",
+                icons::fluent("hand_left"),
+                t!("tool_tip.hand"),
+                Box::new(UseHand),
+            ),
+            hand,
+            cx,
+        );
         shell::panel_card(cx)
             .occlude()
             .rounded_full()
@@ -2885,6 +3032,9 @@ impl MainView {
             .gap_0p5()
             .px_1()
             .py_0p5()
+            .child(arrow)
+            .child(hand)
+            .child(div().w(px(1.0)).h(shell::ui(16.0)).mx_1().bg(cx.theme().border))
             .child(shell::icon_button(
                 "zoom-out",
                 icons::fluent("zoom_out"),
@@ -3130,6 +3280,52 @@ fn tree_item(
 }
 
 /// The widths the model tree and the properties start with.
+/// The room for the window's controls and the bar's padding before the logo.
+const WINDOW_CONTROLS: Pixels = px(124.0);
+
+/// What the title bar shows beside the logo, Save and the tabs, which are always there. What a
+/// narrow window leaves out is on the View tab, on the File page or has a shortcut.
+#[derive(Debug, PartialEq, Eq)]
+struct TitleBarFit {
+    search: bool,
+    undo: bool,
+    panels: bool,
+    /// About and Settings.
+    app: bool,
+    /// The project's name, which the window has too.
+    name: bool,
+    /// The search as a field, not only its icon.
+    search_field: bool,
+}
+
+impl TitleBarFit {
+    /// For `room` pixels: an icon takes 32 of them, the name at least 90 and the field 220.
+    fn new(room: f32) -> Self {
+        Self {
+            search: room >= 32.0,
+            undo: room >= 96.0,
+            panels: room >= 160.0,
+            app: room >= 224.0,
+            name: room >= 314.0,
+            search_field: room >= 502.0,
+        }
+    }
+}
+
+/// The widths of the model tree and the properties, both made smaller by the same share where
+/// they would leave the diagram less than the zoom's card takes at the interface's `scale`. A
+/// hidden one has no width.
+fn panel_widths(tree: Pixels, properties: Pixels, window: Pixels, scale: f32) -> (Pixels, Pixels) {
+    let diagram = px(230.0) * scale;
+    let both = tree + properties;
+    let room = (window - diagram - shell::GAP * 4.0).max(px(0.0));
+    if both <= room {
+        return (tree, properties);
+    }
+    let share = room / both;
+    (tree * share, properties * share)
+}
+
 const TREE_WIDTH: Pixels = px(260.0);
 const PROPERTIES_WIDTH: Pixels = px(300.0);
 const CHECK_HEIGHT: Pixels = px(180.0);
@@ -3316,10 +3512,19 @@ impl Render for MainView {
         let backdrop = shell::backdrop(cx);
         // The panels' sizes are kept at an interface scale of 100 %.
         let scale = shell::scale(cx);
-        let model_browser = self.model_browser(cx).into_any_element();
+        let model_browser =
+            (!self.settings.model_tree_hidden).then(|| self.model_browser(cx).into_any_element());
         let diagram_area = self.diagram_area().into_any_element();
-        let properties_area = self.properties_area(cx).into_any_element();
-        let ribbon = self.ribbon(window, cx).into_any_element();
+        let properties_area =
+            (!self.settings.properties_hidden).then(|| self.properties_area(cx).into_any_element());
+        let ribbon = self.ribbon(window, cx).map(IntoElement::into_any_element);
+        let width_of = |hidden: bool, width: Pixels| if hidden { px(0.0) } else { width * scale };
+        let (tree_width, properties_width) = panel_widths(
+            width_of(self.settings.model_tree_hidden, self.tree_width),
+            width_of(self.settings.properties_hidden, self.properties_width),
+            window.viewport_size().width,
+            scale,
+        );
         // Below the title bar the ribbon, then model tree, diagram and properties side by side,
         // each a panel of its own on the backdrop. The zoom and what is running float over the
         // bottom of the diagram.
@@ -3360,7 +3565,7 @@ impl Render for MainView {
             .relative()
             .flex_1()
             .min_h_0()
-            .child(ribbon)
+            .children(ribbon)
             .child(
                 h_flex()
                     .flex_1()
@@ -3368,19 +3573,14 @@ impl Render for MainView {
                     .items_stretch()
                     .gap(shell::GAP)
                     .p(shell::GAP)
-                    .child(side_panel(
-                        model_browser,
-                        self.tree_width * scale,
-                        PanelResize::Tree,
-                        cx,
-                    ))
+                    .children(
+                        model_browser
+                            .map(|content| side_panel(content, tree_width, PanelResize::Tree, cx)),
+                    )
                     .child(center)
-                    .child(side_panel(
-                        properties_area,
-                        self.properties_width * scale,
-                        PanelResize::Properties,
-                        cx,
-                    )),
+                    .children(properties_area.map(|content| {
+                        side_panel(content, properties_width, PanelResize::Properties, cx)
+                    })),
             )
             .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<PanelResize>, window, cx| {
                 let x = e.event.position.x;
@@ -3459,6 +3659,9 @@ impl Render for MainView {
             .on_action(cx.listener(Self::open_settings))
             .on_action(cx.listener(Self::open_about))
             .on_action(cx.listener(Self::select_tool))
+            .on_action(cx.listener(Self::use_hand))
+            .on_action(cx.listener(Self::toggle_model_tree))
+            .on_action(cx.listener(Self::toggle_properties))
             .on_action(cx.listener(Self::new_diagram))
             .on_action(cx.listener(Self::select_ribbon_tab))
             .on_action(cx.listener(Self::open_file_page))
@@ -3636,7 +3839,9 @@ mod tests {
     // No glob import: gpui_kit's `test` macro would shadow the built-in `#[test]`.
     use std::path::PathBuf;
 
-    use super::{sanitize_file_name, with_project_extension};
+    use gpui_kit::px;
+
+    use super::{TitleBarFit, panel_widths, sanitize_file_name, with_project_extension};
 
     #[test]
     fn file_names_get_the_project_extension() {
@@ -3645,5 +3850,28 @@ mod tests {
         assert_eq!(with_project_extension("a/v1.2".into()), PathBuf::from("a/v1.2.ucraft"));
         assert_eq!(sanitize_file_name("Order: System?"), "Order_ System_");
         assert_eq!(sanitize_file_name("  "), "project");
+    }
+
+    #[test]
+    fn a_narrow_title_bar_drops_what_is_found_elsewhere() {
+        let all = TitleBarFit::new(600.0);
+        assert!(all.undo && all.panels && all.app && all.name && all.search_field);
+        // Each step drops one thing more, undo and redo last.
+        let count = |room: f32| {
+            let f = TitleBarFit::new(room);
+            [f.undo, f.panels, f.app, f.name, f.search_field].iter().filter(|&&b| b).count()
+        };
+        assert_eq!([90.0, 100.0, 200.0, 300.0, 400.0].map(count), [0, 1, 2, 3, 4]);
+        assert!(TitleBarFit::new(100.0).undo);
+        assert!(TitleBarFit::new(40.0).search && !TitleBarFit::new(20.0).search);
+    }
+
+    #[test]
+    fn the_panels_leave_room_for_the_diagram() {
+        assert_eq!(panel_widths(px(260.0), px(300.0), px(1280.0), 1.0), (px(260.0), px(300.0)));
+        let (tree, properties) = panel_widths(px(520.0), px(600.0), px(800.0), 2.0);
+        assert!(tree + properties < px(340.0) && tree < properties);
+        // A hidden panel leaves its room to the other one.
+        assert_eq!(panel_widths(px(0.0), px(450.0), px(800.0), 1.0), (px(0.0), px(450.0)));
     }
 }
