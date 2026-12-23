@@ -7,6 +7,10 @@ today.
 
 - **French**: the texts new in 0.30.0 (model check, quick search, Mermaid and StarUML import,
   PDF export) are translated.
+- **macOS**: the tooltips of the search field and the zoom name the Mac's shortcuts (⌘P, ⌘0)
+  instead of Ctrl.
+- **Accessibility**: the fields of the properties panel and the menu half of split ribbon
+  buttons have names for screen readers.
 
 ## 0.30.0 – 2026-12-22
 

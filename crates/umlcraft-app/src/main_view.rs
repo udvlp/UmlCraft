@@ -2607,7 +2607,14 @@ impl MainView {
                                         &QuickOpen, None, window,
                                     )),
                             )
-                            .tooltip(t!("finder.button_tip").to_string())
+                            .tooltip(
+                                if cfg!(target_os = "macos") {
+                                    t!("finder.button_tip_mac")
+                                } else {
+                                    t!("finder.button_tip")
+                                }
+                                .to_string(),
+                            )
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(Box::new(QuickOpen), cx)
                             }),
@@ -2850,7 +2857,11 @@ impl MainView {
                     .ghost()
                     .small()
                     .label(format!("{zoom} %"))
-                    .tooltip(t!("toolbar.zoom_reset"))
+                    .tooltip(if cfg!(target_os = "macos") {
+                        t!("toolbar.zoom_reset_mac")
+                    } else {
+                        t!("toolbar.zoom_reset")
+                    })
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(ResetZoom), cx)),
             )
             .child(shell::icon_button(

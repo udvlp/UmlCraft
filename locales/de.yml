@@ -47,6 +47,7 @@ toolbar:
   update_tip: Eine neue Version ist auf GitHub erschienen; öffnet ihre Seite im Browser
   update_install_tip: Eine neue Version ist auf GitHub erschienen; lädt und installiert sie und startet UmlCraft neu
   zoom_reset: "Zoom auf 100 % zurücksetzen (Strg+0)"
+  zoom_reset_mac: "Zoom auf 100 % zurücksetzen (⌘0)"
   zoom_fit: Einpassen
 ribbon:
   tab:
@@ -96,6 +97,7 @@ ribbon:
   dark: Dunkel
   copy_as_image: Als Bild kopieren
   new_diagram: Neues Diagramm
+  menu_label: "%{label} – Optionen"
 menu:
   file: Datei
   quit: Beenden
@@ -1240,6 +1242,7 @@ finder:
   commands: Befehl suchen …
   button: Suchen
   button_tip: "Element oder Diagramm suchen (Strg+P); Befehle: Strg+Umschalt+P"
+  button_tip_mac: "Element oder Diagramm suchen (⌘P); Befehle: ⌘⇧P"
 
 check:
   title: Modellprüfung

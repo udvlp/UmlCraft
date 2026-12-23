@@ -264,20 +264,24 @@ impl Render for NsdProperties {
         };
         let mut body = body;
         if shown.kind.is_none_or(edit::has_text) {
-            let mut field = v_flex()
-                .gap_1()
-                .child(label(text_label.to_string()))
-                .child(Textarea::new(&self.text).small());
+            let mut field = v_flex().gap_1().child(label(text_label.to_string())).child(
+                Textarea::new(&self.text)
+                    .small()
+                    .accessibility_id("nsd.text")
+                    .aria_label(text_label.to_string()),
+            );
             if let Some(hint) = hint {
                 field = field.child(div().text_xs().text_color(muted).child(hint.to_string()));
             }
             body = body.child(field);
         }
         body = body.child(
-            v_flex()
-                .gap_1()
-                .child(label(t!("nsd.comment").to_string()))
-                .child(Textarea::new(&self.comment).small()),
+            v_flex().gap_1().child(label(t!("nsd.comment").to_string())).child(
+                Textarea::new(&self.comment)
+                    .small()
+                    .accessibility_id("nsd.comment")
+                    .aria_label(t!("nsd.comment")),
+            ),
         );
         match &shown.target {
             Target::Root => {
