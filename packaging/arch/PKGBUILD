@@ -7,7 +7,7 @@
 # the release itself carries the same package made from the release binary (nfpm.yaml).
 
 pkgname=umlcraft
-pkgver=0.30.0
+pkgver=0.31.0
 pkgrel=1
 pkgdesc='UML modeling tool: class, sequence, activity and other diagrams, Astah projects, structograms'
 arch=('x86_64')
@@ -41,7 +41,7 @@ optdepends=(
 # ring's assembly does not link with makepkg's LTO flags.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::https://github.com/udvlp/UmlCraft/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('360dbed78ab20557695b1410956cebb9781309012303acf50dfe2a4ef7ea9e02')
+sha256sums=('747e6adf7337de62cc11c44a4b6975574161fd7ab78bfb56556e3e8c673b0e79')
 
 prepare() {
   cd "UmlCraft-$pkgver"
