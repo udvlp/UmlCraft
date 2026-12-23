@@ -63,8 +63,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
 
-  # The SQL export of the test schemas (each dump written for both dialects, so MySQL to
-  # PostgreSQL and back as well) must load into real servers: UmlCraft's own parser takes SQL
+  # The SQL export of the test schemas (each dump written for every dialect, so MySQL to
+  # PostgreSQL and back as well) must load into real servers and SQLite: UmlCraft's own parser takes SQL
   # the servers refuse.
   sql-servers:
     name: SQL on real servers
@@ -99,16 +99,17 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Write the SQL of the test schemas for MySQL and PostgreSQL
+      - name: Write the SQL of the test schemas for MySQL, PostgreSQL and SQLite
         run: >-
           cargo run --locked -p umlcraft-erm-sql --example sql-export -- --out ddl
           crates/umlcraft-erm-sql/tests/fixtures/dumps/*/no-data.sql
           crates/umlcraft-erm-sql/tests/fixtures/dumps/*/schema.sql
           crates/umlcraft-erm-sql/tests/fixtures/export/*.sql
-      - name: Load it into MySQL 8 and PostgreSQL 16
+      - name: Load it into MySQL 8, PostgreSQL 16 and SQLite
         run: |
           command -v mysql >/dev/null || sudo apt-get install -y mysql-client
           command -v psql >/dev/null || sudo apt-get install -y postgresql-client
+          command -v sqlite3 >/dev/null || sudo apt-get install -y sqlite3
           my() { mysql -h 127.0.0.1 -u root --default-character-set=utf8mb4 "$@"; }
           status=0
           # The PostgreSQL export fixture is written by hand: PostgreSQL itself must take it.
@@ -130,6 +131,15 @@ jobs:
               echo "PostgreSQL 16 takes $f"
             else
               echo "::error::PostgreSQL 16 refuses $f"
+              status=1
+            fi
+          done
+          # The SQLite fixture is written by hand as well.
+          for f in crates/umlcraft-erm-sql/tests/fixtures/export/sqlite.sql ddl/*-Sqlite.sql; do
+            if sqlite3 -bail :memory: < "$f"; then
+              echo "SQLite takes $f"
+            else
+              echo "::error::SQLite refuses $f"
               status=1
             fi
           done

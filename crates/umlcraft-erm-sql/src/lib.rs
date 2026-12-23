@@ -1,5 +1,5 @@
 //! Entity-relationship diagrams from SQL dumps (`mysqldump`, `mariadb-dump`, `pg_dump` in
-//! plain format): the tables become entities, their columns attributes and their foreign
+//! plain format, SQLite's `.dump` and `.schema`): the tables become entities, their columns attributes and their foreign
 //! keys relationships, after the rules in [`map`], in a package of the model with an ER
 //! diagram laid out by [`umlcraft_notation::er_layout`]; and the way back, an ER diagram as
 //! `CREATE TABLE` statements ([`ddl`]).
@@ -33,6 +33,9 @@ pub enum DumpError {
     /// gzip, zip, …
     #[error("the dump is compressed")]
     Compressed,
+    /// A database of SQLite itself instead of its SQL.
+    #[error("this is an SQLite database; export its SQL with `sqlite3 FILE .dump`")]
+    SqliteDatabase,
 }
 
 /// Reads a dump: in `dialect`, or in the one its header names.
@@ -45,6 +48,9 @@ pub fn read(bytes: &[u8], dialect: Option<Dialect>) -> Result<Schema, DumpError>
         || bytes.starts_with(b"\x28\xb5\x2f\xfd")
     {
         return Err(DumpError::Compressed);
+    }
+    if bytes.starts_with(b"SQLite format 3\0") {
+        return Err(DumpError::SqliteDatabase);
     }
     let dialect = dialect.unwrap_or_else(|| dialect::detect(bytes));
     Ok(parse::parse(bytes, dialect))

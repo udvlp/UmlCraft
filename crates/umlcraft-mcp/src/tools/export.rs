@@ -100,8 +100,12 @@ pub(super) fn write_export(path: &Path, bytes: &[u8], args: &Value) -> Result<()
     crate::host::write_replacing(path, bytes)
 }
 
-pub(super) const DIALECTS: [(&str, Dialect); 3] =
-    [("mysql", Dialect::MySql), ("mariadb", Dialect::MariaDb), ("postgres", Dialect::Postgres)];
+pub(super) const DIALECTS: [(&str, Dialect); 4] = [
+    ("mysql", Dialect::MySql),
+    ("mariadb", Dialect::MariaDb),
+    ("postgres", Dialect::Postgres),
+    ("sqlite", Dialect::Sqlite),
+];
 
 pub(super) fn export_sql(host: &mut dyn Host, access: &Access, args: &Value) -> Outcome {
     let (diagram, kind) = diagram_arg(host, args, "diagram")?;
@@ -129,10 +133,14 @@ pub(super) fn export_sql(host: &mut dyn Host, access: &Access, args: &Value) -> 
             LeftOut::Generated { table, column } => {
                 format!("{table}.{column}: generated in the other dialect, a plain column here")
             }
-            LeftOut::AutoIncrement { table, column } => format!(
-                "{table}.{column}: MySQL only counts a column that leads the key or is unique, \
-                 no AUTO_INCREMENT"
-            ),
+            LeftOut::AutoIncrement { table, column } => {
+                let counts = if dialect == Dialect::Sqlite {
+                    "SQLite only counts a column that is the whole key"
+                } else {
+                    "MySQL only counts a column that leads the key or is unique"
+                };
+                format!("{table}.{column}: {counts}, so this one does not count")
+            }
             LeftOut::Default { table, column, default } => {
                 format!(
                     "{table}.{column}: `{default}` has no counterpart in this dialect, left out"

@@ -1515,17 +1515,19 @@ canvas. `umlcraft-erm-sql` makes such diagrams from SQL dumps and writes them ba
 
 ### SQL import
 
-`umlcraft-erm-sql` turns a dump of `mysqldump`, `mariadb-dump` or `pg_dump` (plain format)
-into ER elements of the model. Its rules are written down in the comments of `map.rs`.
+`umlcraft-erm-sql` turns a dump of `mysqldump`, `mariadb-dump`, `pg_dump` (plain format) or
+SQLite's shell (`.dump`, `.schema`) into ER elements of the model. Its rules are written down in the comments of `map.rs`.
 
-- **Dialect** (`dialect`): the dump tools' header in the first 2 KB, else backticks or
-  `ENGINE=` outside comments mean MySQL, else PostgreSQL; the database's name from
+- **Dialect** (`dialect`): the dump tools' header in the first 2 KB, else what stands
+  outside comments: `ENGINE=` or `AUTO_INCREMENT` mean MySQL, `PRAGMA`, `AUTOINCREMENT`,
+  `sqlite_…`, `WITHOUT ROWID` or `STRICT` SQLite, other backticks MySQL, else PostgreSQL; the database's name from
   mysqldump's header line. `read` refuses `pg_dump`'s archive format and compressed files.
 - **Splitter** (`split`): statements from bytes, because data may be binary and need not be
   UTF-8 and lines may be megabytes long. It knows strings (backslash escapes in MySQL and in
-  PostgreSQL's `E'…'`), quoted names, `--`, `#` and `/* */` comments, MySQL's and MariaDB's
+  PostgreSQL's `E'…'`), quoted names (SQLite's `[name]` too), `--`, `#` and `/* */` comments, MySQL's and MariaDB's
   version comments (their content is code; MariaDB's sandbox line is dropped), `DELIMITER`,
-  `$tag$` bodies, the data after `COPY … FROM stdin;` and psql's backslash commands.
+  `$tag$` bodies, SQLite's triggers (up to `; END;`), the data after `COPY … FROM stdin;` and
+  the commands of psql (`\…`) and SQLite's shell (`.…`).
 - **Parser** (`parse`, `ir`): its own small tokenizer instead of a full SQL parser, because
   only a few statements matter and a dump's many options must not cost a table. It reads
   `CREATE TABLE` (columns with their type as written, NOT NULL, default, MySQL's `ON UPDATE`,
@@ -1538,6 +1540,8 @@ into ER elements of the model. Its rules are written down in the comments of `ma
   placeholder table for each view first). A default is kept as SQL: a string in single
   quotes, without its introducer (`_utf8mb4`) or cast. Everything else is counted by its
   first words; what cannot be read becomes a `Problem` with its line and costs only itself.
+  SQLite's own tables (`sqlite_…`) and those of its virtual tables are left out; names there
+  and in MySQL are matched without case.
   A statement that is not UTF-8 is read as Windows-1252. Partitions are folded into their
   parent.
 - **Mapping** (`map`): junction tables (key = two or more foreign keys, not referred to)
@@ -1580,7 +1584,7 @@ into ER elements of the model. Its rules are written down in the comments of `ma
 ### SQL export
 
 `umlcraft_erm_sql::ddl(model, diagram, dialect)` writes the entities, relationships and
-IS-As an ER diagram shows (in any notation) as SQL for MySQL/MariaDB or PostgreSQL; `Ddl`
+IS-As an ER diagram shows (in any notation) as SQL for MySQL/MariaDB, PostgreSQL or SQLite; `Ddl`
 counts the tables and foreign keys and lists what it `left_out`.
 
 - **Tables.** An entity is a table named by its physical name, else its name (`schema.table`
@@ -1627,6 +1631,17 @@ counts the tables and foreign keys and lists what it `left_out`.
   where the other family has nothing like them (`ARRAY[]`, other functions), as are
   PostgreSQL's `infinity` in MySQL and MySQL's zero dates. A foreign key column takes the
   type of the column it references.
+- **SQLite** has a few rules of its own. Foreign keys stand in `CREATE TABLE`, as nothing can
+  add one later. A counted column is `integer PRIMARY KEY AUTOINCREMENT` and must be the whole
+  key; from SQLite, a key of the type `INTEGER` that references nothing counts elsewhere too,
+  as it does there without saying so. Its types are any words, whose affinity decides: a dump
+  of another dialect gets `integer`, `real`, `text`, `blob` and the like (`interval` would be
+  an integer), and a type of SQLite no server knows becomes the one of its affinity; `integer`
+  and `real` have 64 bits there. Enumerations are `text` with a `CHECK`, comments SQL comments,
+  expressions as defaults stand in parentheses. SQLite refuses a table whose condition calls a
+  function it does not have, so conditions from elsewhere may use only a list of them
+  (`SQLITE_CALLS`). Names in conditions are quoted for the target (`with_names`), and
+  `active IN (0, 1)` of a `boolean` is left to PostgreSQL's type.
 - **Foreign keys** come last as `ALTER TABLE … ADD CONSTRAINT`, so the order of the tables
   does not matter. Foreign key columns the model has (from a dump, Astah or the IE and IDEF1X
   tools) reference the columns of the other table they are named after (`gate_nummer` →
@@ -1642,17 +1657,19 @@ counts the tables and foreign keys and lists what it `left_out`.
   as its own when it has none.
 - **Tests.** Each of the five fixture systems goes dump → ER → SQL → ER and gives the same
   model again (`tests/ddl.rs`), types, conditions, uniqueness, indexes and domains included;
-  PostgreSQL to MySQL and MySQL/MariaDB to PostgreSQL give the same tables, keys and
-  relationships. A drawn Chen diagram without foreign key columns gets each kind of foreign
+  PostgreSQL to MySQL, MySQL/MariaDB to PostgreSQL and all three to SQLite give the same
+  tables, keys and relationships. A drawn Chen diagram without foreign key columns gets each kind of foreign
   key (`ddl::tests`), and the SQL reads back without a problem. `tests/fixtures/export` holds
   what servers refuse unless the export takes care (a mysqldump of MySQL 9.7 and a schema in
   pg_dump 16's form: `tinyint(1)`, `bigint unsigned AUTO_INCREMENT`, string defaults that
   look like numbers, keywords or expressions, expression defaults, a zero date, `ON
   UPDATE`, reserved names, keys and indexes on `text`, prefix lengths, an index named like a
   table, checks with strings, a comment on a view's column); `tests/ddl.rs` checks its SQL
-  for both dialects. Our parser takes SQL the servers refuse, so the CI job "SQL on real
-  servers" writes the SQL of every fixture system and of the export cases for both dialects
-  (`--example sql-export -- --out DIR DUMP…`) and loads it into MySQL 8 and PostgreSQL 16.
+  for each dialect; `sqlite.sql` there is what only SQLite declares, written for all of them.
+  Our parser takes SQL the servers refuse, so the CI job "SQL on real
+  servers" writes the SQL of every fixture system and of the export cases for each dialect
+  (`--example sql-export -- --out DIR DUMP…`) and loads it into MySQL 8, PostgreSQL 16 and
+  SQLite.
   Locally, a MySQL started on its own (`mysqld --initialize-insecure` into an empty folder,
   then on another port) takes `DIR/*-MySql.sql`; with `UMLCRAFT_DDL_OUT=DIR` the tests of
   `tests/ddl.rs` write their SQL there as well.

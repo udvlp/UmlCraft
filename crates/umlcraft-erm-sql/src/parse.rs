@@ -15,13 +15,17 @@ use crate::dialect::{Dialect, header_database};
 use crate::ir::{
     Column, ForeignKey, Index, Problem, ProblemKind, Schema, Table, TableKey, UserType, same_name,
 };
-use crate::split::{backslash_escapes, dollar_quoted, quoted_end, split};
+use crate::split::{backslash_escapes, dollar_quoted, opens_quote, quoted_end, split};
 use umlcraft_model::ErAction;
 
 /// Reads `bytes` as a dump in `dialect`.
 pub fn parse(bytes: &[u8], dialect: Dialect) -> Schema {
-    let mut p =
-        Parser { schema: Schema::new(dialect), views: HashSet::new(), partitions: HashSet::new() };
+    let mut p = Parser {
+        schema: Schema::new(dialect),
+        views: HashSet::new(),
+        partitions: HashSet::new(),
+        virtual_tables: Vec::new(),
+    };
     p.schema.database = header_database(bytes);
     for statement in split(bytes, dialect) {
         let head = head_words(&statement.text);
@@ -50,6 +54,8 @@ struct Parser {
     schema: Schema,
     views: HashSet<TableKey>,
     partitions: HashSet<TableKey>,
+    /// SQLite's virtual tables (`CREATE VIRTUAL TABLE … USING fts5(…)`), in lower case.
+    virtual_tables: Vec<String>,
 }
 
 impl Parser {
@@ -80,6 +86,16 @@ impl Parser {
         }
         if s.is(i, "TEMPORARY") || s.is(i, "TEMP") || s.is(i, "UNLOGGED") {
             i += 1;
+        }
+        if s.is(i, "VIRTUAL") && s.is(i + 1, "TABLE") {
+            let mut j = i + 2;
+            if s.is(j, "IF") {
+                j += 3;
+            }
+            if let Some(key) = s.table_name(&mut j) {
+                self.virtual_tables.push(key.name.to_lowercase());
+            }
+            return false;
         }
         if s.is(i, "TABLE") {
             return self.create_table(s, i + 1, line);
@@ -400,22 +416,40 @@ impl Parser {
         self.schema.tables.retain(|k, _| !self.partitions.contains(k));
         self.schema.partitions = self.partitions.len();
         self.schema.tables.retain(|k, _| !self.views.contains(k));
-        if self.schema.dialect.is_mysql() {
+        if self.schema.dialect == Dialect::Sqlite {
+            let shadows = std::mem::take(&mut self.virtual_tables);
+            self.schema.tables.retain(|k, _| !sqlite_own(&k.name, &shadows));
+        }
+        if self.schema.dialect.ignores_case() {
             spell_columns(&mut self.schema);
         }
         self.schema
     }
 }
 
-/// Column `name` of `table`; in MySQL, whose column names have no case, also one spelled
+/// Whether SQLite made table `name` itself: `sqlite_sequence` and the like, or one that
+/// stores a virtual table's data (`notes_content` of the search index `notes`).
+fn sqlite_own(name: &str, virtual_tables: &[String]) -> bool {
+    const PARTS: [&str; 12] = [
+        "data", "idx", "content", "docsize", "config", "segments", "segdir", "stat", "node",
+        "parent", "rowid", "chunks",
+    ];
+    let name = name.to_lowercase();
+    name.starts_with("sqlite_")
+        || name.rsplit_once('_').is_some_and(|(table, part)| {
+            PARTS.contains(&part) && virtual_tables.iter().any(|v| v == table)
+        })
+}
+
+/// Column `name` of `table`; in MySQL and SQLite, whose column names have no case, also one spelled
 /// otherwise.
 fn column_of<'t>(s: &Stmt, table: &'t mut Table, name: &str) -> Option<&'t mut Column> {
-    let k = table.column_index(name, s.dialect.is_mysql())?;
+    let k = table.column_index(name, s.dialect.ignores_case())?;
     Some(&mut table.columns[k])
 }
 
-/// The names of columns in the keys, indexes and references of MySQL's tables as the
-/// columns spell them (`PRIMARY KEY (ID)` for column `Id`), so that they compare equal.
+/// The names of columns in the keys, indexes and references of MySQL's and SQLite's tables as
+/// the columns spell them (`PRIMARY KEY (ID)` for column `Id`), so that they compare equal.
 fn spell_columns(schema: &mut Schema) {
     let names = |t: &Table| t.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
     let spelled = |names: &[String], n: &str| names.iter().find(|c| same_name(c, n)).cloned();
@@ -554,7 +588,7 @@ fn column(s: &Stmt, a: usize, b: usize, table: &mut Table) -> bool {
             col.generated = true;
             col.default = Some(s.text(k + 2, close));
             col.virtual_column = !s.is(close + 1, "STORED");
-        } else if s.is(k, "AUTO_INCREMENT") || s.is(k, "IDENTITY") {
+        } else if ["AUTO_INCREMENT", "AUTOINCREMENT", "IDENTITY"].iter().any(|w| s.is(k, w)) {
             col.auto_increment = true;
         } else if s.is(k, "CHECK") && s.punct(k + 1, b'(') {
             col.check = Some(s.inner(k + 1, s.close(k + 1)));
@@ -621,13 +655,15 @@ fn constraint(s: &Stmt, a: usize, b: usize, table: &mut Table) -> bool {
     }
     let first_paren = |from: usize| (from..b).find(|&k| s.punct(k, b'('));
     if s.is(i, "PRIMARY") && s.is(i + 1, "KEY") {
-        let Some(cols) = first_paren(i + 2).and_then(|p| s.ident_list(p, false)) else {
-            return false;
-        };
+        let Some(open) = first_paren(i + 2) else { return false };
+        let Some(cols) = s.ident_list(open, false) else { return false };
+        // SQLite: `PRIMARY KEY (id AUTOINCREMENT)`, as DB Browser for SQLite writes it.
+        let counted = (open..s.close(open)).any(|k| s.is(k, "AUTOINCREMENT"));
         // Key columns are NOT NULL without saying so.
         for c in &cols {
             if let Some(c) = column_of(s, table, c) {
                 c.not_null = true;
+                c.auto_increment |= counted;
             }
         }
         table.primary_key = cols;
@@ -684,7 +720,7 @@ const CONSTRAINT_START: [&str; 10] = [
 
 /// Words after a column's type that end it (and a default); MySQL's `FIRST` and `AFTER` place
 /// a column in `ALTER TABLE`.
-const COLUMN_KEYWORDS: [&str; 24] = [
+const COLUMN_KEYWORDS: [&str; 25] = [
     "FIRST",
     "AFTER",
     "NOT",
@@ -697,6 +733,7 @@ const COLUMN_KEYWORDS: [&str; 24] = [
     "COLLATE",
     "COMMENT",
     "AUTO_INCREMENT",
+    "AUTOINCREMENT",
     "GENERATED",
     "CONSTRAINT",
     "CHARSET",
@@ -763,7 +800,7 @@ struct Token {
     end: usize,
 }
 
-fn lex(src: &str, mysql: bool) -> Vec<Token> {
+fn lex(src: &str, dialect: Dialect) -> Vec<Token> {
     let b = src.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -791,17 +828,17 @@ fn lex(src: &str, mysql: bool) -> Vec<Token> {
         }
         let tok = match c {
             // Where strings and quoted names end is the splitter's to say.
-            b'\'' | b'"' | b'`' => {
-                let end = quoted_end(b, i, mysql);
-                let value = unquote(&src[i..end], backslash_escapes(b, i, mysql));
+            _ if opens_quote(c, dialect) => {
+                let end = quoted_end(b, i, dialect);
+                let value = unquote(&src[i..end], backslash_escapes(b, i, dialect));
                 i = end;
-                if c == b'\'' || (c == b'"' && mysql) {
+                if c == b'\'' || (c == b'"' && dialect.is_mysql()) {
                     Tok::Str(value)
                 } else {
                     Tok::Quoted(value)
                 }
             }
-            b'$' if !mysql => match dollar_quoted(b, i) {
+            b'$' if dialect == Dialect::Postgres => match dollar_quoted(b, i) {
                 Some((body, end)) => {
                     i = end;
                     Tok::Str(src[body].to_owned())
@@ -825,7 +862,10 @@ fn lex(src: &str, mysql: bool) -> Vec<Token> {
 /// doubled quotes as one, and backslash escapes read if `escapes`.
 fn unquote(quoted: &str, escapes: bool) -> String {
     let mut chars = quoted.chars();
-    let q = chars.next().expect("an opening quote");
+    let q = match chars.next().expect("an opening quote") {
+        '[' => ']',
+        q => q,
+    };
     let mut chars = chars.peekable();
     let mut out = String::new();
     while let Some(c) = chars.next() {
@@ -862,7 +902,7 @@ struct Stmt<'a> {
 impl<'a> Stmt<'a> {
     /// `database`: the dump's database, so far as it is known (MySQL).
     fn new(src: &'a str, dialect: Dialect, database: Option<&'a str>) -> Self {
-        Self { src, toks: lex(src, dialect.is_mysql()), dialect, database }
+        Self { src, toks: lex(src, dialect), dialect, database }
     }
 
     /// Whether the part at `i` of a table's list is a key, index or check rather than a
@@ -896,14 +936,16 @@ impl<'a> Stmt<'a> {
         }
     }
 
-    /// A name: unquoted (PostgreSQL folds it to lower case) or quoted.
+    /// A name: unquoted (PostgreSQL folds it to lower case) or quoted. SQLite takes one in
+    /// single quotes as well.
     fn ident(&self, i: usize) -> Option<String> {
         match &self.toks.get(i)?.tok {
             Tok::Word => {
                 let w = self.word(i)?;
-                Some(if self.dialect.is_mysql() { w.to_owned() } else { w.to_lowercase() })
+                Some(if self.dialect.ignores_case() { w.to_owned() } else { w.to_lowercase() })
             }
             Tok::Quoted(s) => Some(s.clone()),
+            Tok::Str(s) if self.dialect == Dialect::Sqlite => Some(s.clone()),
             _ => None,
         }
     }
@@ -925,6 +967,10 @@ impl<'a> Stmt<'a> {
 
     fn key_of(&self, mut parts: Vec<String>) -> Option<TableKey> {
         let name = parts.pop()?;
+        if self.dialect == Dialect::Sqlite {
+            // One database without schemas: what may stand in front is `main` or `temp`.
+            return Some(TableKey::new("", name));
+        }
         Some(if self.dialect.is_mysql() {
             // A dump holds one database: its own name in front is left out, another one
             // stays (a reference into another database is not in the dump).
@@ -1075,6 +1121,13 @@ impl<'a> Stmt<'a> {
                 return Some(format!("'{}'", s.replace('\'', "''")));
             }
         }
+        // SQLite reads a default in double quotes, which cannot be a column, as a string.
+        if self.dialect == Dialect::Sqlite
+            && to == from + 1
+            && let Some(Tok::Quoted(s)) = self.toks.get(from).map(|t| &t.tok)
+        {
+            return Some(format!("'{}'", s.replace('\'', "''")));
+        }
         Some(self.text(from, to))
     }
 }
@@ -1086,6 +1139,37 @@ mod tests {
 
     fn table<'a>(s: &'a Schema, schema: &str, name: &str) -> &'a Table {
         &s.tables[&TableKey::new(schema, name)]
+    }
+
+    #[test]
+    fn sqlite_tables_with_their_spellings() {
+        let sql = "CREATE TABLE main.[a b] ('id' INTEGER PRIMARY KEY ASC AUTOINCREMENT, `x` text \
+                   DEFAULT \"it's\", any, n integer NOT NULL ON CONFLICT FAIL DEFAULT 3);\n\
+                   CREATE TABLE c (\"Id\" integer, a_id integer REFERENCES \"A B\", key text, \
+                   PRIMARY KEY (id AUTOINCREMENT));\n\
+                   CREATE UNIQUE INDEX u ON c (KEY COLLATE NOCASE) WHERE key > '';\n\
+                   CREATE INDEX i ON c (KEY DESC);\n\
+                   CREATE VIRTUAL TABLE Find USING fts5(x);\nCREATE TABLE 'Find_data'(id int);\n\
+                   CREATE TABLE sqlite_sequence(name,seq);";
+        let s = parse(sql.as_bytes(), Dialect::Sqlite);
+        assert_eq!(s.problems, []);
+        assert_eq!(s.tables.len(), 2);
+        let a = table(&s, "", "a b");
+        let types: Vec<_> = a.columns.iter().map(|c| c.datatype.as_str()).collect();
+        assert_eq!(types, ["INTEGER", "text", "", "integer"]);
+        assert!(a.columns[0].auto_increment);
+        assert_eq!(a.primary_key, ["id"]);
+        assert_eq!(a.columns[1].default.as_deref(), Some("'it''s'"));
+        assert_eq!(a.columns[3].default.as_deref(), Some("3"));
+        let c = table(&s, "", "c");
+        // Columns are found without regard to case and keep their own spelling.
+        assert_eq!(c.primary_key, ["Id"]);
+        assert!(c.columns[0].auto_increment && c.columns[0].not_null);
+        assert_eq!(s.find(&c.foreign_keys[0].target), Some(&TableKey::new("", "a b")));
+        assert_eq!(c.columns[2].name, "key");
+        // A partial index makes nothing unique.
+        assert_eq!(c.uniques, Vec::<Vec<String>>::new());
+        assert_eq!(c.indexes[0].columns, ["key"]);
     }
 
     #[test]

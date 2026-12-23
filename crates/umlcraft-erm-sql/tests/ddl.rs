@@ -56,8 +56,8 @@ fn the_sql_of_a_dump_gives_its_model_again() {
 
 /// The columns, keys and defaults of `tests/fixtures/export` (a mysqldump of MySQL 9.7 and a
 /// schema in the form of pg_dump 16) that servers refuse unless the SQL takes care: written
-/// for both dialects, they read again without a problem and look as both servers take them.
-/// (The CI job "SQL on real servers" loads them into MySQL 8 and PostgreSQL 16.)
+/// for each dialect, they read again without a problem and look as the servers take them.
+/// (The CI job "SQL on real servers" loads them into MySQL 8, PostgreSQL 16 and SQLite.)
 #[test]
 fn the_export_cases_give_sql_the_servers_take() {
     // `dropped`: the columns (`table.column`) whose default, or part of it, the dialect has
@@ -182,16 +182,183 @@ fn the_export_cases_give_sql_the_servers_take() {
             "\n  \"offset\" integer,",
         ],
     );
+    let lite =
+        sql_of("mysql.sql", Dialect::Sqlite, &["user.token", "user.updated", "user.changed"]);
+    has(
+        &lite,
+        &[
+            "PRAGMA foreign_keys = ON;",
+            // Only `integer` counts itself, declared the key.
+            "\n  id integer NOT NULL PRIMARY KEY AUTOINCREMENT,",
+            "\n  user_id integer NOT NULL,",
+            "\n  FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE\n",
+            "\n  code varchar(10) DEFAULT '007',",
+            r"  path varchar(40) DEFAULT 'C:\temp',",
+            "\n  token char(36),",
+            "\n  seen datetime NOT NULL DEFAULT '0000-00-00 00:00:00',",
+            "\n  flags integer DEFAULT 0,",
+            "\n  \"left\" integer,",
+            "\n  \"order\" integer NOT NULL DEFAULT 0,",
+            "\n  CHECK (gender in ('MALE','FEMALE')),",
+            "CREATE INDEX tag2 ON user (rank);",
+            "CREATE INDEX body_start ON user (body);",
+        ],
+    );
+    assert!(!lite.contains("ALTER TABLE"), "{lite}");
+    let lite = sql_of("postgres.sql", Dialect::Sqlite, &["account.tags", "account.uid"]);
+    has(
+        &lite,
+        &[
+            "\n  tags text,",
+            "\n  data text NOT NULL DEFAULT '{}',",
+            "\n  created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+            "\n  Rank integer,",
+            "\n  CHECK ((gender) IN ('MALE', 'FEMALE')),",
+        ],
+    );
 }
 
-/// A dump of one dialect written for the other reads there without a problem and gives the
+/// What `tests/fixtures/export/sqlite.sql` declares as only SQLite does, read and written for
+/// each dialect.
+#[test]
+fn a_dump_of_sqlite_is_read_and_written_for_the_others() {
+    let path = fixtures().join("export").join("sqlite.sql");
+    let schema = read(&std::fs::read(path).unwrap(), None).unwrap();
+    assert_eq!(schema.dialect, Dialect::Sqlite);
+    assert_eq!(schema.problems, []);
+    // Neither SQLite's own tables nor those of the search index.
+    let names: Vec<&str> = schema.tables.keys().map(|k| k.name.as_str()).collect();
+    assert_eq!(names, ["Customer", "product", "order", "order_line", "customer_note"]);
+    let (doc, result) = imported(&schema, &Options::default(), false);
+    let model = doc.model();
+    assert_eq!(umlcraft_erm_sql::imported_dialect(model, result.diagram), Some(Dialect::Sqlite));
+    let sql_of = |to: Dialect, dropped: &[LeftOut]| {
+        let out = ddl(model, result.diagram, to).unwrap();
+        keep("export", "sqlite", to, &out.sql);
+        assert_eq!(out.left_out, dropped, "{to:?}");
+        let again = read(out.sql.as_bytes(), Some(to)).unwrap();
+        assert_eq!(again.problems, [], "{to:?}\n{}", out.sql);
+        out.sql
+    };
+    let has = |sql: &str, lines: &[&str]| {
+        for line in lines {
+            assert!(sql.contains(line), "{line}\n{sql}");
+        }
+    };
+
+    let lite = sql_of(Dialect::Sqlite, &[]);
+    has(
+        &lite,
+        &[
+            "\n  Id integer NOT NULL PRIMARY KEY AUTOINCREMENT,",
+            "\n  \"E-Mail\" NVARCHAR(120) UNIQUE,",
+            "\n  kind TEXT NOT NULL DEFAULT 'private' CHECK (",
+            "\n  changed_at TEXT DEFAULT (datetime('now')),",
+            // It counts itself, but was not declared `AUTOINCREMENT`.
+            "\n  id INTEGER NOT NULL,",
+            "\n  gross GENERATED ALWAYS AS (price * 1.19) VIRTUAL,",
+            "\n  anything,",
+            "\n  FOREIGN KEY (customer) REFERENCES Customer (Id) ON DELETE CASCADE ON UPDATE NO \
+             ACTION\n",
+        ],
+    );
+    let again = read(lite.as_bytes(), None).unwrap();
+    assert_eq!(again.dialect, Dialect::Sqlite, "{lite}");
+    let (doc2, result2) = imported(&again, &Options::default(), false);
+    let plain = |t: String| unordered(&t);
+    assert_eq!(
+        plain(describe(doc2.model(), result2.package)),
+        plain(describe(model, result.package)),
+        "{lite}"
+    );
+
+    let dropped = [
+        LeftOut::Generated { table: "product".into(), column: "gross".into() },
+        LeftOut::Check { table: "product".into(), check: "typeof(price) <> 'text'".into() },
+        LeftOut::Default {
+            table: "Customer".into(),
+            column: "token".into(),
+            default: "(lower(hex(randomblob(16))))".into(),
+        },
+    ];
+    let my = sql_of(Dialect::MySql, &dropped);
+    has(
+        &my,
+        &[
+            "\n  Id bigint NOT NULL AUTO_INCREMENT,",
+            "\n  id bigint NOT NULL AUTO_INCREMENT,",
+            // A key that references another table does not count.
+            "\n  customer_id bigint NOT NULL,",
+            "\n  `E-Mail` varchar(120) UNIQUE,",
+            "\n  active BOOLEAN NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),",
+            "CHECK (kind IN ('private', 'company')),",
+            "CHECK (char_length(code) >= 3),",
+            r"  path VARCHAR(40) DEFAULT 'C:\\temp',",
+            "\n  photo longblob DEFAULT (x'00ff'),",
+            "\n  quantity bigint unsigned NOT NULL DEFAULT 1,",
+            "\n  kindOfThing bigint,",
+        ],
+    );
+    let pg = sql_of(Dialect::Postgres, &dropped);
+    has(
+        &pg,
+        &[
+            "\n  \"Id\" bigint NOT NULL GENERATED BY DEFAULT AS IDENTITY,",
+            "\n  customer_id bigint NOT NULL,",
+            // PostgreSQL compares no boolean to a number: the type says it.
+            "\n  active BOOLEAN NOT NULL DEFAULT TRUE,",
+            "CHECK (kind IN ('private', 'company')),",
+            "\n  price numeric(8,2) NOT NULL CHECK (price > 0),",
+            "\n  score double precision,",
+            r"  photo bytea DEFAULT '\x00ff',",
+            "\n  created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+            "REFERENCES \"Customer\" (\"Id\") ON DELETE CASCADE",
+        ],
+    );
+}
+
+/// What SQLite has no word for: values of an enumeration, counted columns beside the key,
+/// comments, types it would read as another.
+#[test]
+fn sqlite_does_without_what_it_does_not_know() {
+    let sql = "CREATE TABLE `job` (id int NOT NULL, nr int NOT NULL AUTO_INCREMENT, \
+               state enum('new','it''s') NOT NULL DEFAULT 'new' COMMENT 'where it\nis', \
+               size int(10) unsigned, at point, PRIMARY KEY (id, nr), KEY (nr), \
+               CHECK (regexp_like(`state`,_utf8mb4'^a')), \
+               CHECK (char_length(`state`) > 1)) COMMENT='work';";
+    let schema = read(sql.as_bytes(), Some(Dialect::MySql)).unwrap();
+    let (doc, result) = imported(&schema, &Options::default(), false);
+    let out = ddl(doc.model(), result.diagram, Dialect::Sqlite).unwrap();
+    let left_out = |l: &LeftOut| match l {
+        LeftOut::AutoIncrement { column, .. } => format!("counted {column}"),
+        LeftOut::Check { check, .. } => check.clone(),
+        other => panic!("{other:?}"),
+    };
+    let left_out: Vec<String> = out.left_out.iter().map(left_out).collect();
+    assert_eq!(left_out, ["regexp_like(`state`,_utf8mb4'^a')", "counted nr"], "{}", out.sql);
+    for line in [
+        "CREATE TABLE job ( -- work\n",
+        "\n  nr integer NOT NULL,",
+        "\n  state text NOT NULL DEFAULT 'new' CHECK (state IN ('new', 'it''s')), -- where it is\n",
+        "\n  size integer,",
+        "\n  at blob,",
+        "\n  CHECK (length(state) > 1)",
+    ] {
+        assert!(out.sql.contains(line), "{line}\n{}", out.sql);
+    }
+}
+
+/// A dump of one dialect written for another reads there without a problem and gives the
 /// same tables, keys and relationships; generated columns become plain ones.
 #[test]
-fn the_sql_for_the_other_dialect_gives_the_same_model() {
+fn the_sql_for_another_dialect_gives_the_same_model() {
     for (system, name, to) in [
         ("postgres-17.6", "schema", Dialect::MySql),
         ("mysql-9.7", "no-data", Dialect::Postgres),
         ("mariadb-11.8", "no-data", Dialect::Postgres),
+        ("mysql-9.7", "no-data", Dialect::Sqlite),
+        ("mariadb-11.8", "no-data", Dialect::Sqlite),
+        ("postgres-17.6", "schema", Dialect::Sqlite),
     ] {
         let path = fixtures().join("dumps").join(system).join(format!("{name}.sql"));
         let schema = read(&std::fs::read(path).unwrap(), None).unwrap();

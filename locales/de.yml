@@ -1221,6 +1221,7 @@ sql:
   no_tables: Die Datei enthält keine Tabellen (CREATE TABLE), oder keine in den gewählten Schemas.
   pg_custom: Die Datei ist im Archivformat von pg_dump. Bitte als Klartext exportieren (pg_dump -Fp) und diese Datei importieren.
   compressed: Die Datei ist komprimiert. Bitte zuerst entpacken.
+  sqlite_database: Die Datei ist eine SQLite-Datenbank. Bitte ihr SQL ausgeben (sqlite3 DATEI .dump) und diese Datei importieren.
   summary: "Importiert aus %{file} (%{dialect}): %{tables} Tabellen → %{entities} Entities, %{relationships} Beziehungen, %{attributes} Attribute; %{skipped} Anweisungen übersprungen"
   no_key: "%{table}: kein Primärschlüssel, die Entity hat kein Schlüsselattribut"
   placeholder: "%{table}: wird referenziert, steht aber nicht im Dump (Platzhalter-Entity)"
@@ -1241,7 +1242,7 @@ sql:
   export_no_key: "%{table} → %{target}: %{target} hat keinen Primärschlüssel, also kein Fremdschlüssel"
   export_check: "%{table}: CHECK (%{check}) lässt sich in diesem Dialekt nicht schreiben"
   export_generated: "%{table}.%{column}: im anderen Dialekt berechnet, hier eine gewöhnliche Spalte"
-  export_auto_increment: "%{table}.%{column}: MySQL zählt nur eine Spalte, die den Schlüssel anführt oder eindeutig ist, also kein AUTO_INCREMENT"
+  export_auto_increment: "%{table}.%{column}: zählt nicht selbst hoch: MySQL verlangt dafür eine Spalte, die den Schlüssel anführt oder eindeutig ist, SQLite eine, die allein der Schlüssel ist"
   export_default: "%{table}.%{column}: %{default} gibt es in diesem Dialekt nicht, es fehlt"
 finder:
   elements: Element oder Diagramm suchen …

@@ -1,9 +1,11 @@
-//! Cutting a dump into statements, as `mysqldump`, `mariadb-dump` and `pg_dump` write them.
+//! Cutting a dump into statements, as `mysqldump`, `mariadb-dump`, `pg_dump` and SQLite's
+//! `.dump` write them.
 //!
 //! Works on bytes: data in `INSERT`s may be binary and need not be UTF-8, and lines may be
 //! megabytes long. Comments are dropped, except MySQL's version comments `/*!40101 …*/` and
 //! MariaDB's `/*M!100616 …*/`, whose content is code. Strings, quoted names, PostgreSQL's
-//! `$tag$` bodies, `DELIMITER` and the data after `COPY … FROM stdin;` are kept whole.
+//! `$tag$` bodies, SQLite's triggers, `DELIMITER` and the data after `COPY … FROM stdin;` are
+//! kept whole.
 
 use std::ops::Range;
 
@@ -19,21 +21,14 @@ pub struct Statement {
 /// The statements of `bytes` in order. A byte order mark is skipped.
 pub fn split(bytes: &[u8], dialect: Dialect) -> Splitter<'_> {
     let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    Splitter {
-        s: bytes,
-        i: 0,
-        line: 1,
-        mysql: dialect.is_mysql(),
-        delimiter: b";".to_vec(),
-        at_line_start: true,
-    }
+    Splitter { s: bytes, i: 0, line: 1, dialect, delimiter: b";".to_vec(), at_line_start: true }
 }
 
 pub struct Splitter<'a> {
     s: &'a [u8],
     i: usize,
     line: usize,
-    mysql: bool,
+    dialect: Dialect,
     delimiter: Vec<u8>,
     at_line_start: bool,
 }
@@ -52,18 +47,27 @@ impl Splitter<'_> {
         self.i = (end + 1).min(self.s.len());
     }
 
-    /// Whole-line constructs where no statement is open: `DELIMITER` (MySQL) and psql's
-    /// meta-commands such as `\restrict` (PostgreSQL). True if the line was used up.
+    /// Whole-line constructs where no statement is open: `DELIMITER` (MySQL), psql's
+    /// meta-commands such as `\restrict` (PostgreSQL) and those of SQLite's shell such as
+    /// `.mode`. True if the line was used up.
     fn line_command(&mut self) -> bool {
         let end = self.line_end(self.i);
         let line = self.s[self.i..end].trim_ascii();
-        if self.mysql && line.len() > 10 && line[..10].eq_ignore_ascii_case(b"DELIMITER ") {
+        if self.dialect.is_mysql()
+            && line.len() > 10
+            && line[..10].eq_ignore_ascii_case(b"DELIMITER ")
+        {
             let d = line[10..].trim_ascii();
             self.delimiter = if d.is_empty() { b";".to_vec() } else { d.to_vec() };
             self.skip_line();
             return true;
         }
-        if !self.mysql && line.first() == Some(&b'\\') {
+        let command = match self.dialect {
+            Dialect::MySql | Dialect::MariaDb => None,
+            Dialect::Postgres => Some(&b'\\'),
+            Dialect::Sqlite => Some(&b'.'),
+        };
+        if command.is_some() && line.first() == command {
             self.skip_line();
             return true;
         }
@@ -88,21 +92,31 @@ impl Splitter<'_> {
 }
 
 /// Whether the string or quoted name at `i` of `s` escapes with backslashes: in MySQL every
-/// string does, in PostgreSQL only an `E'…'` string.
-pub(crate) fn backslash_escapes(s: &[u8], i: usize, mysql: bool) -> bool {
+/// string does, in PostgreSQL only an `E'…'` string, in SQLite none.
+pub(crate) fn backslash_escapes(s: &[u8], i: usize, dialect: Dialect) -> bool {
     let q = s[i];
     q != b'`'
-        && (mysql
-            || (q == b'\''
+        && (dialect.is_mysql()
+            || (dialect == Dialect::Postgres
+                && q == b'\''
                 && i > 0
                 && s[i - 1].eq_ignore_ascii_case(&b'e')
                 && (i < 2 || !is_ident(s[i - 2]))))
 }
 
+/// Whether `c` opens a string or a quoted name: SQLite reads `[name]` as well.
+pub(crate) fn opens_quote(c: u8, dialect: Dialect) -> bool {
+    matches!(c, b'\'' | b'"' | b'`') || c == b'[' && dialect == Dialect::Sqlite
+}
+
 /// The end (exclusive) of the string or quoted name that starts at `i` of `s`.
-pub(crate) fn quoted_end(s: &[u8], i: usize, mysql: bool) -> usize {
+pub(crate) fn quoted_end(s: &[u8], i: usize, dialect: Dialect) -> usize {
     let q = s[i];
-    let escapes = backslash_escapes(s, i, mysql);
+    if q == b'[' {
+        // Nothing stands for a `]` inside.
+        return s[i..].iter().position(|&b| b == b']').map_or(s.len(), |p| i + p + 1);
+    }
+    let escapes = backslash_escapes(s, i, dialect);
     let mut j = i + 1;
     while j < s.len() {
         if escapes && s[j] == b'\\' {
@@ -151,6 +165,7 @@ impl Iterator for Splitter<'_> {
         let mut buf: Vec<u8> = Vec::new();
         let mut start: Option<usize> = None;
         let n = self.s.len();
+        let mysql = self.dialect.is_mysql();
         while self.i < n {
             if self.at_line_start {
                 if start.is_none() && self.line_command() {
@@ -172,8 +187,8 @@ impl Iterator for Splitter<'_> {
             let next = self.s.get(i + 1).copied();
             let dash_comment = c == b'-'
                 && next == Some(b'-')
-                && (!self.mysql || self.s.get(i + 2).is_none_or(|b| b.is_ascii_whitespace()));
-            if dash_comment || (self.mysql && c == b'#') {
+                && (!mysql || self.s.get(i + 2).is_none_or(|b| b.is_ascii_whitespace()));
+            if dash_comment || (mysql && c == b'#') {
                 self.i = self.line_end(i);
                 continue;
             }
@@ -183,7 +198,7 @@ impl Iterator for Splitter<'_> {
                 self.i = (end + 2).min(n);
                 let first_line = self.line;
                 self.line += count_lines(body);
-                if self.mysql
+                if mysql
                     && let Some(code) = versioned(body)
                     && !code.trim_ascii().starts_with(b"\\")
                     && !code.trim_ascii().is_empty()
@@ -196,8 +211,10 @@ impl Iterator for Splitter<'_> {
                 continue;
             }
             let quoted = match c {
-                b'\'' | b'"' | b'`' => Some(quoted_end(self.s, i, self.mysql)),
-                b'$' if !self.mysql => dollar_quoted(self.s, i).map(|(_, end)| end),
+                _ if opens_quote(c, self.dialect) => Some(quoted_end(self.s, i, self.dialect)),
+                b'$' if self.dialect == Dialect::Postgres => {
+                    dollar_quoted(self.s, i).map(|(_, end)| end)
+                }
                 _ => None,
             };
             if let Some(end) = quoted {
@@ -208,11 +225,13 @@ impl Iterator for Splitter<'_> {
                 self.i = end;
                 continue;
             }
-            if self.s[i..].starts_with(&self.delimiter) {
+            if self.s[i..].starts_with(&self.delimiter)
+                && !(self.dialect == Dialect::Sqlite && in_trigger(&buf))
+            {
                 self.i += self.delimiter.len();
                 let Some(line) = start else { continue };
                 let text = buf.trim_ascii().to_vec();
-                if !self.mysql && is_copy_from_stdin(&text) {
+                if self.dialect == Dialect::Postgres && is_copy_from_stdin(&text) {
                     self.skip_copy_data();
                 }
                 return Some(Statement { line, text });
@@ -239,6 +258,30 @@ fn versioned(body: &[u8]) -> Option<&[u8]> {
 fn is_copy_from_stdin(text: &[u8]) -> bool {
     let upper = text.to_ascii_uppercase();
     upper.starts_with(b"COPY") && upper.ends_with(b"FROM STDIN")
+}
+
+/// Whether `text`, up to a `;`, is a trigger of SQLite that goes on after it: only `; END;`
+/// ends one (as `sqlite3_complete` reads it).
+fn in_trigger(text: &[u8]) -> bool {
+    let mut words = text
+        .split(u8::is_ascii_whitespace)
+        .filter(|w| !w.is_empty())
+        .take(3)
+        .map(<[u8]>::to_ascii_uppercase);
+    if words.next().as_deref() != Some(b"CREATE") {
+        return false;
+    }
+    let second = words.next();
+    let second = match second.as_deref() {
+        Some(b"TEMP" | b"TEMPORARY") => words.next(),
+        _ => second,
+    };
+    if second.as_deref() != Some(b"TRIGGER") {
+        return false;
+    }
+    let text = text.trim_ascii_end();
+    let (body, end) = text.split_at(text.len().saturating_sub(3));
+    !(end.eq_ignore_ascii_case(b"END") && body.trim_ascii_end().ends_with(b";"))
 }
 
 fn is_ident(b: u8) -> bool {
@@ -338,6 +381,18 @@ mod tests {
         assert_eq!(got[0].text, b"CREATE TABLE a (id int)");
         assert_eq!(got[1].line, 2);
         assert_eq!(got[2], Statement { line: 3, text: b"SELECT 1".to_vec() });
+    }
+
+    #[test]
+    fn sqlite_names_triggers_and_shell_commands() {
+        let sql = ".mode list\nCREATE TABLE [a;b] (\"x;y\" text DEFAULT 'C:\\');\n\
+                   CREATE TEMP TRIGGER t AFTER INSERT ON a BEGIN\n  UPDATE a SET x = CASE WHEN 1 \
+                   THEN 2 END;\n  SELECT 'END;';\nEND;\nSELECT 1--1;\n;";
+        let got = texts(sql, Dialect::Sqlite);
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[0], (2, "CREATE TABLE [a;b] (\"x;y\" text DEFAULT 'C:\\')".to_owned()));
+        assert!(got[1].1.starts_with("CREATE TEMP TRIGGER") && got[1].1.ends_with("END;';\nEND"));
+        assert_eq!(got[2], (7, "SELECT 1".to_owned()));
     }
 
     #[test]

@@ -17,6 +17,11 @@ today.
   data and processes, requirements and ideas) and new elements in a menu of their own, each
   with its icon, instead of one long list. Del deletes the element selected in the tree, a
   package with all it holds.
+- **SQLite**: File › Import SQL dump as ER diagram … reads SQLite's SQL (`sqlite3 FILE .dump`
+  or `.schema`, or a script written by hand), and ER diagrams are exported as SQL for SQLite.
+  Types, conditions and defaults are translated between SQLite, MySQL/MariaDB and PostgreSQL;
+  what a database has nothing for is listed. The MCP tool `export_sql` takes the dialect
+  `sqlite`.
 
 ## 0.30.0 – 2026-12-22
 

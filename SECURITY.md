@@ -18,8 +18,8 @@ Only the latest release gets fixes.
 UmlCraft reads input from others, and each way in is in scope:
 
 - **Files:** its own `.ucraft` projects, Astah's `.asta` files, structograms as `.nsd` files,
-  SQL dumps (MySQL, MariaDB, PostgreSQL) and source code for the import. A file that crashes
-  UmlCraft, makes it hang or use unbounded memory, or makes it write outside the chosen target
+  SQL dumps (MySQL, MariaDB, PostgreSQL, SQLite) and source code for the import. A file that
+  crashes UmlCraft, makes it hang or use unbounded memory, or makes it write outside the chosen target
   is in scope.
 - **The MCP server** (`umlcraft-cli mcp`): AI clients call its tools, and a call is untrusted
   input like a file. A call that crashes UmlCraft or the server, makes it hang or use unbounded

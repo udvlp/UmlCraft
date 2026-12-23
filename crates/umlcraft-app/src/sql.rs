@@ -428,6 +428,7 @@ fn dump_error(e: &DumpError) -> String {
     match e {
         DumpError::PgCustomFormat => t!("sql.pg_custom").to_string(),
         DumpError::Compressed => t!("sql.compressed").to_string(),
+        DumpError::SqliteDatabase => t!("sql.sqlite_database").to_string(),
     }
 }
 

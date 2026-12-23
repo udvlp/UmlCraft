@@ -1221,6 +1221,7 @@ sql:
   no_tables: The file holds no tables (CREATE TABLE), or none in the chosen schemas.
   pg_custom: The file is in pg_dump's archive format. Please export it as plain SQL (pg_dump -Fp) and import that file.
   compressed: The file is compressed. Please unpack it first.
+  sqlite_database: The file is an SQLite database. Please write its SQL to a file (sqlite3 FILE .dump) and import that.
   summary: "Imported from %{file} (%{dialect}): %{tables} tables → %{entities} entities, %{relationships} relationships, %{attributes} attributes; %{skipped} statements skipped"
   no_key: "%{table}: no primary key, the entity has no key attribute"
   placeholder: "%{table}: referred to but not in the dump (placeholder entity)"
@@ -1241,7 +1242,7 @@ sql:
   export_no_key: "%{table} → %{target}: %{target} has no primary key, so no foreign key"
   export_check: "%{table}: CHECK (%{check}) cannot be written in this dialect"
   export_generated: "%{table}.%{column}: generated in the other dialect, a plain column here"
-  export_auto_increment: "%{table}.%{column}: MySQL only counts a column that leads the key or is unique, so no AUTO_INCREMENT"
+  export_auto_increment: "%{table}.%{column}: does not count itself: MySQL wants a column for that which leads the key or is unique, SQLite one that is the whole key"
   export_default: "%{table}.%{column}: %{default} has no counterpart in this dialect and is left out"
 finder:
   elements: Find an element or diagram …

@@ -1221,6 +1221,7 @@ sql:
   no_tables: Le fichier ne contient aucune table (CREATE TABLE), ou aucune dans les schémas choisis.
   pg_custom: Le fichier est au format d'archive de pg_dump. Veuillez l'exporter en SQL simple (pg_dump -Fp) et importer ce fichier.
   compressed: Le fichier est compressé. Veuillez d'abord le décompresser.
+  sqlite_database: Le fichier est une base de données SQLite. Veuillez en exporter le SQL (sqlite3 FICHIER .dump) et importer ce fichier.
   summary: "Importé depuis %{file} (%{dialect}) : %{tables} tables → %{entities} entités, %{relationships} associations, %{attributes} attributs ; %{skipped} instructions ignorées"
   no_key: "%{table} : pas de clé primaire, l'entité n'a pas d'attribut clé"
   placeholder: "%{table} : référencée mais absente du dump (entité de substitution)"
@@ -1241,7 +1242,7 @@ sql:
   export_no_key: "%{table} → %{target} : %{target} n'a pas de clé primaire, donc pas de clé étrangère"
   export_check: "%{table} : CHECK (%{check}) ne peut pas être écrit dans ce dialecte"
   export_generated: "%{table}.%{column} : générée dans l'autre dialecte, colonne simple ici"
-  export_auto_increment: "%{table}.%{column} : MySQL ne numérote qu'une colonne en tête de clé ou unique, donc pas d'AUTO_INCREMENT"
+  export_auto_increment: "%{table}.%{column} : ne se numérote pas elle-même : MySQL exige pour cela une colonne en tête de clé ou unique, SQLite une colonne qui est la clé à elle seule"
   export_default: "%{table}.%{column} : %{default} n'a pas d'équivalent dans ce dialecte et est laissé de côté"
 finder:
   elements: Rechercher un élément ou un diagramme…

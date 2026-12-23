@@ -11,14 +11,28 @@ pub enum Dialect {
     MySql,
     MariaDb,
     Postgres,
+    Sqlite,
 }
 
 impl Dialect {
-    pub const ALL: [Self; 3] = [Self::MySql, Self::MariaDb, Self::Postgres];
+    pub const ALL: [Self; 4] = [Self::MySql, Self::MariaDb, Self::Postgres, Self::Sqlite];
 
     /// MySQL syntax: backticks, `#` comments, backslash escapes, `/*!…*/`, `DELIMITER`.
     pub const fn is_mysql(self) -> bool {
         matches!(self, Self::MySql | Self::MariaDb)
+    }
+
+    /// Whether what is written for `other` reads the same here: the types, conditions and
+    /// defaults of MySQL and MariaDB do.
+    pub fn same_family(self, other: Self) -> bool {
+        self == other || self.is_mysql() && other.is_mysql()
+    }
+
+    /// Whether unquoted names keep the case they are written with, and columns are found
+    /// without regard to it (MySQL, SQLite). PostgreSQL folds unquoted names to lower case
+    /// and tells `"Id"` from `id`.
+    pub const fn ignores_case(self) -> bool {
+        !matches!(self, Self::Postgres)
     }
 
     pub const fn name(self) -> &'static str {
@@ -26,6 +40,7 @@ impl Dialect {
             Self::MySql => "MySQL",
             Self::MariaDb => "MariaDB",
             Self::Postgres => "PostgreSQL",
+            Self::Sqlite => "SQLite",
         }
     }
 }
@@ -43,8 +58,8 @@ const HEADER: usize = 2048;
 const GUESS: usize = 20_000;
 
 /// The dialect after the header of `mysqldump`, `mariadb-dump` or `pg_dump`; without one a
-/// guess from the code (not the comments): backticks or `ENGINE=` mean MySQL, else
-/// PostgreSQL.
+/// guess from the code (not the comments): `ENGINE=` or `AUTO_INCREMENT` mean MySQL, what
+/// only SQLite writes ([`sqlite_line`]) SQLite, other backticks MySQL, else PostgreSQL.
 pub fn detect(bytes: &[u8]) -> Dialect {
     let head = &bytes[..bytes.len().min(HEADER)];
     let contains = |haystack: &[u8], needle: &[u8]| find(haystack, needle).is_some();
@@ -58,12 +73,39 @@ pub fn detect(bytes: &[u8]) -> Dialect {
         return Dialect::Postgres;
     }
     let code = &bytes[..bytes.len().min(GUESS)];
-    let mysql = code
-        .split(|&b| b == b'\n')
-        .map(<[u8]>::trim_ascii)
-        .filter(|l| !l.starts_with(b"--") && !l.starts_with(b"#"))
-        .any(|l| l.contains(&b'`') || contains(&l.to_ascii_uppercase(), b"ENGINE="));
-    if mysql { Dialect::MySql } else { Dialect::Postgres }
+    let (mut mysql, mut sqlite, mut backtick) = (false, false, false);
+    for line in code.split(|&b| b == b'\n').map(<[u8]>::trim_ascii) {
+        if line.starts_with(b"--") || line.starts_with(b"#") {
+            continue;
+        }
+        let upper = line.to_ascii_uppercase();
+        mysql |= contains(&upper, b"ENGINE=") || contains(&upper, b"AUTO_INCREMENT");
+        sqlite |= sqlite_line(&upper);
+        backtick |= line.contains(&b'`');
+    }
+    if mysql || backtick && !sqlite {
+        Dialect::MySql
+    } else if sqlite {
+        Dialect::Sqlite
+    } else {
+        Dialect::Postgres
+    }
+}
+
+/// Whether a line (in upper case) is one only SQLite reads: a `PRAGMA` (its `.dump` starts
+/// with one), `AUTOINCREMENT`, one of its own tables (`sqlite_sequence`), the table options
+/// `WITHOUT ROWID` and `STRICT`, or a table named in brackets.
+fn sqlite_line(upper: &[u8]) -> bool {
+    let contains = |needle: &[u8]| find(upper, needle).is_some();
+    let strict = upper.strip_prefix(b")").is_some_and(|rest| {
+        rest.trim_ascii().strip_suffix(b";").unwrap_or(rest).trim_ascii() == b"STRICT"
+    });
+    upper.starts_with(b"PRAGMA ")
+        || contains(b"AUTOINCREMENT")
+        || contains(b"SQLITE_")
+        || contains(b"WITHOUT ROWID")
+        || contains(b"CREATE TABLE [")
+        || strict
 }
 
 /// The name of the database from the header line `-- Host: … Database: flug` of
@@ -96,6 +138,24 @@ mod tests {
         assert_eq!(detect(b"CREATE TABLE a (id int) engine=InnoDB;"), Dialect::MySql);
         // A backtick in a comment does not make it MySQL.
         assert_eq!(detect(b"-- the schema `fracht`\nCREATE TABLE a (id int);"), Dialect::Postgres);
+    }
+
+    #[test]
+    fn sqlite_is_known_by_what_only_it_writes() {
+        for sql in [
+            "PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;\nCREATE TABLE a (id int);",
+            "CREATE TABLE `a` (`id` INTEGER PRIMARY KEY AUTOINCREMENT);",
+            "CREATE TABLE a (id int);\nCREATE TABLE sqlite_sequence(name,seq);",
+            "CREATE TABLE a (\n  id text PRIMARY KEY\n) WITHOUT ROWID;",
+            "CREATE TABLE a (\n  id text PRIMARY KEY\n) strict;",
+            "create table [a] ([id] integer);",
+        ] {
+            assert_eq!(detect(sql.as_bytes()), Dialect::Sqlite, "{sql}");
+        }
+        let mysql = b"CREATE TABLE a (id int AUTO_INCREMENT PRIMARY KEY);";
+        assert_eq!(detect(mysql), Dialect::MySql);
+        let comment = b"-- not for sqlite_sequence\nCREATE TABLE a (id integer PRIMARY KEY);";
+        assert_eq!(detect(comment), Dialect::Postgres);
     }
 
     #[test]

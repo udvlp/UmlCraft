@@ -1,11 +1,11 @@
-//! Imports SQL dumps and writes their ER diagrams as SQL for MySQL and for PostgreSQL, to load
-//! into real servers (the CI job "SQL on real servers" does so).
+//! Imports SQL dumps and writes their ER diagrams as SQL for MySQL, PostgreSQL and SQLite, to
+//! load into the real ones (the CI job "SQL on real servers" does so).
 //!
 //! ```text
 //! cargo run -p umlcraft-erm-sql --example sql-export -- --out DIR DUMP…
 //! ```
 //!
-//! Each dump becomes `DIR/<folder>-<name>-MySql.sql` and `DIR/<folder>-<name>-Postgres.sql`.
+//! Each dump becomes `DIR/<folder>-<name>-MySql.sql`, `…-Postgres.sql` and `…-Sqlite.sql`.
 //! It fails if a dump or the SQL written for it does not read without a problem.
 
 use std::path::PathBuf;
@@ -42,7 +42,7 @@ fn main() {
         let diagram = diagram.expect("imported");
         let folder = path.parent().and_then(|p| p.file_name()).map(|p| p.to_string_lossy());
         let stem = path.file_stem().map(|s| s.to_string_lossy()).unwrap_or_default();
-        for dialect in [Dialect::MySql, Dialect::Postgres] {
+        for dialect in [Dialect::MySql, Dialect::Postgres, Dialect::Sqlite] {
             let sql = ddl(doc.model(), diagram, dialect).expect("an ER diagram");
             let name = format!("{}-{stem}-{dialect:?}.sql", folder.as_deref().unwrap_or("dump"));
             std::fs::write(out.join(&name), &sql.sql).expect("written");

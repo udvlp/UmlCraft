@@ -103,7 +103,8 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
   French `tant que ?`, `pour i <- 1 à n`, `renvoyer x`; or Structorizer's English ones), as
   chosen in the settings; by default as the user interface.
 - **SQL dumps as ER diagrams** (File › Import SQL dump as ER diagram …): dumps of MySQL,
-  MariaDB and PostgreSQL (`mysqldump`, `mariadb-dump`, `pg_dump` in plain format) become laid
+  MariaDB, PostgreSQL and SQLite (`mysqldump`, `mariadb-dump`, `pg_dump` in plain format,
+  `sqlite3 FILE .dump` or `.schema`) become laid
   out ER diagrams in the open project, each in a package named after the database: tables
   become entities, junction tables relationships, foreign keys relationships with their
   cardinalities, with all attributes, keys only or none, in Chen, IE or IDEF1X notation;
@@ -112,11 +113,11 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
   `serial`), virtual generated columns and the `ON DELETE`/`ON UPDATE` of foreign keys. Tables without a primary key and statements that
   could not be read are listed.
 - **ER diagrams as SQL** (File › Export › ER diagram as SQL …): `CREATE TABLE` statements
-  for MySQL/MariaDB or PostgreSQL with primary keys, types, defaults, `CHECK`s, comments,
+  for MySQL/MariaDB, PostgreSQL or SQLite with primary keys, types, defaults, `CHECK`s, comments,
   indexes and foreign keys with their actions, counted and generated columns, domains and
   enumerated types; many-to-many relationships become
   tables of their own, subtypes take the key of their supertype. A diagram imported from a
-  dump gives the same model when its SQL is imported again, also in the other dialect, whose
+  dump gives the same model when its SQL is imported again, also in another dialect, whose
   types it translates.
 
 ## Importing source code
@@ -456,7 +457,7 @@ one.
 | `crates/umlcraft-nsd` | Structorizer's `.nsd` structograms: model, reading and writing, layout, drawing, SVG, editing |
 | `crates/umlcraft-nsd-code` | Methods of source files as structograms (Java, C#, Python, C++; tree-sitter) |
 | `tools/nsd-metrics` | The Java tool that writes the text metrics `umlcraft-nsd` lays structograms out with |
-| `crates/umlcraft-erm-sql` | ER diagrams from SQL dumps of MySQL, MariaDB and PostgreSQL, and SQL from them |
+| `crates/umlcraft-erm-sql` | ER diagrams from SQL dumps of MySQL, MariaDB, PostgreSQL and SQLite, and SQL from them |
 | `crates/umlcraft-mcp` | MCP server: tools on a project, the protocol, the bridge to the running app |
 | `crates/umlcraft-cli` | `umlcraft-cli`: the MCP server for AI clients and its setup, image export |
 | `crates/umlcraft-screenshot` | The app window as an image, for the MCP server's `screenshot` (Windows) |

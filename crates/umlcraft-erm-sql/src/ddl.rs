@@ -1,5 +1,5 @@
 //! SQL from an ER diagram: the tables of the entities it shows as `CREATE TABLE` statements
-//! for MySQL/MariaDB or PostgreSQL, the way back of the import in [`crate::map`].
+//! for MySQL/MariaDB, PostgreSQL or SQLite, the way back of the import in [`crate::map`].
 //!
 //! - An entity is a table (its physical name, else its name; `schema.table` in PostgreSQL),
 //!   its attributes are the columns (the parts of a composite attribute instead of it;
@@ -16,13 +16,17 @@
 //! - A subtype without foreign key columns takes the supertype's key as its own.
 //! - Foreign keys come last, as `ALTER TABLE … ADD CONSTRAINT`, so that the order of the
 //!   tables does not matter; indexes before them. They take their relationship's `ON DELETE`
-//!   and `ON UPDATE`.
-//! - Counted columns are `AUTO_INCREMENT` in MySQL (where they lead the key or are unique)
-//!   and identity columns in PostgreSQL.
+//!   and `ON UPDATE`. SQLite adds no constraint to a table, so there they are part of it (it
+//!   does not mind a table that comes later).
+//! - Counted columns are `AUTO_INCREMENT` in MySQL (where they lead the key or are unique),
+//!   identity columns in PostgreSQL and `INTEGER PRIMARY KEY AUTOINCREMENT` in SQLite (where
+//!   they are the whole key).
 //! - Domains the columns use come first in PostgreSQL (`CREATE DOMAIN`, `CREATE TYPE … AS
 //!   ENUM`); MySQL has none, so there a column gets the domain's type (`enum(…)` for an
 //!   enumeration), its condition, default and `NOT NULL`. MySQL's `enum(…)` becomes a type of
-//!   its own in PostgreSQL, named after table and column.
+//!   its own in PostgreSQL, named after table and column. SQLite gets the domain's type as
+//!   MySQL does, and a `CHECK` for the values of an enumeration.
+//! - SQLite keeps no comments; they are written as SQL comments next to what they describe.
 //!
 //! Types and conditions written for the other dialect are translated ([`crate::translate`]);
 //! attributes without a type get `varchar(255)`. A generated column's expression does not go
@@ -37,9 +41,9 @@ use umlcraft_model::{
 };
 
 use crate::dialect::Dialect;
-use crate::keywords::{MYSQL_RESERVED, POSTGRES_RESERVED};
+use crate::keywords::{MYSQL_RESERVED, POSTGRES_RESERVED, SQLITE_RESERVED};
 use crate::parse::is_sequence;
-use crate::translate::{self, TypeParts, segments};
+use crate::translate::{self, Name, TypeParts, segments};
 
 /// The type of attributes that have none.
 const DEFAULT_TYPE: &str = "varchar(255)";
@@ -71,7 +75,8 @@ pub enum LeftOut {
     Check { table: String, check: String },
     /// A generated column written for the other dialect: a plain column.
     Generated { table: String, column: String },
-    /// A counted column MySQL cannot count, as it does not lead the key or a unique index.
+    /// A counted column the dialect cannot count: in MySQL one that does not lead the key or
+    /// a unique index, in SQLite one that is not the whole key.
     AutoIncrement { table: String, column: String },
     /// A default, or MySQL's `ON UPDATE`, the dialect has nothing like: the column goes
     /// without it.
@@ -101,8 +106,12 @@ struct Column {
     /// The generated column's value is computed when read.
     virtual_column: bool,
     auto_increment: bool,
+    /// The type is SQLite's own `INTEGER`: as the whole key, such a column counts itself.
+    sqlite_integer: bool,
     unique: bool,
     check: String,
+    /// The values of an enumeration where the dialect has none (SQLite): a `CHECK` lists them.
+    values: Vec<String>,
     comment: String,
 }
 
@@ -309,13 +318,18 @@ impl Builder<'_> {
                 table.key.push(name.clone());
             }
             let mut column = Column {
-                datatype: datatype_of(p),
+                datatype: if p.datatype.trim().is_empty() && self.untyped() {
+                    String::new()
+                } else {
+                    datatype_of(p)
+                },
                 not_null: p.not_null || p.key.is_some(),
                 default: p.default_value.clone(),
                 // The import keeps the expression of a generated column as its default.
                 generated: p.derived && !p.default_value.is_empty(),
                 virtual_column: p.virtual_column,
                 auto_increment: p.auto_increment,
+                sqlite_integer: p.datatype.trim().eq_ignore_ascii_case("integer"),
                 unique: p.unique,
                 check: p.check.clone(),
                 comment: element.data().documentation.clone(),
@@ -336,7 +350,12 @@ impl Builder<'_> {
     /// Whether the diagram's types and conditions may be another dialect's: it was imported
     /// from one, or drawn.
     fn foreign(&self) -> bool {
-        self.from.is_none_or(|f| f.is_mysql() != self.dialect.is_mysql())
+        self.from.is_none_or(|f| !f.same_family(self.dialect))
+    }
+
+    /// Whether a column may go without a type, as it came from SQLite and goes there.
+    fn untyped(&self) -> bool {
+        self.dialect == Dialect::Sqlite && !self.foreign()
     }
 
     /// The type of `column` for the dialect: a domain's (in PostgreSQL by its name, in MySQL
@@ -355,13 +374,17 @@ impl Builder<'_> {
                 return;
             }
             if !array.is_empty() {
-                // MySQL has no arrays: JSON holds them, as other arrays.
-                column.datatype = "json".to_owned();
+                // MySQL has no arrays: JSON holds them, as other arrays, and in SQLite text.
+                let holds = if d == Dialect::Sqlite { "text" } else { "json" };
+                column.datatype = holds.to_owned();
                 return;
             }
             let domain = self.domains[k].props.clone();
             column.datatype = if domain.values.is_empty() {
                 self.domain_type(&domain)
+            } else if d == Dialect::Sqlite {
+                column.values = domain.values.clone();
+                "text".to_owned()
             } else {
                 let values: Vec<String> = domain.values.iter().map(|v| string(v, d)).collect();
                 format!("enum({})", values.join(","))
@@ -378,6 +401,12 @@ impl Builder<'_> {
                     format!("({}) AND ({check})", column.check)
                 };
             }
+            return;
+        }
+        if d == Dialect::Sqlite
+            && let Some(values) = translate::enum_values(&column.datatype)
+        {
+            (column.datatype, column.values) = ("text".to_owned(), values);
             return;
         }
         if d == Dialect::Postgres
@@ -417,8 +446,9 @@ impl Builder<'_> {
         translate::datatype(&datatype_of(&base), self.from, self.dialect)
     }
 
-    /// A condition for the dialect; `None` (and noted) if it cannot be written there.
-    fn condition(&mut self, table: &str, check: &str) -> Option<String> {
+    /// A condition for the dialect, with the names of `columns` as it quotes them; `None` (and
+    /// noted) if it cannot be written there.
+    fn condition(&mut self, table: &str, columns: &[String], check: &str) -> Option<String> {
         if !self.foreign() {
             return Some(check.to_owned());
         }
@@ -427,12 +457,15 @@ impl Builder<'_> {
             let (table, check) = (table.to_owned(), check.to_owned());
             self.left_out.push(LeftOut::Check { table, check });
         }
-        out
+        match self.from {
+            Some(from) => out.map(|c| with_names(&c, columns, from, self.dialect)),
+            None => out,
+        }
     }
 
     /// Types the server would refuse where they stand: a PostgreSQL identity column of
     /// another type than an integer (MySQL's `bigint unsigned`, `numeric(20)` there) becomes
-    /// `bigint`; in MySQL a `text` or `blob` column in a key, unique constraint, unique index
+    /// `bigint`, a counted key in SQLite `integer`; in MySQL a `text` or `blob` column in a key, unique constraint, unique index
     /// or reference becomes `varchar(255)` or `varbinary(255)`, as MySQL keys them only by a
     /// prefix. Written for the other dialect, a foreign key column takes the type of the
     /// column it references, as both servers want them alike.
@@ -441,6 +474,9 @@ impl Builder<'_> {
         for t in &mut self.tables {
             for c in &mut t.columns {
                 let counted = c.auto_increment || is_sequence(&c.default);
+                if d == Dialect::Sqlite && counted && t.key == [c.name.as_str()] {
+                    c.datatype = "integer".to_owned();
+                }
                 let integer = matches!(
                     base_type(&c.datatype).as_str(),
                     "smallint" | "integer" | "int" | "bigint" | "int2" | "int4" | "int8"
@@ -548,7 +584,7 @@ impl Builder<'_> {
         }
         if let Value::Str(s) = &v {
             let lower = s.to_ascii_lowercase();
-            if s.starts_with("0000-00-00") && d != Dialect::MariaDb
+            if s.starts_with("0000-00-00") && matches!(d, Dialect::MySql | Dialect::Postgres)
                 || d.is_mysql() && matches!(lower.as_str(), "infinity" | "-infinity")
             {
                 return None;
@@ -565,13 +601,32 @@ impl Builder<'_> {
                 _ => {}
             }
         }
+        // SQLite has no bit strings (`b'101'` is 5), PostgreSQL writes bytes as `'\\xff'`.
+        if let Value::Bits(bits) = &v {
+            let digits = bits[1..].trim_matches('\'');
+            let binary = bits.starts_with(['b', 'B']);
+            if d == Dialect::Sqlite && binary {
+                return i64::from_str_radix(digits, 2).ok().map(|n| n.to_string());
+            }
+            if d == Dialect::Postgres && self.from == Some(Dialect::Sqlite) && !binary {
+                return Some(format!("'\\x{digits}'"));
+            }
+        }
         let literal = matches!(v, Value::Str(_) | Value::Num(_) | Value::Bits(_));
         let sql = match v {
             Value::Str(s) => string(&s, d),
             Value::Num(s) | Value::Bits(s) | Value::Word(s) | Value::Expr(s) => s,
         };
-        if !d.is_mysql() {
+        if d == Dialect::Postgres {
             return Some(sql);
+        }
+        let in_parentheses =
+            sql.starts_with('(') && translate::matching(&sql, 0) == Some(sql.len() - 1);
+        if d == Dialect::Sqlite {
+            // An expression stands in parentheses.
+            let word = !sql.contains(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            let bare = literal || word || in_parentheses;
+            return Some(if bare { sql } else { format!("({sql})") });
         }
         const NO_LITERAL: [&str; 8] = [
             "json",
@@ -593,7 +648,7 @@ impl Builder<'_> {
             matches!(lower.as_str(), "null" | "true" | "false")
                 || matches!(call, "current_timestamp" | "now" | "localtime" | "localtimestamp")
                     && matches!(base.as_str(), "timestamp" | "datetime")
-                || sql.starts_with('(') && translate::matching(&sql, 0) == Some(sql.len() - 1)
+                || in_parentheses
         };
         Some(if bare { sql } else { format!("({sql})") })
     }
@@ -846,6 +901,10 @@ impl Builder<'_> {
         // PostgreSQL ends a comment at `\r` as well as at `\n`.
         let header = diagram.replace(char::is_control, " ");
         let _ = writeln!(sql, "-- UmlCraft: the ER diagram \"{header}\" for {}", self.dialect);
+        if self.dialect == Dialect::Sqlite {
+            // Off by default; it also tells whose SQL this is.
+            sql.push_str("PRAGMA foreign_keys = ON;\n");
+        }
         self.write_types(&mut sql, &domains);
         self.write_tables(&mut sql);
         self.write_indexes_and_keys(&mut sql);
@@ -861,24 +920,34 @@ impl Builder<'_> {
     /// defaults as it writes them. Gives the domains the columns use.
     fn prepare(&mut self) -> Vec<Domain> {
         let d = self.dialect;
+        self.count_sqlite_keys();
         // The conditions as the dialect writes them.
         for t in 0..self.tables.len() {
             let name = self.tables[t].name.clone();
-            let checks = std::mem::take(&mut self.tables[t].checks);
+            let columns: Vec<String> =
+                self.tables[t].columns.iter().map(|c| c.name.clone()).collect();
+            let mut checks = std::mem::take(&mut self.tables[t].checks);
+            checks.retain(|c| !self.says_boolean(t, c));
             self.tables[t].checks =
-                checks.iter().filter_map(|c| self.condition(&name, c)).collect();
+                checks.iter().filter_map(|c| self.condition(&name, &columns, c)).collect();
             for c in 0..self.tables[t].columns.len() {
                 let table = &mut self.tables[t];
                 let column = &mut table.columns[c];
-                let leads = table.key.first() == Some(&column.name) || column.unique;
-                if d.is_mysql() && column.auto_increment && !leads {
+                let counts = match d {
+                    Dialect::MySql | Dialect::MariaDb => {
+                        table.key.first() == Some(&column.name) || column.unique
+                    }
+                    Dialect::Postgres => true,
+                    Dialect::Sqlite => table.key == [column.name.as_str()],
+                };
+                if column.auto_increment && !counts {
                     column.auto_increment = false;
                     let (table, column) = (name.clone(), column.name.clone());
                     self.left_out.push(LeftOut::AutoIncrement { table, column });
                 }
                 let check = std::mem::take(&mut self.tables[t].columns[c].check);
-                if !check.is_empty() {
-                    let check = self.condition(&name, &check).unwrap_or_default();
+                if !check.is_empty() && !self.says_boolean(t, &check) {
+                    let check = self.condition(&name, &columns, &check).unwrap_or_default();
                     self.tables[t].columns[c].check = check;
                 }
             }
@@ -899,10 +968,45 @@ impl Builder<'_> {
         domains.retain(|x| x.used);
         for x in &mut domains {
             if !x.props.check.is_empty() {
-                x.props.check = self.condition(&x.name, &x.props.check).unwrap_or_default();
+                x.props.check = self.condition(&x.name, &[], &x.props.check).unwrap_or_default();
             }
         }
         domains
+    }
+
+    /// A key of the type `INTEGER` counts itself in SQLite, without saying so: elsewhere it
+    /// is a counted column, unless it references another table.
+    fn count_sqlite_keys(&mut self) {
+        if self.from != Some(Dialect::Sqlite) || !self.foreign() {
+            return;
+        }
+        // The types are the target's by now: SQLite's `integer` is `bigint` there.
+        for (k, t) in self.tables.iter_mut().enumerate() {
+            let [key] = &t.key[..] else { continue };
+            if self.refs.iter().any(|r| r.table == k && r.columns.contains(key)) {
+                continue;
+            }
+            if let Some(c) = t.columns.iter_mut().find(|c| &c.name == key) {
+                c.auto_increment |= c.sqlite_integer && c.default.is_empty();
+            }
+        }
+    }
+
+    /// Whether `check` only says that a column is 0 or 1 which has a type for it: SQLite has
+    /// none, so its tools write `CHECK (active IN (0, 1))` with it, and PostgreSQL compares no
+    /// `boolean` to a number.
+    fn says_boolean(&self, table: usize, check: &str) -> bool {
+        if self.dialect != Dialect::Postgres || self.from != Some(Dialect::Sqlite) {
+            return false;
+        }
+        let plain: String =
+            check.chars().filter(|c| !c.is_whitespace() && !"\"`[]".contains(*c)).collect();
+        let plain = plain.to_ascii_lowercase();
+        self.tables[table].columns.iter().any(|c| {
+            let name = c.name.to_ascii_lowercase();
+            matches!(base_type(&c.datatype).as_str(), "boolean" | "bool")
+                && plain.strip_prefix(&name).is_some_and(|r| matches!(r, "in(0,1)" | "in(1,0)"))
+        })
     }
 
     /// The schemas of the tables and `domains` other than `public`, then the domains and
@@ -962,8 +1066,16 @@ impl Builder<'_> {
         for t in &self.tables {
             let name = table_name(t, d);
             let _ = write!(sql, "\nCREATE TABLE {name} (");
+            // SQLite keeps no comments: they stand behind the line they describe.
+            let note = |text: &str| match text.replace(char::is_control, " ").trim() {
+                "" => String::new(),
+                text if d == Dialect::Sqlite => format!(" -- {text}"),
+                _ => String::new(),
+            };
+            sql.push_str(&note(&t.comment));
             let mut lines: Vec<String> = t.columns.iter().map(|c| column(c, t, d)).collect();
-            if !t.key.is_empty() {
+            // SQLite counts a column only where it is declared the key itself.
+            if !t.key.is_empty() && counted_key(t, d).is_none() {
                 let key: Vec<String> = t.key.iter().map(|k| quote(k, d)).collect();
                 lines.push(format!("PRIMARY KEY ({})", key.join(", ")));
             }
@@ -974,9 +1086,14 @@ impl Builder<'_> {
             for c in &t.checks {
                 lines.push(format!("CHECK ({c})"));
             }
+            if d == Dialect::Sqlite {
+                let refs = self.refs.iter().filter(|r| std::ptr::eq(&self.tables[r.table], t));
+                lines.extend(refs.map(|r| self.foreign_key(r)));
+            }
             for (k, line) in lines.iter().enumerate() {
                 let comma = if k + 1 < lines.len() { "," } else { "" };
-                let _ = write!(sql, "\n  {line}{comma}");
+                let note = t.columns.get(k).map(|c| note(&c.comment)).unwrap_or_default();
+                let _ = write!(sql, "\n  {line}{comma}{note}");
             }
             sql.push_str("\n)");
             if d.is_mysql() {
@@ -986,7 +1103,7 @@ impl Builder<'_> {
                 }
             }
             sql.push_str(";\n");
-            if !d.is_mysql() {
+            if d == Dialect::Postgres {
                 if !t.comment.is_empty() {
                     let _ = writeln!(sql, "COMMENT ON TABLE {name} IS {};", string(&t.comment, d));
                 }
@@ -999,22 +1116,44 @@ impl Builder<'_> {
         }
     }
 
-    /// The indexes, then the foreign keys as `ALTER TABLE … ADD CONSTRAINT`.
+    /// `FOREIGN KEY (…) REFERENCES …` with its actions.
+    fn foreign_key(&self, r: &Reference) -> String {
+        let d = self.dialect;
+        let list =
+            |names: &[String]| names.iter().map(|n| quote(n, d)).collect::<Vec<_>>().join(", ");
+        let mut out = format!(
+            "FOREIGN KEY ({}) REFERENCES {} ({})",
+            list(&r.columns),
+            table_name(&self.tables[r.target], d),
+            list(&r.target_columns),
+        );
+        if let Some(a) = r.on_delete {
+            let _ = write!(out, " ON DELETE {}", a.sql());
+        }
+        if let Some(a) = r.on_update {
+            let _ = write!(out, " ON UPDATE {}", a.sql());
+        }
+        out
+    }
+
+    /// The indexes, then the foreign keys as `ALTER TABLE … ADD CONSTRAINT` (in SQLite they
+    /// are in the tables).
     fn write_indexes_and_keys(&self, sql: &mut String) {
         let d = self.dialect;
-        // Names of indexes and constraints, by schema: PostgreSQL keeps indexes in one
-        // namespace with the tables, so a name from MySQL (where an index's name is the
+        // Names of indexes and constraints, by schema: PostgreSQL and SQLite keep indexes in
+        // one namespace with the tables, so a name from MySQL (where an index's name is the
         // table's own) must not be a table's.
         let mut names: HashSet<(String, String)> = HashSet::new();
+        // SQLite's names have no case.
+        let same = |n: &str| if d == Dialect::Sqlite { n.to_lowercase() } else { n.to_owned() };
         if !d.is_mysql() {
-            names.extend(self.tables.iter().map(|t| (schema_of(t), t.name.clone())));
+            names.extend(self.tables.iter().map(|t| (schema_of(t), same(&t.name))));
         }
         let mut name_of = |t: &Table, base: String| {
             let schema = schema_of(t);
-            let name = numbered(&cut(&base, NAME_LIMIT), |n| {
-                names.contains(&(schema.clone(), n.to_owned()))
-            });
-            names.insert((schema, name.clone()));
+            let name =
+                numbered(&cut(&base, NAME_LIMIT), |n| names.contains(&(schema.clone(), same(n))));
+            names.insert((schema, same(&name)));
             name
         };
         // MySQL indexes no JSON column.
@@ -1056,29 +1195,21 @@ impl Builder<'_> {
                 columns.join(", ")
             );
         }
+        if d == Dialect::Sqlite {
+            return;
+        }
         if !self.refs.is_empty() {
             sql.push('\n');
         }
         for r in &self.refs {
-            let (t, target) = (&self.tables[r.table], &self.tables[r.target]);
-            let key: Vec<String> = r.target_columns.iter().map(|k| quote(k, d)).collect();
-            let columns: Vec<String> = r.columns.iter().map(|c| quote(c, d)).collect();
+            let t = &self.tables[r.table];
             let name = name_of(t, format!("fk_{}_{}", snake(&t.name), snake(&r.columns.join("_"))));
-            let mut actions = String::new();
-            if let Some(a) = r.on_delete {
-                let _ = write!(actions, " ON DELETE {}", a.sql());
-            }
-            if let Some(a) = r.on_update {
-                let _ = write!(actions, " ON UPDATE {}", a.sql());
-            }
             let _ = writeln!(
                 sql,
-                "ALTER TABLE {} ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {} ({}){actions};",
+                "ALTER TABLE {} ADD CONSTRAINT {} {};",
                 table_name(t, d),
                 quote(&name, d),
-                columns.join(", "),
-                table_name(target, d),
-                key.join(", "),
+                self.foreign_key(r),
             );
         }
     }
@@ -1136,8 +1267,21 @@ fn referencing_type(datatype: &str) -> String {
     integer.to_owned()
 }
 
+/// The column SQLite counts, which it does only for one declared the whole key.
+fn counted_key(t: &Table, d: Dialect) -> Option<&Column> {
+    let [key] = &t.key[..] else { return None };
+    t.columns.iter().find(|c| {
+        let counted = c.auto_increment || is_sequence(&c.default);
+        d == Dialect::Sqlite && counted && !c.generated && &c.name == key
+    })
+}
+
 fn column(c: &Column, t: &Table, d: Dialect) -> String {
-    let mut out = format!("{} {}", quote(&c.name, d), c.datatype);
+    let mut out = quote(&c.name, d);
+    // SQLite's columns need no type.
+    if !c.datatype.is_empty() {
+        let _ = write!(out, " {}", c.datatype);
+    }
     // A counted column; a sequence of the dump's own (as models imported before kept it)
     // too: the table gets one of its own instead.
     let sequence = c.auto_increment || is_sequence(&c.default);
@@ -1152,6 +1296,10 @@ fn column(c: &Column, t: &Table, d: Dialect) -> String {
         // Its expression is written above.
     } else if sequence && d == Dialect::Postgres {
         out.push_str(" GENERATED BY DEFAULT AS IDENTITY");
+    } else if sequence && d == Dialect::Sqlite {
+        if counted_key(t, d).is_some_and(|k| k.name == c.name) {
+            out.push_str(" PRIMARY KEY AUTOINCREMENT");
+        }
     } else if sequence {
         // MySQL counts only a column that leads an index.
         if t.key.first() == Some(&c.name) || c.unique {
@@ -1166,10 +1314,32 @@ fn column(c: &Column, t: &Table, d: Dialect) -> String {
     if !c.check.is_empty() {
         let _ = write!(out, " CHECK ({})", c.check);
     }
+    if !c.values.is_empty() {
+        let values: Vec<String> = c.values.iter().map(|v| string(v, d)).collect();
+        let _ = write!(out, " CHECK ({} IN ({}))", quote(&c.name, d), values.join(", "));
+    }
     if d.is_mysql() && !c.comment.is_empty() {
         let _ = write!(out, " COMMENT {}", string(&c.comment, d));
     }
     out
+}
+
+/// A condition that comes from `from` with the names of `columns` as `d` quotes them. What
+/// SQLite holds in double quotes and is no column, it reads as a string.
+fn with_names(check: &str, columns: &[String], from: Dialect, d: Dialect) -> String {
+    let find = |name: &str| {
+        let exact = columns.iter().find(|c| *c == name);
+        exact.or_else(|| columns.iter().find(|c| c.eq_ignore_ascii_case(name)))
+    };
+    translate::names(check, from == Dialect::Sqlite, |n| match n {
+        Name::Bare { call: true, .. } => None,
+        Name::Bare { word, .. } => find(word).map(|c| quote(c, d)),
+        Name::Quoted { name, quote: q } => match find(name) {
+            Some(c) => Some(quote(c, d)),
+            None if from == Dialect::Sqlite && q == '"' => Some(string(name, d)),
+            None => None,
+        },
+    })
 }
 
 /// A condition of a domain for one column: `VALUE` is the column (outside strings).
@@ -1203,8 +1373,8 @@ fn qualified(name: &str, d: Dialect) -> String {
     }
 }
 
-/// Schema and name of `schema.name` in PostgreSQL; none in MySQL, which has no schemas here,
-/// or where either part is empty.
+/// Schema and name of `schema.name` in PostgreSQL; none in MySQL and SQLite, which have no
+/// schemas here, or where either part is empty.
 fn split_schema(name: &str, d: Dialect) -> Option<(&str, &str)> {
     let parts = name.split_once('.');
     parts.filter(|(s, n)| d == Dialect::Postgres && !s.is_empty() && !n.is_empty())
@@ -1376,7 +1546,7 @@ fn prefix_length(column: &str) -> (&str, Option<&str>) {
 }
 
 /// A column of an index: in MySQL with its prefix length, one of a `text` or `blob` column
-/// without one with 255 (MySQL indexes those only by their start); PostgreSQL indexes all of
+/// without one with 255 (MySQL indexes those only by their start); the others index all of
 /// it.
 fn index_column(t: &Table, column: &str, d: Dialect) -> String {
     let (name, length) = prefix_length(column);
@@ -1413,16 +1583,19 @@ fn string(text: &str, d: Dialect) -> String {
     format!("'{escaped}'")
 }
 
-/// A name, quoted where it has to be: with backticks in MySQL, double quotes in PostgreSQL,
-/// where it is not a plain name (in PostgreSQL also where it has capitals, which only quotes
+/// A name, quoted where it has to be: with backticks in MySQL, else double quotes, where it is not a plain name (in PostgreSQL also where it has capitals, which only quotes
 /// keep) or a reserved word of the dialect.
 fn quote(name: &str, d: Dialect) -> String {
     let mut chars = name.chars();
     let plain_char = |c: char| c.is_ascii_alphanumeric() || c == '_' || (d.is_mysql() && c == '$');
-    let reserved = if d.is_mysql() { MYSQL_RESERVED } else { POSTGRES_RESERVED };
+    let reserved = match d {
+        Dialect::MySql | Dialect::MariaDb => MYSQL_RESERVED,
+        Dialect::Postgres => POSTGRES_RESERVED,
+        Dialect::Sqlite => SQLITE_RESERVED,
+    };
     let plain = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(plain_char)
-        && (d.is_mysql() || !name.chars().any(|c| c.is_ascii_uppercase()))
+        && (d.ignores_case() || !name.chars().any(|c| c.is_ascii_uppercase()))
         && !reserved.contains(&name.to_ascii_lowercase().as_str());
     if plain {
         name.to_owned()

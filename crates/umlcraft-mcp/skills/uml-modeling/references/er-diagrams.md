@@ -21,8 +21,8 @@
    - `erSubtype`: the subtype takes its supertype's key.
 4. `update_element` sets more of a column: `not_null`, `unique`, `datatype`,
    `default_value`.
-5. `arrange_diagram`, `render_diagram`, then `export_sql` with `dialect` `mysql`, `mariadb`
-   or `postgres`. Its reply lists in `left_out` what it could not turn into SQL, such as a
+5. `arrange_diagram`, `render_diagram`, then `export_sql` with `dialect` `mysql`, `mariadb`,
+   `postgres` or `sqlite`. Its reply lists in `left_out` what it could not turn into SQL, such as a
    relationship to an entity without a primary key; fix those and export again.
 
 ## Chen

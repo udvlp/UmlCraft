@@ -3,12 +3,18 @@
 //! and `datetime` in MySQL, MySQL's `int unsigned` and `longtext` are `bigint` and `text` in
 //! PostgreSQL. A type the other dialect knows by the same name stays as it is.
 //!
+//! SQLite takes any words as a type and derives an affinity from them; it gets the usual ones
+//! (`integer`, `text`, `varchar(50)`, `datetime` …) with the affinity the values need. What
+//! it calls `integer` and `real` has 64 bits, and a type of it no server knows is the one of
+//! its affinity there.
+//!
 //! Without a source dialect (a diagram drawn by hand) only names the target does not know
 //! are translated; `timestamp` and `real`, which both know but mean something else by, stay.
 
 use std::fmt;
 
 use crate::dialect::Dialect;
+use crate::keywords::SQLITE_RESERVED;
 
 /// A type as written, in three parts: `int(10) unsigned` is `int`, `10` and `unsigned`,
 /// `numeric(8,2)[]` is `numeric`, `8,2` and `[]`; a type without parentheses is its base
@@ -94,8 +100,14 @@ impl fmt::Display for TypeParts {
 /// `datatype` (with its length, as [`crate::ddl`] writes it) for `to`, coming from `from`.
 pub fn datatype(datatype: &str, from: Option<Dialect>, to: Dialect) -> String {
     let t = datatype.trim();
-    if from.is_some_and(|f| f.is_mysql() == to.is_mysql()) {
+    if from.is_some_and(|f| f.same_family(to)) {
         return t.to_owned();
+    }
+    if to == Dialect::Sqlite {
+        return to_sqlite(t, from.is_some());
+    }
+    if from == Some(Dialect::Sqlite) {
+        return from_sqlite(t, to);
     }
     let known = from.is_some();
     let parts = TypeParts::parse(t);
@@ -197,6 +209,186 @@ pub fn datatype(datatype: &str, from: Option<Dialect>, to: Dialect) -> String {
     out.to_owned()
 }
 
+/// A type for SQLite; `known` if it comes from another dialect, not drawn.
+fn to_sqlite(t: &str, known: bool) -> String {
+    let parts = TypeParts::parse(t);
+    if parts.words().ends_with(']') {
+        return "text".to_owned();
+    }
+    let words = parts.name();
+    let words: Vec<&str> =
+        words.split(' ').filter(|w| !matches!(*w, "unsigned" | "signed" | "zerofill")).collect();
+    let base = words.join(" ");
+    let length = parts.length();
+    let arg = |base: &str| match &length {
+        Some(l) => format!("{base}({l})"),
+        None => base.to_owned(),
+    };
+    let out = match base.as_str() {
+        "tinyint" if parts.args.as_deref() == Some("1") => "boolean",
+        "boolean" | "bool" => "boolean",
+        // Only a column of the type `integer` counts itself as the key.
+        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "int2" | "int4"
+        | "int8" | "smallserial" | "serial" | "bigserial" | "serial2" | "serial4" | "serial8"
+        | "year" | "bit" => "integer",
+        "double" | "double precision" | "real" | "float" | "float4" | "float8" => "real",
+        "decimal" | "dec" | "fixed" => return arg("decimal"),
+        "numeric" => return arg("numeric"),
+        "money" => "numeric",
+        "character varying" | "varchar" => return arg("varchar"),
+        "character" | "char" | "bpchar" => return arg("char"),
+        "date" => "date",
+        "datetime" => "datetime",
+        "timestamp"
+        | "timestamptz"
+        | "timestamp without time zone"
+        | "timestamp with time zone" => "timestamp",
+        "time" | "timetz" | "time without time zone" | "time with time zone" => "time",
+        "blob" | "tinyblob" | "mediumblob" | "longblob" | "bytea" | "binary" | "varbinary" => {
+            "blob"
+        }
+        "text" | "tinytext" | "mediumtext" | "longtext" | "json" | "jsonb" | "uuid" => "text",
+        // MySQL's spatial values are binary.
+        "geometry" | "point" | "linestring" | "polygon" if known => "blob",
+        // `interval` and `point` would be integers by their affinity.
+        _ if known => "text",
+        // Drawn: any words and at most two numbers.
+        _ => {
+            let word = |w: &str| {
+                w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && !SQLITE_RESERVED.contains(&w)
+            };
+            let plain = words.iter().all(|w| word(w));
+            let sized = parts.args.is_none() || length.is_some() && parts.suffix.is_empty();
+            return match (plain, sized) {
+                (true, true) => t.to_owned(),
+                (true, false) => base,
+                _ => "text".to_owned(),
+            };
+        }
+    };
+    out.to_owned()
+}
+
+/// A type SQLite declares for `to`: its own names for them, those another dialect knows as
+/// that translates them, and any other by its affinity.
+fn from_sqlite(t: &str, to: Dialect) -> String {
+    let parts = TypeParts::parse(t);
+    let name = parts.name();
+    let mysql = to.is_mysql();
+    let own = |my: &str, pg: &str| if mysql { my.to_owned() } else { pg.to_owned() };
+    let arg = |base: &str| match parts.length() {
+        Some(l) => format!("{base}({l})"),
+        None => base.to_owned(),
+    };
+    match name.as_str() {
+        "integer" => return "bigint".to_owned(),
+        "unsigned big int" => return own("bigint unsigned", "numeric(20)"),
+        "real" | "double" | "double precision" | "float" => {
+            return own("double", "double precision");
+        }
+        "blob" => return own("longblob", "bytea"),
+        "nvarchar" | "varying character" if parts.args.is_some() => return arg("varchar"),
+        "nchar" | "native character" => return arg("char"),
+        _ => {}
+    }
+    // The names of the other servers as those mean them.
+    let source = if mysql { Dialect::Postgres } else { Dialect::MySql };
+    let out = datatype(t, Some(source), to);
+    let base = TypeParts::parse(&out).name();
+    let known = if mysql { MYSQL_TYPES } else { POSTGRES_TYPES };
+    if known.contains(&base.strip_suffix(" unsigned").unwrap_or(&base)) {
+        return out;
+    }
+    let has = |parts: &[&str]| parts.iter().any(|p| name.contains(p));
+    if has(&["int"]) {
+        "bigint".to_owned()
+    } else if has(&["char", "clob", "text", "string"]) {
+        "text".to_owned()
+    } else if has(&["blob"]) {
+        own("longblob", "bytea")
+    } else if has(&["real", "floa", "doub"]) {
+        own("double", "double precision")
+    } else {
+        own("decimal(65,30)", "numeric")
+    }
+}
+
+/// The types MySQL knows, as [`from_sqlite`] looks them up.
+const MYSQL_TYPES: &[&str] = &[
+    "tinyint",
+    "smallint",
+    "mediumint",
+    "int",
+    "bigint",
+    "decimal",
+    "dec",
+    "fixed",
+    "float",
+    "double",
+    "bit",
+    "boolean",
+    "char",
+    "varchar",
+    "binary",
+    "varbinary",
+    "tinytext",
+    "text",
+    "mediumtext",
+    "longtext",
+    "tinyblob",
+    "blob",
+    "mediumblob",
+    "longblob",
+    "date",
+    "time",
+    "datetime",
+    "timestamp",
+    "year",
+    "json",
+];
+/// The types PostgreSQL knows, as [`from_sqlite`] looks them up.
+const POSTGRES_TYPES: &[&str] = &[
+    "smallint",
+    "integer",
+    "bigint",
+    "int2",
+    "int4",
+    "int8",
+    "numeric",
+    "real",
+    "float4",
+    "float8",
+    "double precision",
+    "boolean",
+    "bool",
+    "char",
+    "character",
+    "varchar",
+    "character varying",
+    "text",
+    "bytea",
+    "date",
+    "time",
+    "timestamp",
+    "timestamptz",
+    "timetz",
+    "time without time zone",
+    "time with time zone",
+    "timestamp without time zone",
+    "timestamp with time zone",
+    "interval",
+    "json",
+    "jsonb",
+    "uuid",
+    "xml",
+    "inet",
+    "cidr",
+    "macaddr",
+    "money",
+];
+
 /// The values of MySQL's `enum('a','b')`, if `datatype` is one.
 pub fn enum_values(datatype: &str) -> Option<Vec<String>> {
     let t = datatype.trim();
@@ -252,7 +444,7 @@ pub fn default_expression(
 ) -> Option<String> {
     let mut e = expr.trim().to_owned();
     if !to.is_mysql() {
-        e = condition(&e, from, to)?;
+        e = rewritten(&e, from, to)?;
     }
     while e.starts_with('(') && matching(&e, 0) == Some(e.len() - 1) {
         e = e[1..e.len() - 1].trim().to_owned();
@@ -272,11 +464,14 @@ pub fn default_expression(
     let out = match (call, args) {
         ("null" | "true" | "false", None) => e.to_ascii_uppercase(),
         _ if now && args.is_none_or(|a| a.is_empty() || digits(a)) => {
-            // MySQL wants the column's precision, PostgreSQL takes the default's.
-            let precision = if to.is_mysql() {
-                TypeParts::parse(datatype).args.filter(|l| digits(l) && l != "0")
-            } else {
-                args.filter(|a| digits(a)).map(str::to_owned)
+            // MySQL wants the column's precision, PostgreSQL takes the default's, SQLite
+            // has none.
+            let precision = match to {
+                Dialect::MySql | Dialect::MariaDb => {
+                    TypeParts::parse(datatype).args.filter(|l| digits(l) && l != "0")
+                }
+                Dialect::Postgres => args.filter(|a| digits(a)).map(str::to_owned),
+                Dialect::Sqlite => None,
             };
             match precision {
                 Some(p) => format!("CURRENT_TIMESTAMP({p})"),
@@ -285,6 +480,20 @@ pub fn default_expression(
         }
         ("current_date" | "curdate", None | Some("")) => "CURRENT_DATE".to_owned(),
         ("current_time" | "curtime", None | Some("")) => "CURRENT_TIME".to_owned(),
+        // SQLite's functions for the same.
+        ("datetime" | "date" | "time", Some("'now'" | "'now','localtime'"))
+            if to != Dialect::Sqlite =>
+        {
+            match call {
+                "date" => "CURRENT_DATE",
+                "time" => "CURRENT_TIME",
+                _ => "CURRENT_TIMESTAMP",
+            }
+            .to_owned()
+        }
+        ("uuid" | "gen_random_uuid" | "uuid_generate_v4", Some("")) if to == Dialect::Sqlite => {
+            return None;
+        }
         ("uuid" | "gen_random_uuid" | "uuid_generate_v4", Some("")) => {
             if to.is_mysql() { "uuid()" } else { "gen_random_uuid()" }.to_owned()
         }
@@ -296,21 +505,209 @@ pub fn default_expression(
 }
 
 /// A condition (`CHECK`) of `from` (`None`: drawn) for `to`, or `None` if it holds what `to`
-/// cannot read. A backslash in a string is a character in PostgreSQL and starts an escape in
-/// MySQL, so strings that come from the other dialect are written anew.
+/// cannot read. A backslash in a string is a character in PostgreSQL and SQLite and starts an
+/// escape in MySQL, so strings that come from the other dialect are written anew.
+///
+/// SQLite refuses a table whose condition calls a function it does not have, so one from
+/// another dialect may call only those it has. Names stay as they are: [`names`].
 pub fn condition(text: &str, from: Option<Dialect>, to: Dialect) -> Option<String> {
-    let from_postgres = from.is_some_and(|f| !f.is_mysql());
+    let s = rewritten(text, from, to)?;
+    let Some(from) = from else { return Some(s) };
+    let foreign = match (from, to) {
+        (_, Dialect::Sqlite) => has_word(&s, |w, call| {
+            if call {
+                !SQLITE_CALLS.contains(&w)
+            } else {
+                matches!(w, "regexp" | "rlike" | "xor" | "div" | "similar" | "ilike" | "charset")
+            }
+        }),
+        (Dialect::Sqlite, _) => {
+            let words = has_word(&s, |w, call| {
+                matches!(w, "glob" | "match")
+                    || !to.is_mysql() && w == "regexp"
+                    || call && SQLITE_ONLY.contains(&w)
+                    || call && !to.is_mysql() && matches!(w, "ifnull" | "instr" | "json_valid")
+            });
+            // `||` joins strings in SQLite and is `OR` in MySQL.
+            let joins =
+                to.is_mysql() && segments(&s).any(|(string, p)| !string && p.contains("||"));
+            words || joins
+        }
+        _ => false,
+    };
+    if foreign {
+        return None;
+    }
+    // The length in characters: MySQL's `length` counts bytes, SQLite has only that name.
+    Some(match (from, to) {
+        (_, Dialect::Sqlite) => outside_strings(&s, |p| {
+            replace_word(&replace_word(p, "char_length", "length"), "character_length", "length")
+        }),
+        (Dialect::Sqlite, Dialect::MySql | Dialect::MariaDb) => {
+            outside_strings(&s, |p| replace_word(p, "length", "char_length"))
+        }
+        _ => s,
+    })
+}
+
+/// What may stand before a parenthesis in a condition for SQLite: its functions (not those
+/// that change from call to call, which it refuses in a condition) and its keywords.
+const SQLITE_CALLS: &[&str] = &[
+    "abs",
+    "ceil",
+    "ceiling",
+    "char",
+    "char_length",
+    "character_length",
+    "coalesce",
+    "floor",
+    "hex",
+    "ifnull",
+    "iif",
+    "instr",
+    "json_extract",
+    "json_type",
+    "json_valid",
+    "length",
+    "lower",
+    "ltrim",
+    "max",
+    "min",
+    "mod",
+    "nullif",
+    "octet_length",
+    "replace",
+    "round",
+    "rtrim",
+    "sign",
+    "substr",
+    "substring",
+    "trim",
+    "upper",
+    "and",
+    "between",
+    "case",
+    "cast",
+    "else",
+    "in",
+    "is",
+    "like",
+    "not",
+    "or",
+    "then",
+    "when",
+    "decimal",
+    "numeric",
+    "varchar",
+];
+
+/// Functions only SQLite has, or that mean something else elsewhere.
+const SQLITE_ONLY: &[&str] = &[
+    "date",
+    "datetime",
+    "hex",
+    "iif",
+    "json_array_length",
+    "json_type",
+    "julianday",
+    "likely",
+    "printf",
+    "strftime",
+    "time",
+    "typeof",
+    "unicode",
+    "unixepoch",
+    "unlikely",
+];
+
+/// Whether `is` holds for a word of `text` outside strings and quoted names: the word in
+/// lower case, and whether a parenthesis follows it.
+fn has_word(text: &str, is: impl Fn(&str, bool) -> bool) -> bool {
+    let mut found = false;
+    names(text, true, |name| {
+        if let Name::Bare { word, call } = name {
+            found |= is(&word.to_ascii_lowercase(), call);
+        }
+        None
+    });
+    found
+}
+
+/// `text` with the word `from` (in any case) as `to`.
+fn replace_word(text: &str, from: &str, to: &str) -> String {
+    names(text, true, |name| match name {
+        Name::Bare { word, .. } if word.eq_ignore_ascii_case(from) => Some(to.to_owned()),
+        _ => None,
+    })
+}
+
+/// A name in a condition, as [`names`] finds it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Name<'a> {
+    /// A word without quotes, also a keyword or a function (`call`: a parenthesis follows).
+    Bare { word: &'a str, call: bool },
+    /// What the quotes hold: `"x"`, `` `x` `` or, with `brackets`, `[x]`.
+    Quoted { name: &'a str, quote: char },
+}
+
+/// `text` with each name outside its strings as `f` writes it (`None` leaves it).
+pub(crate) fn names(
+    text: &str,
+    brackets: bool,
+    mut f: impl FnMut(Name) -> Option<String>,
+) -> String {
+    let word_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let close = match c {
+            '\'' | '"' | '`' => Some(c),
+            '[' if brackets => Some(']'),
+            _ => None,
+        };
+        let end = if let Some(close) = close {
+            // A doubled quote is one inside: the parts it makes are read one by one, which
+            // comes to the same.
+            rest[1..].find(close).map_or(rest.len(), |p| p + 2)
+        } else if word_char(c) {
+            rest.find(|c| !word_char(c)).unwrap_or(rest.len())
+        } else {
+            c.len_utf8()
+        };
+        let (part, after) = rest.split_at(end);
+        let name = match close {
+            Some(_) if c == '\'' || part.len() < 2 => None,
+            Some(_) => Some(Name::Quoted { name: &part[1..part.len() - 1], quote: c }),
+            None if word_char(c) && !c.is_ascii_digit() => {
+                Some(Name::Bare { word: part, call: after.trim_start().starts_with('(') })
+            }
+            None => None,
+        };
+        match name.and_then(&mut f) {
+            Some(new) => out.push_str(&new),
+            None => out.push_str(part),
+        }
+        rest = after;
+    }
+    out
+}
+
+/// [`condition`] without a look at the functions it calls, for defaults as well.
+fn rewritten(text: &str, from: Option<Dialect>, to: Dialect) -> Option<String> {
     let from_mysql = from.is_some_and(Dialect::is_mysql);
-    if to.is_mysql() {
+    // What PostgreSQL writes, or may have been drawn, for one that cannot read it.
+    if to.is_mysql() || to == Dialect::Sqlite && !from_mysql {
         let s = outside_strings(&any_array(text), |s| {
             let s = without_casts(s);
             let s = s.replace("!~~*", "NOT LIKE").replace("~~*", "LIKE");
             s.replace("!~~", "NOT LIKE").replace("~~", "LIKE")
         });
-        if foreign_to_mysql(&s) {
+        if only_postgres(&s) {
             return None;
         }
-        Some(if from_postgres { backslashes_doubled(&s) } else { s })
+        // A string from a dialect without backslash escapes.
+        let plain = to.is_mysql() && from.is_some_and(|f| !f.is_mysql());
+        Some(if plain { backslashes_doubled(&s) } else { s })
     } else {
         // MySQL quotes names with backticks and marks strings with their character set.
         let mut s = String::new();
@@ -409,9 +806,9 @@ fn outside_strings(text: &str, f: impl Fn(&str) -> String) -> String {
     segments(text).map(|(string, part)| if string { part.to_owned() } else { f(part) }).collect()
 }
 
-/// Whether a condition holds what MySQL cannot read, outside its strings: a cast (`::`), an
+/// Whether a condition holds what only PostgreSQL reads, outside its strings: a cast (`::`), an
 /// array, a regular expression (`~`), a `$$` string or an `E'…'` string.
-fn foreign_to_mysql(text: &str) -> bool {
+fn only_postgres(text: &str) -> bool {
     let mut before = "";
     for (string, part) in segments(text) {
         if string {
@@ -550,6 +947,57 @@ mod tests {
     }
 
     #[test]
+    fn types_for_sqlite_keep_their_affinity() {
+        let my = |d: &str| datatype(d, MY, Dialect::Sqlite);
+        assert_eq!(my("int(10) unsigned"), "integer");
+        assert_eq!(my("bigint"), "integer");
+        assert_eq!(my("tinyint(1)"), "boolean");
+        assert_eq!(my("varchar(40)"), "varchar(40)");
+        assert_eq!(my("decimal(8,2) unsigned"), "decimal(8,2)");
+        assert_eq!(my("datetime(6)"), "datetime");
+        assert_eq!(my("double"), "real");
+        assert_eq!(my("longtext"), "text");
+        assert_eq!(my("point"), "blob");
+        let pg = |d: &str| datatype(d, PG, Dialect::Sqlite);
+        assert_eq!(pg("timestamp(3) without time zone"), "timestamp");
+        assert_eq!(pg("character varying(5)"), "varchar(5)");
+        assert_eq!(pg("numeric(8,2)[]"), "text");
+        // `INT` inside would make it an integer.
+        assert_eq!(pg("interval"), "text");
+        assert_eq!(pg("jsonb"), "text");
+        // Drawn: any words, but not what its syntax has no place for.
+        let drawn = |d: &str| datatype(d, None, Dialect::Sqlite);
+        assert_eq!(drawn("Money(9,2)"), "numeric");
+        assert_eq!(drawn("colour name"), "colour name");
+        assert_eq!(drawn("vector(3) fast"), "vector");
+        assert_eq!(drawn("table"), "text");
+        assert_eq!(drawn("list<int>"), "text");
+    }
+
+    #[test]
+    fn types_of_sqlite_elsewhere() {
+        const LITE: Option<Dialect> = Some(Dialect::Sqlite);
+        let my = |d: &str| datatype(d, LITE, Dialect::MySql);
+        assert_eq!(my("INTEGER"), "bigint");
+        assert_eq!(my("INT"), "INT");
+        assert_eq!(my("REAL"), "double");
+        assert_eq!(my("VARCHAR"), "varchar(255)");
+        assert_eq!(my("NVARCHAR(20)"), "varchar(20)");
+        assert_eq!(my("unsigned int"), "bigint");
+        assert_eq!(my("STRING"), "text");
+        assert_eq!(my("whatever"), "decimal(65,30)");
+        let pg = |d: &str| datatype(d, LITE, Dialect::Postgres);
+        assert_eq!(pg("INTEGER"), "bigint");
+        assert_eq!(pg("DATETIME"), "timestamp");
+        assert_eq!(pg("BLOB"), "bytea");
+        assert_eq!(pg("FLOAT"), "double precision");
+        assert_eq!(pg("TINYINT(1)"), "boolean");
+        assert_eq!(pg("LONG VARCHAR"), "text");
+        assert_eq!(pg("uuid"), "uuid");
+        assert_eq!(datatype("anything goes", LITE, Dialect::Sqlite), "anything goes");
+    }
+
+    #[test]
     fn types_come_apart_and_together_again() {
         let p = TypeParts::parse("timestamp( 3 ) without time zone[]");
         assert_eq!((p.base.as_str(), p.args.as_deref()), ("timestamp", Some("3")));
@@ -562,6 +1010,32 @@ mod tests {
         let joined = |t: &str, l: &str| TypeParts::of_attribute(t, l).to_string();
         assert_eq!(joined("numeric[]", "8,2"), "numeric(8,2)[]");
         assert_eq!(joined("int unsigned zerofill", "10"), "int(10) unsigned zerofill");
+    }
+
+    #[test]
+    fn conditions_of_and_for_sqlite() {
+        let lite = Some(Dialect::Sqlite);
+        let to = |c: &str, from| condition(c, from, Dialect::Sqlite);
+        assert_eq!(to("char_length(`a`) > 1", MY).as_deref(), Some("length(a) > 1"));
+        assert_eq!(to(r"`p` <> 'it\'s \\'", MY).as_deref(), Some(r"p <> 'it''s \'"));
+        assert_eq!(to("(a)::text ~~ 'x%'::text", PG).as_deref(), Some("(a) LIKE 'x%'"));
+        assert_eq!(to("a ~ '^x'", PG), None);
+        assert_eq!(to("jsonb_typeof(a) = 'x'", PG), None);
+        assert_eq!(to("`a` regexp '^x'", MY), None);
+        // In a string, or as a name in quotes, it is no function.
+        assert_eq!(to("a <> 'now() xor'", PG).as_deref(), Some("a <> 'now() xor'"));
+        let my = |c: &str| condition(c, lite, Dialect::MySql);
+        assert_eq!(
+            my(r"length([a]) > 1 AND b <> '\'").as_deref(),
+            Some(r"char_length([a]) > 1 AND b <> '\\'")
+        );
+        assert_eq!(my("a || b <> ''"), None);
+        assert_eq!(my("a GLOB 'x*'"), None);
+        assert_eq!(
+            condition("a || b <> ''", lite, Dialect::Postgres).as_deref(),
+            Some("a || b <> ''")
+        );
+        assert_eq!(condition("typeof(a) = 'text'", lite, Dialect::Postgres), None);
     }
 
     #[test]
