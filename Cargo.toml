@@ -43,7 +43,7 @@ anyhow = "1"
 async-channel = "2"
 pretty_assertions = "1"
 # Reads Structorizer's .nsd files; they are written by hand to match Structorizer byte for byte.
-quick-xml = "0.42"
+quick-xml = "0.43"
 rust-i18n = "4"
 sys-locale = "0.3"
 # Structograms record the local date they are saved on (GPUI pulls chrono in anyway).
