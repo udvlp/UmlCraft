@@ -22,7 +22,7 @@ use umlcraft_model::{
 
 use crate::scene::{
     EdgeLabel, EdgeShape, EndMarker, FONT_SIZE, Figure, HeadIcon, LabelAlign, LineStyle, NodeShape,
-    Row, RowRole, TextMeasure, line_height,
+    Row, RowRole, Scene, TextMeasure, line_height,
 };
 use crate::sequence_geometry::{Geometry, Lane as GeoLane, Msg};
 
@@ -34,6 +34,13 @@ pub const HEAD_WIDTH: f32 = 110.0;
 pub const BAR: f32 = 10.0;
 /// Radius of the dot at the open end of a found or lost message.
 pub const GATE_DOT: f32 = 4.0;
+/// The longest lines [`lifelines_only`] draws: two and a half meters in print, far beyond any
+/// sheet of paper, so that a slip does not make an image nothing can open.
+pub const MAX_LINE: f32 = 7200.0;
+/// The line [`lifelines_only`] leaves a lifeline whose head stands below the end of the others.
+const SHORTEST_LINE: f32 = 20.0;
+/// The least room [`lifelines_only`] leaves between lines given a length and the frame's bottom.
+const FRAME_GAP: f32 = 10.0;
 /// How far a message to self loops out to the right of its bar.
 const SELF_WIDTH: f32 = 40.0;
 /// How far a message to self comes back below where it leaves.
@@ -256,6 +263,46 @@ fn break_lines(text: &str, room: f32, measure: &dyn TextMeasure) -> Vec<String> 
         }
     }
     lines
+}
+
+/// Leaves of a sequence diagram's scene only the lifelines, their heads and dashed lines, and
+/// the diagram's frame, where they are: a template to draw the messages into by hand. With
+/// `length` the lines get longer or shorter: all end at the same height, that far below where
+/// the topmost one starts. The frame's bottom edge follows them, as far below the lowest line
+/// as before.
+pub fn lifelines_only(scene: &mut Scene, length: Option<f32>) {
+    scene.nodes.retain(|n| matches!(n.figure, Figure::Lifeline { .. } | Figure::Frame { .. }));
+    scene.edges.clear();
+    if let Some(layout) = &mut scene.sequence {
+        layout.destructions.clear();
+        layout.gates.clear();
+        layout.slots.clear();
+    }
+    let Some(length) = length else { return };
+    let starts = scene.nodes.iter().filter_map(|n| match n.figure {
+        Figure::Lifeline { line: (top, _), .. } => Some(top),
+        _ => None,
+    });
+    let Some(first) = starts.reduce(f32::min) else { return };
+    let lowest = |nodes: &[NodeShape]| {
+        let ends = nodes.iter().filter_map(|n| match n.figure {
+            Figure::Lifeline { line: (_, bottom), .. } => Some(bottom),
+            _ => None,
+        });
+        ends.fold(f32::MIN, f32::max)
+    };
+    let before = lowest(&scene.nodes);
+    for node in &mut scene.nodes {
+        if let Figure::Lifeline { line: (top, bottom), .. } = &mut node.figure {
+            *bottom = (first + length).max(*top + SHORTEST_LINE.min(length));
+            node.rect.height = *bottom - node.rect.y;
+        }
+    }
+    let after = lowest(&scene.nodes);
+    for node in scene.nodes.iter_mut().filter(|n| matches!(n.figure, Figure::Frame { .. })) {
+        let gap = (node.rect.bottom() - before).max(FRAME_GAP);
+        node.rect.height = after + gap - node.rect.y;
+    }
 }
 
 /// `name(p: Type, q: Type) : Result`, an operation called by a message without arguments.
@@ -1454,6 +1501,72 @@ mod tests {
         let number = |id: u128| numbers[&Id::from_u128(id)].clone();
         assert_eq!(number(102), "1.1");
         assert!(!number(103).contains('-') && !number(104).contains('-'), "{numbers:?}");
+    }
+
+    /// Every kind of thing a sequence diagram shows goes but the lifelines and the frame, which
+    /// stay where they are, a lifeline created later too; the lines end where asked.
+    #[test]
+    fn a_template_keeps_only_the_lifelines_and_the_frame() {
+        use crate::scene::{ApproxMeasure, Preview, build};
+        let (doc, ids) = umlcraft_model::sample::order_system();
+        let d = ids.sequence_diagram;
+        let scene = || build(doc.model(), d, &Preview::default(), &ApproxMeasure);
+        let lines = |scene: &Scene| -> Vec<(Id, Rect, (f32, f32))> {
+            let of = |n: &NodeShape| match n.figure {
+                Figure::Lifeline { head, line, .. } => Some((n.id, head, line)),
+                _ => None,
+            };
+            scene.nodes.iter().filter_map(of).collect()
+        };
+        let frames = |scene: &Scene| -> Vec<Rect> {
+            let frame = |n: &&NodeShape| matches!(n.figure, Figure::Frame { .. });
+            scene.nodes.iter().filter(frame).map(|n| n.rect).collect()
+        };
+        let full = scene();
+        let before = lines(&full);
+        let frame = frames(&full);
+        assert_eq!(frame.len(), 1);
+        assert!(before.len() > 1 && full.nodes.len() > before.len() && !full.edges.is_empty());
+
+        let mut plain = scene();
+        lifelines_only(&mut plain, None);
+        assert_eq!(lines(&plain), before);
+        assert_eq!(frames(&plain), frame);
+        assert_eq!(plain.nodes.len(), before.len() + 1);
+        assert!(plain.edges.is_empty());
+
+        // One lifeline's head further down, as a create message puts it.
+        let mut long = scene();
+        let late = before[1].0;
+        for n in long.nodes.iter_mut().filter(|n| n.id == late) {
+            if let Figure::Lifeline { head, line, .. } = &mut n.figure {
+                (head.y, line.0, n.rect.y) = (head.y + 100.0, line.0 + 100.0, n.rect.y + 100.0);
+            }
+        }
+        let heads: Vec<Rect> = lines(&long).iter().map(|l| l.1).collect();
+        let first = before.iter().map(|l| l.2.0).fold(f32::MAX, f32::min);
+        lifelines_only(&mut long, Some(700.0));
+        assert_eq!(lines(&long).iter().map(|l| l.1).collect::<Vec<_>>(), heads);
+        assert!(lines(&long).iter().all(|l| l.2.1 == first + 700.0));
+        let lifelines = long.nodes.iter().filter(|n| matches!(n.figure, Figure::Lifeline { .. }));
+        assert!(lifelines.map(|n| n.rect.bottom()).all(|b| b == first + 700.0));
+        // The frame's bottom edge stays as far below the lines, the other edges where they are.
+        let gap = frame[0].bottom() - before.iter().map(|l| l.2.1).fold(f32::MIN, f32::max);
+        assert!(gap > FRAME_GAP, "{gap}");
+        let framed = |scene: &Scene, end: f32| {
+            let r = frames(scene)[0];
+            assert_eq!((r.x, r.y, r.width), (frame[0].x, frame[0].y, frame[0].width));
+            assert!((r.bottom() - end - gap).abs() < 0.01, "{r:?}, lines to {end}");
+        };
+        framed(&long, first + 700.0);
+        // Lines that end above the late head leave it a short one.
+        lifelines_only(&mut long, Some(50.0));
+        for (id, _, (top, bottom)) in lines(&long) {
+            let end = if id == late { top + SHORTEST_LINE } else { first + 50.0 };
+            assert_eq!(bottom, end);
+        }
+        // Around the late one too.
+        framed(&long, lines(&long).iter().map(|l| l.2.1).fold(f32::MIN, f32::max));
     }
 
     /// Measures as [`crate::scene::ApproxMeasure`] and counts the characters measured.

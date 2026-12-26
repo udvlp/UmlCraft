@@ -23,13 +23,18 @@ pub(super) fn move_node(host: &mut dyn Host, args: &Value) -> Outcome {
                 )
             )
     });
-    let y = opt_num(args, "y").ok_or("`y` is missing")?;
+    let given = opt_num(args, "y");
     let bounds = presentation.bounds();
+    // A box keeps its place where none is given; a message has nothing but its height.
+    let y = given.or(bounds.map(|b| b.y)).ok_or("`y` is missing")?;
+    if !["x", "y", "width", "height"].iter().any(|key| args.get(key).is_some()) {
+        return Err("give at least one of `x`, `y`, `width` and `height`".into());
+    }
     // A lifeline's `height` is how far down it runs, from the top of its head, as when its end
     // is dragged in the app; the head keeps its height.
     let lifeline =
         matches!(presentation.shape, Shape::Lifeline { .. }) && is_sequence(model, diagram);
-    let slot = item.and_then(|_| slot_at(host, diagram, y));
+    let slot = item.and(given).and_then(|y| slot_at(host, diagram, y));
     if let (Some(item), Some(slot), None) = (item, slot, bounds) {
         change(host, "move_node", |tx| palette::move_to_slot(tx, item, slot))?;
         return Ok(Reply::json(json!({ "presentation": node, "y": y })));

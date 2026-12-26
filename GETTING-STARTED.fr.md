@@ -139,6 +139,8 @@ Vous n'avez pas à placer chaque rectangle ni à couder chaque ligne à la main.
 
 - **Fichier › Exporter › Diagramme en SVG** ou **Diagramme en PNG** enregistre le diagramme
   ouvert sous forme d'image.
+- **Fichier › Exporter › Diagramme de séquence en modèle vierge** n'enregistre que les lignes
+  de vie, pour une fiche d'exercices où les messages sont dessinés à la main.
 - **Édition › Copier comme image** (Ctrl+Maj+C) copie le diagramme dans le presse-papiers :
   Word et PowerPoint le collent comme image vectorielle, les autres programmes comme image
   ordinaire.

@@ -117,8 +117,9 @@ arguments on unchanged.
   Ctrl+Z. After a mistake, undo rather than repairing by hand.
 - `delete_element` removes an element from the model with what it owns and its relationships;
   `remove_from_diagram` only takes it off one diagram.
-- `save_file`, `open_file`, `export_image` (SVG, PNG, and `.nsd` for structograms) and
-  `export_sql` work in the folders `get_document` lists. Do not save or replace the user's
-  files unless asked; saving or exporting replaces another file only with `overwrite`.
+- `save_file`, `open_file`, `export_image` (SVG, PNG, and `.nsd` for structograms;
+  `lifelines_only` for a sequence diagram as a blank template) and `export_sql` work in the
+  folders `get_document` lists. Do not save or replace the user's files unless asked; saving or
+  exporting replaces another file only with `overwrite`.
 - `screenshot` shows the app's whole window while it runs; `render_diagram` draws one diagram
   with or without the app and is the better check of your own work.

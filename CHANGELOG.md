@@ -3,6 +3,16 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Sequence diagram as blank template** (File › Export): only the lifelines, their heads and
+  dashed lines, and the frame, where they are in the diagram, as SVG, PNG or PDF, for worksheets
+  and exams on which learners draw the messages themselves. The length of the lines can be set,
+  and the frame's bottom edge follows. The MCP tool `export_image` takes `lifelines_only` and
+  `lifeline_height` for it.
+- **MCP**: `move_node` keeps the top edge of a node when `y` is left out, as it does with `x`,
+  so that a lifeline can be given a new `height` alone.
+
 ## 0.31.0 – 2026-12-23
 
 - **French**: the texts new in 0.30.0 (model check, quick search, Mermaid and StarUML import,

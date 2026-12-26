@@ -4,8 +4,9 @@ use super::*;
 
 pub(super) fn export_image(host: &mut dyn Host, access: &Access, args: &Value) -> Outcome {
     let path = access.check_write(Path::new(str_arg(args, "path")?), None)?;
+    let template = template_arg(args)?;
     if extension(&path) == "pdf" {
-        let bytes = pdf(host, args)?;
+        let bytes = pdf(host, args, template)?;
         write_export(&path, &bytes, args)?;
         return Ok(Reply::json(json!({ "written": path })));
     }
@@ -13,6 +14,7 @@ pub(super) fn export_image(host: &mut dyn Host, access: &Access, args: &Value) -
         return Err("`diagrams` and `page` are for a .pdf file".into());
     }
     let bytes = match (shown(host, args)?, extension(&path).as_str()) {
+        (Shown::Structogram(_), _) if template.is_some() => return Err(NO_LIFELINES.into()),
         (Shown::Structogram(d), "nsd") => {
             let origin = format!("UmlCraft {}", env!("CARGO_PKG_VERSION"));
             let made = umlcraft_nsd::Provenance { author: "", date: "", origin: &origin };
@@ -28,7 +30,7 @@ pub(super) fn export_image(host: &mut dyn Host, access: &Access, args: &Value) -
             }
         }
         (Shown::Diagram(diagram), extension) => {
-            let svg = diagram_svg(host, diagram);
+            let svg = drawing(host, diagram, template)?;
             match extension {
                 "svg" => svg.into_bytes(),
                 "png" => png(&svg, 2.0)?,
@@ -40,9 +42,41 @@ pub(super) fn export_image(host: &mut dyn Host, access: &Access, args: &Value) -
     Ok(Reply::json(json!({ "written": path })))
 }
 
+const NO_LIFELINES: &str = "`lifelines_only` is for sequence diagrams, not structograms";
+
+/// The lifelines and the frame alone, with lines of the length given if one is: what
+/// `lifelines_only` and `lifeline_height` ask for.
+#[derive(Clone, Copy)]
+struct Template {
+    length: Option<f32>,
+}
+
+fn template_arg(args: &Value) -> Result<Option<Template>, String> {
+    let length = opt_num(args, "lifeline_height");
+    if !bool_arg(args, "lifelines_only")?.unwrap_or(false) {
+        return match length {
+            Some(_) => Err("`lifeline_height` goes with `\"lifelines_only\": true`".into()),
+            None => Ok(None),
+        };
+    }
+    if length.is_some_and(|l| !(l > 0.0 && l <= sequence::MAX_LINE)) {
+        let most = sequence::MAX_LINE;
+        return Err(format!("`lifeline_height` is more than 0 and at most {most}"));
+    }
+    Ok(Some(Template { length }))
+}
+
+/// A diagram as SVG, whole or as the template asked for.
+fn drawing(host: &mut dyn Host, diagram: Id, template: Option<Template>) -> Result<String, String> {
+    match template {
+        Some(Template { length }) => lifelines_svg(host, diagram, length),
+        None => Ok(diagram_svg(host, diagram)),
+    }
+}
+
 /// A PDF of the diagrams and structograms `args` names in `diagrams`, else of `diagram` or the
 /// one shown: a page each, as large as the drawing or a sheet of the paper `page` names.
-fn pdf(host: &mut dyn Host, args: &Value) -> Result<Vec<u8>, String> {
+fn pdf(host: &mut dyn Host, args: &Value, template: Option<Template>) -> Result<Vec<u8>, String> {
     let wanted = match args.get("diagrams") {
         None => vec![args.get("diagram").cloned().unwrap_or(Value::Null)],
         Some(Value::Array(list)) if !list.is_empty() && args.get("diagram").is_none() => {
@@ -68,8 +102,9 @@ fn pdf(host: &mut dyn Host, args: &Value) -> Result<Vec<u8>, String> {
             .map(|e| e.name().to_owned())
             .unwrap_or_default();
         let (svg, name) = match shown(host, &one)? {
+            Shown::Structogram(_) if template.is_some() => return Err(NO_LIFELINES.into()),
             Shown::Structogram(d) => (structogram_svg(d), d.text().join(" ")),
-            Shown::Diagram(diagram) => (diagram_svg(host, diagram), name),
+            Shown::Diagram(diagram) => (drawing(host, diagram, template)?, name),
         };
         svgs.push(svg);
         if !name.trim().is_empty() {

@@ -452,6 +452,25 @@ pub(super) fn diagram_svg(host: &mut dyn Host, diagram: Id) -> String {
     svg::render_scaled(&scene, measure, svg::FINE_UNITS)
 }
 
+/// The lifelines of a sequence diagram and its frame alone as SVG, the lines `length` long if
+/// given.
+pub(super) fn lifelines_svg(
+    host: &mut dyn Host,
+    diagram: Id,
+    length: Option<f32>,
+) -> Result<String, String> {
+    if !is_sequence(host.document().model(), diagram) {
+        return Err(format!("`lifelines_only` is for sequence diagrams, which {diagram} is not"));
+    }
+    let (doc, measure) = host.parts();
+    let mut scene = scene::build(doc.model(), diagram, &Preview::default(), measure);
+    sequence::lifelines_only(&mut scene, length);
+    if !scene.nodes.iter().any(|n| matches!(n.figure, scene::Figure::Lifeline { .. })) {
+        return Err(format!("the diagram {diagram} shows no lifelines"));
+    }
+    Ok(svg::render_scaled(&scene, measure, svg::FINE_UNITS))
+}
+
 /// A structogram as SVG, as the app shows and exports it.
 pub(super) fn structogram_svg(d: &umlcraft_nsd::Diagram) -> String {
     let m = umlcraft_nsd::Metrics::for_platform();

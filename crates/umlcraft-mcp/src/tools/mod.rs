@@ -17,7 +17,8 @@ use umlcraft_model::{
 use umlcraft_notation::palette::{self, EdgeTool, NodeTool, Tool};
 use umlcraft_notation::scene::{self, Display, Preview, TextMeasure};
 use umlcraft_notation::{
-    activity, autoroute, composite, edit, er, layout, member, sequence_edit, state_edit, svg, tidy,
+    activity, autoroute, composite, edit, er, layout, member, sequence, sequence_edit, state_edit,
+    svg, tidy,
 };
 
 use crate::base64;

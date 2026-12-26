@@ -82,6 +82,10 @@ theme draws a dark counterpart of each, of the same hue and as far from the defa
   real text; PNG is rasterized at twice the canvas size. Edit › Clipboard › Copy as image
   (Ctrl+Shift+C) puts both on the clipboard: Word and PowerPoint paste the SVG as a vector
   image, other programs the PNG.
+- **Blank template** (File › Export › Sequence diagram as blank template): only the lifelines
+  of the open sequence diagram and its frame, as SVG, PNG or PDF, to complete by hand on a
+  worksheet or in an exam. The heads stay where they are in the diagram; the length of the lines
+  can be set, and the frame's bottom edge follows.
 - **PDF** (File › Export › Diagram as PDF … / All diagrams as PDF …): the open diagram, or
   every diagram and structogram of the project one per page in the order of the model tree,
   with real text (fonts embedded as subsets) and vector lines. Pages are A4, Letter in the US
@@ -288,7 +292,8 @@ condition and extension points, gives lifelines a class or actor as their type (
 lifeline is a stick figure), joins two associations with a constraint such as `{xor}`, puts
 messages into fragments with their operands, turns Mermaid code into diagrams, writes and
 rewrites structograms, arranges diagrams, renders them as images to look at, and exports PNG,
-SVG and PDF (several diagrams in one file, a page each). Several changes can make one undo step. The server speaks MCP 2026-07-28 as well as
+SVG and PDF (several diagrams in one file, a page each; a sequence diagram also as a blank
+template of its lifelines). Several changes can make one undo step. The server speaks MCP 2026-07-28 as well as
 the earlier versions, and brings a skill, `uml-modeling`, which clients that know skills over
 MCP (Claude Code) load when a task needs it: which diagram suits which question and how to
 build each kind with the tools. While the app runs, it can also take a

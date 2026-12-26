@@ -1163,6 +1163,16 @@ fn a_lifeline_given_a_height_ends_there() {
     assert_eq!(head(&host), before, "the head keeps its size");
     assert_eq!(short, top + 200.0);
     assert_eq!(moved["height"].as_f64(), Some(200.0));
+    // Without `y` the top edge stays, as `x` does.
+    let moved = run(&mut host, "move_node", json!({ "diagram": d, "node": a, "height": 300 }));
+    assert_eq!(head(&host), before, "the head stays where it is");
+    assert_eq!(bounds(&mut host, &a), (top, top + 300.0));
+    assert_eq!(moved["y"].as_f64(), Some(top));
+    // A message needs its height, and a call that gives nothing to change is a mistake.
+    let args = json!({ "diagram": d, "node": r[4]["element"], "x": 10 });
+    let text = refusal(&mut host, "move_node", args);
+    assert!(text.contains("`y` is missing"), "{text}");
+    refusal(&mut host, "move_node", json!({ "diagram": d, "node": a }));
     // Not above its last message: it stops just below what it reaches.
     let moved =
         run(&mut host, "move_node", json!({ "diagram": d, "node": a, "y": top, "height": 20 }));
@@ -1170,6 +1180,86 @@ fn a_lifeline_given_a_height_ends_there() {
     assert!((170.0..260.0).contains(&reach), "{reach}");
     assert_eq!(moved["height"].as_f64(), Some(reach - top));
     host.document().model().check().unwrap();
+}
+
+/// `export_image` with `lifelines_only` writes the heads and dashed lines of a sequence diagram
+/// and its frame alone, the lines as long as `lifeline_height` says, and leaves the diagram as
+/// it is.
+#[test]
+fn a_sequence_diagram_goes_out_as_a_blank_template() {
+    let dir = std::env::temp_dir().join(format!("umlcraft-mcp-template-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let access = Access { write: vec![dir.clone()], ..Access::default() };
+    let mut host = Headless::new();
+    let r = build(
+        &mut host,
+        json!([
+            { "tool": "create_diagram", "arguments": { "kind": "sequence", "name": "Bestellung" } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram",
+                "tool": "lifeline", "name": "kunde", "x": 40 } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram",
+                "tool": "lifeline", "name": "shop", "x": 240 } },
+            { "tool": "connect", "arguments": { "diagram": "$0.diagram", "tool": "message",
+                "source": "$1.element", "target": "$2.element", "name": "bestelle", "y": 150 } },
+            { "tool": "wrap_in_fragment", "arguments": { "diagram": "$0.diagram",
+                "operator": "opt", "items": ["$3.element"], "guard": "lieferbar" } },
+            { "tool": "create_element", "arguments": { "diagram": "$0.diagram", "tool": "comment",
+                "name": "Hinweis", "x": 420, "y": 100 } },
+            { "tool": "create_diagram", "arguments": { "kind": "class", "name": "K" } },
+            { "tool": "create_diagram", "arguments": { "kind": "sequence", "name": "Leer" } },
+        ]),
+    );
+    let d = r[0]["diagram"].clone();
+    let before = run(&mut host, "get_diagram", json!({ "diagram": d }));
+    let mut svg = |name: &str, more: Value| {
+        let mut args = json!({ "diagram": d, "path": dir.join(name) });
+        args.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let reply = call(&mut host, &access, "export_image", &args);
+        assert!(!reply.is_error, "{reply:?}");
+        std::fs::read_to_string(dir.join(name)).unwrap()
+    };
+    let height = |svg: &str| -> f32 {
+        let rest = svg.split_once(" height=\"").unwrap().1;
+        rest.split_once('"').unwrap().0.parse().unwrap()
+    };
+    let full = svg("full.svg", json!({ "lifelines_only": false }));
+    let plain = svg("plain.svg", json!({ "lifelines_only": true }));
+    for text in ["bestelle", "opt", "lieferbar", "Hinweis"] {
+        assert!(full.contains(text), "{text}: {full}");
+        assert!(!plain.contains(text), "{text}: {plain}");
+    }
+    // The frame stays, with the diagram's name.
+    for text in ["kunde", "shop", ">sd<", "Bestellung"] {
+        assert!(plain.contains(text), "{text}: {plain}");
+    }
+    // The frame's bottom edge follows the lines, shorter or longer.
+    let short = svg("short.svg", json!({ "lifelines_only": true, "lifeline_height": 100 }));
+    let long = svg("long.svg", json!({ "lifelines_only": true, "lifeline_height": 400 }));
+    assert!(height(&short) < height(&plain), "{short}");
+    // 300 units more are 400 pixels.
+    assert!((height(&long) - height(&short) - 400.0).abs() <= 1.0);
+    for name in ["a.png", "a.pdf"] {
+        let args = json!({ "diagram": d, "path": dir.join(name), "lifelines_only": true });
+        let reply = call(&mut host, &access, "export_image", &args);
+        assert!(!reply.is_error, "{reply:?}");
+    }
+    assert_eq!(run(&mut host, "get_diagram", json!({ "diagram": d })), before);
+
+    // What does not fit together is refused, and nothing is written.
+    let path = dir.join("no.svg");
+    for args in [
+        json!({ "diagram": d, "path": path, "lifeline_height": 300 }),
+        json!({ "diagram": d, "path": path, "lifelines_only": true, "lifeline_height": 0 }),
+        json!({ "diagram": d, "path": path, "lifelines_only": true, "lifeline_height": 1e9 }),
+        json!({ "diagram": r[6]["diagram"], "path": path, "lifelines_only": true }),
+        // A sequence diagram with nothing but its frame.
+        json!({ "diagram": r[7]["diagram"], "path": path, "lifelines_only": true }),
+    ] {
+        let reply = call(&mut host, &access, "export_image", &args);
+        assert!(reply.is_error, "{args}: {reply:?}");
+    }
+    assert!(!path.exists());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

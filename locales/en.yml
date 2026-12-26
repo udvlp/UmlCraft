@@ -1254,6 +1254,16 @@ sql:
   export_generated: "%{table}.%{column}: generated in the other dialect, a plain column here"
   export_auto_increment: "%{table}.%{column}: does not count itself: MySQL wants a column for that which leads the key or is unique, SQLite one that is the whole key"
   export_default: "%{table}.%{column}: %{default} has no counterpart in this dialect and is left out"
+lifelines:
+  title: Export sequence diagram as blank template
+  hint: Only the lifelines, their heads and dashed lines, and the frame are exported, where they are. Messages, activation bars, fragments and notes are left out. The diagram itself does not change.
+  length: Length of the lines in cm
+  length_hint: Left empty, the lines are as long as in the diagram. Otherwise all end at the same height; the frame's bottom edge follows.
+  length_invalid: "Please enter a number above 0 and up to %{most}."
+  as_in_diagram: as in the diagram
+  format: Format
+  button: Export …
+  file_name: "%{name} template"
 finder:
   elements: Find an element or diagram …
   commands: Find a command …
@@ -1334,6 +1344,8 @@ file_page:
   export_pdf_note: The diagram shown for printing, on one page
   export_all_pdf: All diagrams as PDF
   export_all_pdf_note: Every diagram and structogram of the project on a page of its own
+  export_lifelines: Sequence diagram as blank template
+  export_lifelines_note: Only the lifelines, to complete on worksheets and in exams
   export_astah: Astah project (.asta)
   export_astah_note: The project as a file for Astah
   export_sql: ER diagram as SQL

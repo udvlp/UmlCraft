@@ -129,6 +129,8 @@ You do not have to place every box and bend every line by hand.
 
 - **File › Export › Diagram as SVG** or **Diagram as PNG** writes the open diagram as an
   image.
+- **File › Export › Sequence diagram as blank template** writes only the lifelines, for a
+  worksheet on which the messages are drawn by hand.
 - **Edit › Copy as image** (Ctrl+Shift+C) copies the diagram to the clipboard: Word and
   PowerPoint paste it as a vector image, other programs as a picture.
 

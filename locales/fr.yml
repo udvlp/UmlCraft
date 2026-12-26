@@ -1254,6 +1254,16 @@ sql:
   export_generated: "%{table}.%{column} : générée dans l'autre dialecte, colonne simple ici"
   export_auto_increment: "%{table}.%{column} : ne se numérote pas elle-même : MySQL exige pour cela une colonne en tête de clé ou unique, SQLite une colonne qui est la clé à elle seule"
   export_default: "%{table}.%{column} : %{default} n'a pas d'équivalent dans ce dialecte et est laissé de côté"
+lifelines:
+  title: Exporter le diagramme de séquence en modèle vierge
+  hint: Seuls les lignes de vie, avec leurs têtes et leurs lignes pointillées, et le cadre sont exportés, à leur place. Les messages, les barres d'activation, les fragments et les notes sont laissés de côté. Le diagramme lui-même ne change pas.
+  length: Longueur des lignes en cm
+  length_hint: Si le champ est vide, les lignes gardent leur longueur du diagramme. Sinon, toutes se terminent à la même hauteur ; le bord inférieur du cadre s'adapte.
+  length_invalid: "Veuillez saisir un nombre supérieur à 0 et d'au plus %{most}."
+  as_in_diagram: comme dans le diagramme
+  format: Format
+  button: Exporter…
+  file_name: "%{name} modèle"
 finder:
   elements: Rechercher un élément ou un diagramme…
   commands: Rechercher une commande…
@@ -1332,6 +1342,8 @@ file_page:
   export_pdf_note: Le diagramme affiché, à imprimer, sur une page
   export_all_pdf: Tous les diagrammes en PDF
   export_all_pdf_note: Chaque diagramme et chaque structogramme du projet sur sa propre page
+  export_lifelines: Diagramme de séquence en modèle vierge
+  export_lifelines_note: Seulement les lignes de vie, à compléter sur des fiches d'exercices et dans des contrôles
   export_astah: Projet Astah (.asta)
   export_astah_note: Le projet sous forme de fichier pour Astah
   export_sql: Diagramme entité-association en SQL

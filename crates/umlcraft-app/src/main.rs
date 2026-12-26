@@ -11,6 +11,7 @@ mod fuzz;
 mod icons;
 mod images;
 mod labels;
+mod lifelines_dialog;
 mod live;
 #[cfg(test)]
 mod locales_test;
@@ -64,6 +65,8 @@ actions!(
         ExportPng,
         ExportPdf,
         ExportAllPdf,
+        // The lifelines of the open sequence diagram alone, to complete by hand.
+        ExportLifelines,
         QuickOpen,
         CommandPalette,
         // Opens the model check's results below the canvas.

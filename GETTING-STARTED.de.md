@@ -138,6 +138,8 @@ Du musst nicht jeden Kasten selbst platzieren und jede Linie selbst knicken.
 
 - **Datei › Exportieren › Diagramm als SVG** oder **Diagramm als PNG** schreibt das offene
   Diagramm als Bild.
+- **Datei › Exportieren › Sequenzdiagramm als leere Vorlage** schreibt nur die Lebenslinien,
+  für ein Arbeitsblatt, auf dem die Nachrichten von Hand ergänzt werden.
 - **Bearbeiten › Als Bild kopieren** (Strg+Umschalt+C) kopiert das Diagramm in die
   Zwischenablage: Word und PowerPoint fügen es als Vektorgrafik ein, andere Programme als
   Bild.

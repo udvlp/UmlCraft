@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use rust_i18n::t;
 use umlcraft_model::{DiagramKind, ElementKind};
+use umlcraft_notation::palette::{NodeTool, Tool};
 use umlcraft_reverse::SourceLanguage;
 
 use super::MainView;
@@ -251,6 +252,8 @@ impl MainView {
                     matches!(e.kind(), ElementKind::Diagram(p) if p.diagram == DiagramKind::EntityRelationship)
                 });
                 let structogram = self.active_structogram(cx).is_some();
+                let lifelines =
+                    ws.active_diagram.is_some_and(|d| super::shows_lifelines(ws.doc.model(), d));
                 vec![
                     command("export-svg", fluent("image"), "export_svg", shown, ExportSvg),
                     command("export-png", fluent("image"), "export_png", shown, ExportPng),
@@ -261,6 +264,13 @@ impl MainView {
                         "export_all_pdf",
                         true,
                         ExportAllPdf,
+                    ),
+                    command(
+                        "export-lifelines",
+                        icons::tool_icon(Tool::Node(NodeTool::Lifeline)),
+                        "export_lifelines",
+                        lifelines,
+                        ExportLifelines,
                     ),
                     command(
                         "export-astah",

@@ -984,12 +984,13 @@ pub fn list() -> Vec<Value> {
                 "node": id("The element or its presentation: a node, a message, or an \
                             activation bar's presentation."),
                 "x": number("Left edge; kept if omitted. Not for activation bars."),
-                "y": number("Top edge, or a message's height."),
+                "y": number("Top edge, kept if omitted; or a message's height, which a message \
+                             needs."),
                 "width": number("New width. Not for activation bars."),
                 "height": number("New height; for a lifeline, its length from the top of its \
                                   head."),
             }),
-            &["diagram", "node", "y"],
+            &["diagram", "node"],
         ),
         tool(
             "arrange_diagram",
@@ -1133,8 +1134,10 @@ pub fn list() -> Vec<Value> {
             "Writes a diagram or structogram as an SVG, PNG or PDF image to a write folder (by \
              the extension); a structogram also as a Structorizer file (.nsd). A very large \
              diagram comes out as a smaller PNG. A PDF keeps lines and text as vectors, its \
-             text searchable, and can hold several diagrams, a page each. An existing file is \
-             replaced only with `overwrite`.",
+             text searchable, and can hold several diagrams, a page each. With `lifelines_only` \
+             a sequence diagram becomes a template to complete by hand, for a worksheet or an \
+             exam; the diagram itself stays as it is. An existing file is replaced only with \
+             `overwrite`.",
             json!({
                 "diagram": id("The diagram or structogram; the one shown if omitted."),
                 "diagrams": { "type": "array", "items": { "type": "string" },
@@ -1144,6 +1147,15 @@ pub fn list() -> Vec<Value> {
                           "description": "For a .pdf: pages as large as each drawing (fit, \
                                           the default), or sheets of paper, turned to the \
                                           drawing, which keeps its size unless it is larger." },
+                "lifelines_only": flag("Sequence diagrams: only the lifelines, their heads and \
+                                        dashed lines, and the frame if shown, where they \
+                                        are; no messages, activation bars, fragments or \
+                                        notes."),
+                "lifeline_height": number("With `lifelines_only`: how long the dashed lines \
+                                           are, in the diagram's units (72 an inch), from \
+                                           below the topmost head; all end at the same height. \
+                                           The frame's bottom edge follows. As in the diagram if \
+                                           omitted."),
                 "path": text("The file: .svg, .png, .pdf, or .nsd for a structogram."),
                 "overwrite": flag("Replace the file if it exists."),
             }),

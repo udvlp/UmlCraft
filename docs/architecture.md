@@ -2023,7 +2023,10 @@ app keeps the user's project and the headless server keeps running.
 larger drawing, say one node moved far away, comes out at a smaller scale instead of
 allocating gigabytes. Diagram SVGs are written in fine units (`svg::render_scaled` with
 `FINE_UNITS`), as the app exports them; the image's size in pixels stays that of
-`svg::render`.
+`svg::render`. With `lifelines_only` a sequence diagram's scene is cut down to its lifelines
+and its frame before it is drawn (`sequence::lifelines_only`), so the template needs no second
+diagram and no edit; the app's blank template export does the same. Given a length
+for the lines, it moves the frame's bottom edge along, in the scene only.
 
 `batch` runs a list of calls as one undo step, all or nothing. A string argument
 `$<index>.<field>` takes that field from the reply of an earlier call in the list, so a batch

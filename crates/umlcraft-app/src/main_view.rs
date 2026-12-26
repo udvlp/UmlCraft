@@ -1647,6 +1647,52 @@ impl MainView {
         self.write_pdf(vec![shown], None, window, cx);
     }
 
+    /// Asks how to export the open sequence diagram as a template of its lifelines.
+    fn export_lifelines(
+        &mut self,
+        _: &ExportLifelines,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.workspace.read(cx);
+        let Some(diagram) = ws.active_diagram.filter(|&d| shows_lifelines(ws.doc.model(), d))
+        else {
+            return;
+        };
+        crate::lifelines_dialog::open(cx.entity().downgrade(), diagram, window, cx);
+    }
+
+    /// Writes the lifelines of the sequence diagram `diagram` and its frame alone, the lines
+    /// `length` long if given, as an image or PDF by `extension`.
+    pub fn write_lifelines(
+        &mut self,
+        diagram: Id,
+        length: Option<f32>,
+        extension: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_edits(window, cx);
+        let measure = FontMeasure::new(window, self.settings.display());
+        let ws = self.workspace.read(cx);
+        let model = ws.doc.model();
+        let mut scene = scene::build(model, diagram, &Preview::default(), &measure);
+        umlcraft_notation::sequence::lifelines_only(&mut scene, length);
+        let units = umlcraft_notation::svg::FINE_UNITS;
+        let svg = umlcraft_notation::svg::render_scaled(&scene, &measure, units);
+        let name = model.get(diagram).map(|e| e.name().to_owned()).unwrap_or_default();
+        // Not the name the whole diagram is suggested under, which it must not replace.
+        let stem = sanitize_file_name(&t!("lifelines.file_name", name = name));
+        let project = ws.path.clone();
+        let failed = if extension == "pdf" { "dialog.pdf_failed" } else { "dialog.image_failed" };
+        let bytes = move || match extension {
+            "pdf" => crate::png::pdf(&[svg], &name),
+            "png" => Ok(crate::png::from_svg(&svg, crate::png::SCALE)?),
+            _ => Ok(svg.into()),
+        };
+        write_export(project.as_deref(), &stem, extension, failed, bytes, window, cx);
+    }
+
     /// Writes every diagram and structogram of the project into one PDF, a page each, in the
     /// order of the model tree.
     fn export_all_pdf(&mut self, _: &ExportAllPdf, window: &mut Window, cx: &mut Context<Self>) {
@@ -3443,6 +3489,16 @@ pub(crate) fn sanitize_file_name(name: &str) -> String {
     if cleaned.is_empty() { "project".to_owned() } else { cleaned.to_owned() }
 }
 
+/// Whether `diagram` is a sequence diagram with lifelines on it.
+fn shows_lifelines(model: &umlcraft_model::Model, diagram: Id) -> bool {
+    model.diagram_kind(diagram) == Some(DiagramKind::Sequence)
+        && model.view(diagram).is_some_and(|v| {
+            v.presentations()
+                .iter()
+                .any(|p| matches!(p.shape, umlcraft_model::Shape::Lifeline { .. }))
+        })
+}
+
 /// Asks where to write an export with `extension`, suggesting `stem` next to `project`, then
 /// writes what `bytes` makes in the background; a failure is reported with the message `failed`.
 pub(crate) fn write_export<T: 'static>(
@@ -3635,6 +3691,7 @@ impl Render for MainView {
             .on_action(cx.listener(Self::export_sql))
             .on_action(cx.listener(Self::import_source))
             .on_action(cx.listener(Self::export_svg))
+            .on_action(cx.listener(Self::export_lifelines))
             .on_action(cx.listener(Self::export_png))
             .on_action(cx.listener(Self::export_pdf))
             .on_action(cx.listener(Self::export_all_pdf))

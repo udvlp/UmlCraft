@@ -1254,6 +1254,16 @@ sql:
   export_generated: "%{table}.%{column}: im anderen Dialekt berechnet, hier eine gewöhnliche Spalte"
   export_auto_increment: "%{table}.%{column}: zählt nicht selbst hoch: MySQL verlangt dafür eine Spalte, die den Schlüssel anführt oder eindeutig ist, SQLite eine, die allein der Schlüssel ist"
   export_default: "%{table}.%{column}: %{default} gibt es in diesem Dialekt nicht, es fehlt"
+lifelines:
+  title: Sequenzdiagramm als leere Vorlage exportieren
+  hint: Exportiert werden nur die Lebenslinien, also die Köpfe und die gestrichelten Linien, und der Rahmen, an ihrem Platz. Nachrichten, Aktivierungsbalken, Fragmente und Notizen bleiben weg. Das Diagramm selbst ändert sich nicht.
+  length: Länge der Linien in cm
+  length_hint: Ohne Angabe bleiben die Linien so lang wie im Diagramm. Sonst enden alle auf gleicher Höhe; die Unterkante des Rahmens passt sich an.
+  length_invalid: "Bitte eine Zahl über 0 und bis %{most} eingeben."
+  as_in_diagram: wie im Diagramm
+  format: Format
+  button: Exportieren …
+  file_name: "%{name} Vorlage"
 finder:
   elements: Element oder Diagramm suchen …
   commands: Befehl suchen …
@@ -1334,6 +1344,8 @@ file_page:
   export_pdf_note: Das angezeigte Diagramm zum Drucken, auf einer Seite
   export_all_pdf: Alle Diagramme als PDF
   export_all_pdf_note: Jedes Diagramm und Struktogramm des Projekts auf einer eigenen Seite
+  export_lifelines: Sequenzdiagramm als leere Vorlage
+  export_lifelines_note: Nur die Lebenslinien, zum Ergänzen auf Arbeitsblättern und in Klausuren
   export_astah: Astah-Projekt (.asta)
   export_astah_note: Das Projekt als Datei für Astah
   export_sql: ER-Diagramm als SQL
