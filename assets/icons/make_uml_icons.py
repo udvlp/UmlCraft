@@ -95,6 +95,8 @@ ICONS = {
     'interface': [circle(13.5, 10.5, 4), path('M2.5 10.5H9.5')],
     'enumeration': [rect(2.5, 3.5, 15, 13, 2), path('M2.5 7.5H17.5'),
                     path('M5.5 10.5H14.5M5.5 13.5H11.5')],
+    # A value made of parts: a box split into fields below its name.
+    'dataType': [rect(2.5, 3.5, 15, 13, 2), path('M2.5 7.5H17.5M10 7.5V16.5')],
     'package': PACKAGE,
     'subsystem': PACKAGE + [path('M10 9V11.5M7.5 14V11.5H12.5V14')],
     'comment': [path('M2.5 4.5H13.5L17.5 8.5V15.5H2.5Z'), path('M13.5 4.5V8.5H17.5')],

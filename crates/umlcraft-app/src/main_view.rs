@@ -3196,6 +3196,7 @@ fn tree_menu(
         NewItem::Element(NodeTool::Class),
         NewItem::Element(NodeTool::Interface),
         NewItem::Element(NodeTool::Enumeration),
+        NewItem::Element(NodeTool::DataType),
         NewItem::Element(NodeTool::Actor),
         NewItem::Element(NodeTool::UseCase),
         NewItem::Element(NodeTool::SystemBoundary),

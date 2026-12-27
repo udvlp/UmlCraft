@@ -150,9 +150,10 @@ pub fn kind_icon(kind: &ElementKind) -> Option<SharedString> {
     let edge = |e: EdgeTool| tool(Tool::Edge(e));
     match kind {
         ElementKind::Package => node(N::Package),
-        ElementKind::Class(_) | ElementKind::DataType(_) => node(N::Class),
+        ElementKind::Class(_) => node(N::Class),
         ElementKind::Interface(_) => node(N::Interface),
         ElementKind::Enumeration(_) => node(N::Enumeration),
+        ElementKind::DataType(_) => node(N::DataType),
         ElementKind::Actor(_) => node(N::Actor),
         ElementKind::UseCase(_) => node(N::UseCase),
         ElementKind::Component(_) => node(N::Component),

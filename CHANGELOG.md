@@ -12,6 +12,9 @@ today.
   `lifeline_height` for it.
 - **MCP**: `move_node` keeps the top edge of a node when `y` is left out, as it does with `x`,
   so that a lifeline can be given a new `height` alone.
+- **Data types** have a tool on class diagrams and stand in the model tree's New menu, with an
+  icon of their own; so far they came only from imports (#133). MCP clients draw them with the
+  tool `dataType`.
 
 ## 0.31.0 – 2026-12-23
 

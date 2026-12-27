@@ -195,6 +195,7 @@ tool:
   associationClass: Association class
   interface: Interface
   enumeration: Enumeration
+  dataType: Data type
   package: Package
   subsystem: Subsystem
   note: Note

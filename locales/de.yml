@@ -195,6 +195,7 @@ tool:
   associationClass: Assoziationsklasse
   interface: Schnittstelle
   enumeration: Aufzählung
+  dataType: Datentyp
   package: Paket
   subsystem: Subsystem
   note: Notiz

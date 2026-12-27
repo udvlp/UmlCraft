@@ -35,6 +35,7 @@ pub enum NodeTool {
     Entity,
     Interface,
     Enumeration,
+    DataType,
     Package,
     /// A package marked «subsystem», drawn with Astah's fork icon in its tab.
     Subsystem,
@@ -215,6 +216,7 @@ pub fn palette(kind: DiagramKind) -> Vec<Tool> {
                 N::Class,
                 N::Interface,
                 N::Enumeration,
+                N::DataType,
                 N::Package,
                 N::Subsystem,
                 N::Boundary,
@@ -498,6 +500,7 @@ impl NodeTool {
             Self::Entity => "entity",
             Self::Interface => "interface",
             Self::Enumeration => "enumeration",
+            Self::DataType => "dataType",
             Self::Package => "package",
             Self::Subsystem => "subsystem",
             Self::Note => "comment",
@@ -653,6 +656,7 @@ impl NodeTool {
             }
             Self::Interface => ElementKind::Interface(classifier),
             Self::Enumeration => ElementKind::Enumeration(classifier),
+            Self::DataType => ElementKind::DataType(classifier),
             Self::Package | Self::Subsystem => ElementKind::Package,
             Self::Note => ElementKind::Comment(CommentProps::default()),
             Self::Actor => ElementKind::Actor(classifier),
@@ -782,7 +786,7 @@ impl NodeTool {
             // Astah's robustness icons.
             Self::Boundary => Size::new(60.0, 40.0),
             Self::Control | Self::Entity => Size::new(40.0, 40.0),
-            Self::Interface | Self::Enumeration => Size::new(160.0, 60.0),
+            Self::Interface | Self::Enumeration | Self::DataType => Size::new(160.0, 60.0),
             Self::Package | Self::Subsystem => Size::new(200.0, 140.0),
             Self::Note => Size::new(160.0, 60.0),
             Self::Actor => Size::new(40.0, 55.0),
@@ -1257,6 +1261,7 @@ pub fn default_size_for(kind: &ElementKind) -> Size {
     let tool = match kind {
         ElementKind::Interface(_) => NodeTool::Interface,
         ElementKind::Enumeration(_) => NodeTool::Enumeration,
+        ElementKind::DataType(_) => NodeTool::DataType,
         ElementKind::Package => NodeTool::Package,
         ElementKind::Comment(_) => NodeTool::Note,
         ElementKind::Actor(_) => NodeTool::Actor,
@@ -2644,6 +2649,7 @@ mod tests {
         let class = palette(DiagramKind::Class);
         assert_eq!(class[0], Tool::Select);
         assert!(class.contains(&Tool::Node(NodeTool::Interface)));
+        assert!(class.contains(&Tool::Node(NodeTool::DataType)));
         assert!(!class.contains(&Tool::Node(NodeTool::Actor)));
         // An actor has no tool there, but one of the model may be shown, as in Astah.
         assert!(can_show(DiagramKind::Class, &ElementKind::Actor(Default::default())));

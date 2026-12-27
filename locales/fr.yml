@@ -195,6 +195,7 @@ tool:
   associationClass: Classe d'association
   interface: Interface
   enumeration: Énumération
+  dataType: Type de données
   package: Paquetage
   subsystem: Sous-système
   note: Note
