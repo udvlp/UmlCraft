@@ -540,7 +540,7 @@ pub fn follow_nodes(tx: &mut Tx<'_>, diagram: Id, before: &[(Id, Rect)]) -> Resu
 fn follow(w: Point, (a, b): (Point, Point), (a2, b2): (Point, Point)) -> Option<Point> {
     let unit = |p: Point, q: Point| {
         let len = (q.x - p.x).hypot(q.y - p.y);
-        (len > 0.0).then(|| ((q.x - p.x) / len, (q.y - p.y) / len, len))
+        (len > 0.0).then_some(((q.x - p.x) / len, (q.y - p.y) / len, len))
     };
     let ((ux, uy, len), (ux2, uy2, len2)) = (unit(a, b)?, unit(a2, b2)?);
     let along = ((w.x - a.x) * ux + (w.y - a.y) * uy) / len * len2;
