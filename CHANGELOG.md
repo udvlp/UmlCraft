@@ -15,6 +15,10 @@ today.
 - **Data types** have a tool on class diagrams and stand in the model tree's New menu, with an
   icon of their own; so far they came only from imports (#133). MCP clients draw them with the
   tool `dataType`.
+- **Order of members**: attributes, operations and enumeration literals move up and down with
+  Alt+Up and Alt+Down or from their context menu, on the diagram and in the model tree (#132).
+- **Linux**: the close button in the title bar asks about unsaved changes, as Exit does; before,
+  it closed the window and lost them (#132).
 
 ## 0.31.0 – 2026-12-23
 

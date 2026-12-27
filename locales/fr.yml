@@ -148,6 +148,8 @@ menu:
   delete_attribute: Supprimer l'attribut
   delete_operation: Supprimer l'opération
   delete_literal: Supprimer le littéral
+  move_up: Monter
+  move_down: Descendre
   add_attribute: Ajouter un attribut
   add_subtopic: Ajouter un sous-sujet
   add_sibling_topic: Ajouter un sujet après
@@ -884,6 +886,7 @@ edit:
   labels: Réinitialiser la position des étiquettes
   show: Afficher sur le diagramme
   move_element: Déplacer dans le modèle
+  move_member: Changer l'ordre
   set_slots: Modifier les valeurs des emplacements
   paste: Coller
   wrap_in_fragment: Entourer d'un fragment combiné

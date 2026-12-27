@@ -144,6 +144,7 @@ You do not have to place every box and bend every line by hand.
 | Ctrl+Delete | Remove the selection from this diagram only |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste as new elements |
 | Ctrl+Shift+V | Paste the same elements, for instance onto another diagram |
+| Alt+Up, Alt+Down | Move the selected attribute, operation or literal up or down |
 | Ctrl+Shift+L | Arrange automatically |
 | Ctrl+Shift+R | Route lines |
 | Ctrl+0, Ctrl+Shift+0 | Zoom to 100 %, fit the diagram |

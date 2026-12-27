@@ -123,6 +123,9 @@ actions!(
         AddAttribute,
         AddOperation,
         AddLiteral,
+        // Moves the selected attribute, operation or literal before or after its neighbor.
+        MoveMemberUp,
+        MoveMemberDown,
         // Mind maps: a topic below the selected one, one after it, folding its subtopics.
         AddSubtopic,
         AddSiblingTopic,
@@ -335,6 +338,9 @@ pub enum TreeCommandKind {
     // Shows a package's classes on the open diagram, arranged.
     ShowContents,
     Rename,
+    // Moves a member before or after its neighbor.
+    MoveUp,
+    MoveDown,
     Delete,
 }
 
@@ -375,6 +381,11 @@ fn main() {
             key(cx, "ctrl-shift-z", gpui_kit::component::input::Redo, Some("Input")),
             key(cx, "delete", DeleteSelection, Some("Canvas")),
             key(cx, "delete", DeleteFromTree, Some("ModelTree")),
+            // As editors move a line.
+            key(cx, "alt-up", MoveMemberUp, Some("Canvas")),
+            key(cx, "alt-down", MoveMemberDown, Some("Canvas")),
+            key(cx, "alt-up", MoveMemberUp, Some("ModelTree")),
+            key(cx, "alt-down", MoveMemberDown, Some("ModelTree")),
             key(cx, "secondary-delete", RemoveFromDiagram, Some("Canvas")),
             key(cx, "secondary-a", SelectAll, Some("Canvas")),
             key(cx, "secondary-c", Copy, Some("Canvas")),

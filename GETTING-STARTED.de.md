@@ -154,6 +154,7 @@ Du musst nicht jeden Kasten selbst platzieren und jede Linie selbst knicken.
 | Strg+Entf | Das Ausgewählte nur aus diesem Diagramm entfernen |
 | Strg+C, Strg+X, Strg+V | Kopieren, ausschneiden, als neue Elemente einfügen |
 | Strg+Umschalt+V | Dieselben Elemente einfügen, etwa auf ein anderes Diagramm |
+| Alt+Pfeil hoch, Alt+Pfeil runter | Das ausgewählte Attribut, die Operation oder das Literal nach oben oder unten verschieben |
 | Strg+Umschalt+L | Automatisch anordnen |
 | Strg+Umschalt+R | Linien führen |
 | Strg+0, Strg+Umschalt+0 | Zoom auf 100 %, Diagramm einpassen |

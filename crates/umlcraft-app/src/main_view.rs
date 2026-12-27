@@ -33,7 +33,7 @@ use crate::nsd::{NsdView, source};
 use crate::properties::PropertiesPanel;
 use crate::ribbon::{self, RibbonTab};
 use crate::settings::Settings;
-use crate::workspace::{DIAGRAM_BLOCKS, NewItem, Workspace};
+use crate::workspace::{DIAGRAM_BLOCKS, NewItem, Workspace, member_moves};
 use crate::*;
 
 mod check_panel;
@@ -113,6 +113,8 @@ struct TreeMeta {
     kind: ElementKind,
     icon: Option<SharedString>,
     is_root: bool,
+    /// Whether a member can move up and down; none for other elements.
+    moves: Option<[bool; 2]>,
 }
 
 pub struct MainView {
@@ -426,11 +428,26 @@ impl MainView {
                 });
                 self.properties.update(cx, |p, cx| p.focus_name(target, window, cx));
             }
+            TreeCommandKind::MoveUp | TreeCommandKind::MoveDown => {
+                let down = cmd.command == TreeCommandKind::MoveDown;
+                self.with_workspace(cx, |ws| ws.move_member(target, down));
+            }
             TreeCommandKind::Delete => self.workspace.update(cx, |ws, cx| {
                 ws.delete_element(target);
                 cx.notify();
             }),
         }
+    }
+
+    /// Moves the member selected, on the diagram or in the tree, one place up or down. Text
+    /// being typed into it is kept.
+    fn move_member(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_edits(window, cx);
+        self.with_workspace(cx, |ws| {
+            if let Some(member) = ws.selected_element {
+                ws.move_member(member, down);
+            }
+        });
     }
 
     /// Deletes the element selected in the tree, as the tree's menu does; the project itself
@@ -2730,7 +2747,16 @@ impl MainView {
         // The window's controls keep their size: the bar grows with the interface, but does not
         // get lower than they are.
         let height = TITLE_BAR_HEIGHT.max(shell::ui_px(f32::from(TITLE_BAR_HEIGHT), cx));
-        TitleBar::new().h(height).bg(shell::title_bar_background(cx)).border_b_0().child(
+        // On Linux the bar's own close button would drop the window without asking
+        // `on_window_should_close`.
+        let view = cx.entity().downgrade();
+        let close = move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+            if view.update(cx, |this, cx| this.should_close(window, cx)).unwrap_or(true) {
+                window.remove_window();
+            }
+        };
+        let title_bar = TitleBar::new().on_close_window(close);
+        title_bar.h(height).bg(shell::title_bar_background(cx)).border_b_0().child(
             h_flex()
                 .flex_1()
                 .max_w(bar)
@@ -3248,6 +3274,12 @@ fn tree_menu(
         let kinds: Vec<NewItem> = blocks.into_iter().flat_map(|(_, kinds)| kinds).collect();
         menu = flat(menu, &kinds).separator();
     }
+    if let Some([up, down]) = meta.moves {
+        menu = menu
+            .menu_with_disabled(t!("menu.move_up"), command(TreeCommandKind::MoveUp), !up)
+            .menu_with_disabled(t!("menu.move_down"), command(TreeCommandKind::MoveDown), !down)
+            .separator();
+    }
     menu = menu.menu(t!("menu.rename"), command(TreeCommandKind::Rename));
     if !meta.is_root {
         menu = menu.menu(t!("menu.delete"), command(TreeCommandKind::Delete));
@@ -3310,6 +3342,7 @@ fn tree_item(
             kind: e.kind().clone(),
             icon: icons::element_icon(e),
             is_root: id == model.root(),
+            moves: member_moves(model, id),
         },
     );
     let children: Vec<TreeItem> = labels::tree_children(model, e)
@@ -3707,6 +3740,12 @@ impl Render for MainView {
             .on_action(cx.listener(Self::quit))
             .on_action(cx.listener(Self::tree_command))
             .on_action(cx.listener(Self::delete_from_tree))
+            .on_action(cx.listener(|this, _: &MoveMemberUp, window, cx| {
+                this.move_member(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MoveMemberDown, window, cx| {
+                this.move_member(true, window, cx);
+            }))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))

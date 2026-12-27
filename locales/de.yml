@@ -148,6 +148,8 @@ menu:
   delete_attribute: Attribut löschen
   delete_operation: Operation löschen
   delete_literal: Literal löschen
+  move_up: Nach oben
+  move_down: Nach unten
   add_attribute: Attribut hinzufügen
   add_subtopic: Unterthema hinzufügen
   add_sibling_topic: Thema danach hinzufügen
@@ -884,6 +886,7 @@ edit:
   labels: Beschriftungen zurücksetzen
   show: Im Diagramm zeigen
   move_element: Im Modell verschieben
+  move_member: Reihenfolge ändern
   set_slots: Slot-Werte ändern
   paste: Einfügen
   wrap_in_fragment: Mit Fragment umschließen

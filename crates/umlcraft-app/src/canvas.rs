@@ -33,13 +33,14 @@ use umlcraft_notation::timing::Layout as TimingLayout;
 use crate::align;
 use crate::dark_colors;
 use crate::nsd::NsdView;
-use crate::workspace::{EndChange, NewItem, Workspace};
+use crate::workspace::{EndChange, NewItem, Workspace, member_moves};
 use crate::{
     AddAttribute, AddExtensionPoint, AddLiteral, AddOperation, AddSiblingTopic, AddSubtopic,
     BringForward, BringToFront, Cancel, ChangeRelationship, ConnectAs, DeleteMember,
-    DeleteSelection, EditTick, LINE_SHAPES, MakeAssociationClass, RemoveFromDiagram, ResetLabels,
-    ResetLineEnds, SelectAll, SendBackward, SendToBack, SetAssociationEnd, SetLineShape,
-    SetMemberType, SetSharedStyle, SetTimingState, Tidy, ToggleFold,
+    DeleteSelection, EditTick, LINE_SHAPES, MakeAssociationClass, MoveMemberDown, MoveMemberUp,
+    RemoveFromDiagram, ResetLabels, ResetLineEnds, SelectAll, SendBackward, SendToBack,
+    SetAssociationEnd, SetLineShape, SetMemberType, SetSharedStyle, SetTimingState, Tidy,
+    ToggleFold,
 };
 
 const MIN_ZOOM: f32 = 0.25;
@@ -2127,7 +2128,7 @@ impl DiagramCanvas {
             let model = ws.doc.model();
             let member = this.right_member.and_then(|m| {
                 let delete = delete_member_key(model.get(m)?.kind())?;
-                Some((m, member_types(model, m), delete))
+                Some((m, member_types(model, m), member_moves(model, m), delete))
             });
             // A use case, or an extend for the use case it extends.
             let use_case =
@@ -2209,7 +2210,7 @@ impl DiagramCanvas {
                 )
                 .separator();
         }
-        if let Some((member, types, delete)) = member {
+        if let Some((member, types, moves, delete)) = member {
             if let Some(types) = types {
                 menu = menu.submenu(t!("menu.type"), window, cx, move |menu, _, _| {
                     types.iter().fold(menu, |menu, choice| match choice {
@@ -2220,6 +2221,12 @@ impl DiagramCanvas {
                         }
                     })
                 });
+            }
+            // They act on the member selected, which a right click makes this one.
+            if let Some([up, down]) = moves {
+                menu = menu
+                    .menu_with_disabled(t!("menu.move_up"), Box::new(MoveMemberUp), !up)
+                    .menu_with_disabled(t!("menu.move_down"), Box::new(MoveMemberDown), !down);
             }
             menu = menu.menu(t!(delete), Box::new(DeleteMember { member })).separator();
         }

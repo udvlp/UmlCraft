@@ -148,6 +148,8 @@ menu:
   delete_attribute: Delete attribute
   delete_operation: Delete operation
   delete_literal: Delete literal
+  move_up: Move up
+  move_down: Move down
   add_attribute: Add attribute
   add_subtopic: Add subtopic
   add_sibling_topic: Add topic after it
@@ -884,6 +886,7 @@ edit:
   labels: Reset label positions
   show: Show on diagram
   move_element: Move in model
+  move_member: Reorder
   set_slots: Change slot values
   paste: Paste
   wrap_in_fragment: Surround with fragment

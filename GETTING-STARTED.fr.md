@@ -155,6 +155,7 @@ Vous n'avez pas à placer chaque rectangle ni à couder chaque ligne à la main.
 | Ctrl+Suppr | Retirer la sélection de ce diagramme seulement |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copier, couper, coller comme nouveaux éléments |
 | Ctrl+Maj+V | Coller les mêmes éléments, par exemple sur un autre diagramme |
+| Alt+Haut, Alt+Bas | Monter ou descendre l'attribut, l'opération ou le littéral sélectionné |
 | Ctrl+Maj+L | Disposer automatiquement |
 | Ctrl+Maj+R | Tracer les lignes |
 | Ctrl+0, Ctrl+Maj+0 | Zoom à 100 %, faire tenir le diagramme dans la fenêtre |

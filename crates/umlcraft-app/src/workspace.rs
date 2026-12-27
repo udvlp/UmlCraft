@@ -1711,6 +1711,18 @@ impl Workspace {
         Some(member)
     }
 
+    /// Moves an attribute, operation or enumeration literal one place up or down in its
+    /// compartment; nothing at the end of it.
+    pub fn move_member(&mut self, member: Id, down: bool) {
+        let model = self.doc.model();
+        let Some(beside) = member_beside(model, member, down) else { return };
+        let Some(owner) = model.get(member).and_then(|e| e.owner()) else { return };
+        // The neighbor's index is the member's new one in both directions: going down, the
+        // neighbor moves up when the member leaves its place.
+        let Some(index) = model.children(owner).iter().position(|&c| c == beside) else { return };
+        self.change("edit.move_member", |tx| tx.move_element(member, owner, index));
+    }
+
     /// Adds an extension point to the use case `extend` extends and lets `extend` use it, as one
     /// undo step, and selects it. Returns the extension point.
     pub fn add_extension_point_for(&mut self, extend: Id) -> Option<Id> {
@@ -1911,6 +1923,35 @@ impl Workspace {
     }
 }
 
+/// Attributes, operations and enumeration literals: the rows of a class's compartments.
+fn is_member(kind: &ElementKind) -> bool {
+    matches!(
+        kind,
+        ElementKind::Attribute(_) | ElementKind::Operation(_) | ElementKind::EnumerationLiteral
+    )
+}
+
+/// The member next to `member`, above or below it in its compartment: among its owner's
+/// attributes, operations or enumeration literals, whichever it is one of.
+fn member_beside(model: &Model, member: Id, down: bool) -> Option<Id> {
+    let e = model.get(member).filter(|e| is_member(e.kind()))?;
+    let same = std::mem::discriminant(e.kind());
+    let alike = |c: &&Id| model.get(**c).is_some_and(|c| std::mem::discriminant(c.kind()) == same);
+    let siblings = model.children(e.owner()?);
+    let at = siblings.iter().position(|&c| c == member)?;
+    if down {
+        siblings[at + 1..].iter().find(alike).copied()
+    } else {
+        siblings[..at].iter().rev().find(alike).copied()
+    }
+}
+
+/// Whether `member` can move up and down in its compartment; `None` for anything but a member.
+pub fn member_moves(model: &Model, member: Id) -> Option<[bool; 2]> {
+    is_member(model.get(member)?.kind())
+        .then(|| [false, true].map(|down| member_beside(model, member, down).is_some()))
+}
+
 /// Whether names generated for `tool` keep their words apart, as phrases do ("Use case 1").
 fn keeps_words(tool: NodeTool) -> bool {
     matches!(
@@ -2051,6 +2092,44 @@ mod tests {
         for item in all {
             assert!(blocks.contains(&item), "{item:?}");
         }
+    }
+
+    #[test]
+    fn members_move_up_and_down_among_their_own_kind() {
+        let mut ws = Workspace::new(Document::new(Model::new("Test")), None);
+        let root = ws.doc.model().root();
+        let class = ws.add_item(root, NewItem::Element(NodeTool::DataType)).unwrap();
+        // An operation between the attributes, as an import may leave it.
+        let a = ws.add_item(class, NewItem::Attribute).unwrap();
+        let op = ws.add_item(class, NewItem::Operation).unwrap();
+        let b = ws.add_item(class, NewItem::Attribute).unwrap();
+        let c = ws.add_item(class, NewItem::Attribute).unwrap();
+        let attributes = |ws: &Workspace| -> Vec<Id> {
+            ws.doc.model().children(class).iter().copied().filter(|&m| m != op).collect()
+        };
+        assert_eq!(member_moves(ws.doc.model(), a), Some([false, true]));
+        assert_eq!(member_moves(ws.doc.model(), b), Some([true, true]));
+        assert_eq!(member_moves(ws.doc.model(), c), Some([true, false]));
+        assert_eq!(member_moves(ws.doc.model(), op), Some([false, false]));
+        assert_eq!(member_moves(ws.doc.model(), class), None);
+
+        // The new attribute goes to the top, one step at a time, past the operation, and stays
+        // selected.
+        ws.selected_element = Some(c);
+        ws.move_member(c, false);
+        assert_eq!(attributes(&ws), [a, c, b]);
+        ws.move_member(c, false);
+        assert_eq!(attributes(&ws), [c, a, b]);
+        assert_eq!(ws.selected_element, Some(c));
+        // At the end nothing happens, not even an undo step.
+        ws.move_member(c, false);
+        ws.move_member(op, true);
+        ws.doc.undo();
+        assert_eq!(attributes(&ws), [a, c, b]);
+        ws.move_member(a, true);
+        assert_eq!(attributes(&ws), [c, a, b]);
+        ws.move_member(a, true);
+        assert_eq!(attributes(&ws), [c, b, a]);
     }
 
     #[test]
