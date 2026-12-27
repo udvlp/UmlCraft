@@ -54,7 +54,7 @@ resvg = { version = "0.49", default-features = false, features = ["text", "syste
 # would do it, but follows an older resvg; miniz_oxide is in the tree already.
 pdf-writer = "0.16"
 subsetter = "0.2"
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 # The app's own icons (assets/icons), embedded in umlcraft.exe.
 rust-embed = { version = "8", features = ["interpolate-folder-path", "include-exclude"] }
 # The app icon in umlcraft.exe.
