@@ -3,7 +3,7 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
-## Unreleased
+## 0.31.1 – 2026-12-27
 
 - **Sequence diagram as blank template** (File › Export): only the lifelines, their heads and
   dashed lines, and the frame, where they are in the diagram, as SVG, PNG or PDF, for worksheets
