@@ -3,6 +3,13 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## 0.31.2 – 2026-12-28
+
+- **Linux**: an updated D-Bus library closes a security flaw (RUSTSEC-2026-0724) through which
+  another program on the same computer could cut UmlCraft off from the desktop's services, such as
+  file dialogs and screen readers.
+- **Libraries**: the user interface library (GPUI Kit 1.2) and the other libraries are up to date.
+
 ## 0.31.1 – 2026-12-27
 
 - **Sequence diagram as blank template** (File › Export): only the lifelines, their heads and
