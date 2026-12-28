@@ -31,7 +31,7 @@ umlcraft-mcp = { path = "crates/umlcraft-mcp" }
 umlcraft-screenshot = { path = "crates/umlcraft-screenshot" }
 
 # gpui-kit pins the matching official GPUI release together with gpui-component.
-gpui-kit = "1.0"
+gpui-kit = "1.2"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -43,7 +43,7 @@ anyhow = "1"
 async-channel = "2"
 pretty_assertions = "1"
 # Reads Structorizer's .nsd files; they are written by hand to match Structorizer byte for byte.
-quick-xml = "0.42"
+quick-xml = "0.43"
 rust-i18n = "4"
 sys-locale = "0.3"
 # Structograms record the local date they are saved on (GPUI pulls chrono in anyway).
@@ -54,7 +54,7 @@ resvg = { version = "0.49", default-features = false, features = ["text", "syste
 # would do it, but follows an older resvg; miniz_oxide is in the tree already.
 pdf-writer = "0.16"
 subsetter = "0.2"
-miniz_oxide = "0.8"
+miniz_oxide = "0.9"
 # The app's own icons (assets/icons), embedded in umlcraft.exe.
 rust-embed = { version = "8", features = ["interpolate-folder-path", "include-exclude"] }
 # The app icon in umlcraft.exe.
