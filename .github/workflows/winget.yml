@@ -15,6 +15,10 @@ on:
       tag:
         description: "Tag of a published release, e.g. v0.26.2"
         required: true
+      dry_run:
+        description: "Only print the manifests, open no pull request"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,30 +27,38 @@ jobs:
   winget:
     name: Submit to winget
     runs-on: ubuntu-latest
-    # Holds WINGET_TOKEN, a classic token with the public_repo scope: komac cannot open the pull
-    # request with a fine-grained one.
+    # Holds WINGET_TOKEN, a classic token with the scopes public_repo and workflow: komac cannot
+    # open the pull request with a fine-grained one, and GitHub refuses to bring the fork up to
+    # date without the second scope when workflows changed there.
     environment: winget
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      KOMAC_VERSION: 2.17.2
-      KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
+      # 2.17.2 plus the few commits up to "Update Rust crate inno to 0.7.4": 2.17.2 itself refuses
+      # installers made with Inno Setup 7.1. Back to a released binary with the next Komac release.
+      KOMAC_COMMIT: fb6f82fd9b54fa3e1b9eb3d60ed64331eba63cc7
     steps:
-      - name: Install komac
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+
+      - name: Build komac
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
         run: |
-          curl -sSfL -o komac.tar.gz \
-            "https://github.com/russellbanks/Komac/releases/download/v$KOMAC_VERSION/komac-$KOMAC_VERSION-x86_64-unknown-linux-gnu.tar.gz"
-          echo "$KOMAC_SHA256  komac.tar.gz" | sha256sum -c
-          mkdir komac && tar -C komac -xzf komac.tar.gz
-          sudo install -m755 "$(find komac -type f -name komac | head -n1)" /usr/local/bin/komac
+          cargo install --locked --git https://github.com/russellbanks/Komac --rev "$KOMAC_COMMIT" komac
           komac --version
 
       - name: Submit the release
         env:
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          MODE: ${{ inputs.dry_run && '--dry-run' || '--submit' }}
         run: |
           version="${TAG#v}"
           base="https://github.com/$GITHUB_REPOSITORY/releases"
-          komac sync-fork
+          if [[ "$MODE" == --submit ]]; then
+            komac sync-fork
+          fi
           komac update udvlp.UmlCraft --version "$version" \
             --urls "$base/download/$TAG/UmlCraft-$version-windows-x64-setup.exe" \
-            --release-notes-url "$base/tag/$TAG" --submit
+            --release-notes-url "$base/tag/$TAG" "$MODE"
