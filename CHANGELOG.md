@@ -3,6 +3,12 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **Linux**: a further update of the D-Bus libraries closes two more security flaws
+  (RUSTSEC-2026-0740 and RUSTSEC-2026-0741) through which another program on the same computer
+  could cut UmlCraft off from the desktop's services, use up its memory or crash it.
+
 ## 0.31.2 – 2026-12-28
 
 - **Linux**: an updated D-Bus library closes a security flaw (RUSTSEC-2026-0724) through which
