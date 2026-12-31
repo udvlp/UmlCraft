@@ -65,7 +65,7 @@ jobs:
           # komac takes the whole text of the GitHub release: keep "What's new", without the table
           # of downloads and what follows it.
           find manifests -name '*.locale.en-US.yaml' -exec \
-            sed -i '/^  Downloads$/,/^ReleaseNotesUrl:/{/^ReleaseNotesUrl:/!d}' {} +
+            sed -i '/^  Downloads\r\?$/,/^ReleaseNotesUrl:/{/^ReleaseNotesUrl:/!d}' {} +
           find manifests -name '*.yaml' -exec cat {} +
           if [[ "$DRY_RUN_ONLY" != true ]]; then
             komac submit --yes manifests
