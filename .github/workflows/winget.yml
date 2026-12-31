@@ -52,13 +52,21 @@ jobs:
       - name: Submit the release
         env:
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
-          MODE: ${{ inputs.dry_run && '--dry-run' || '--submit' }}
+          DRY_RUN_ONLY: ${{ inputs.dry_run || false }}
         run: |
           version="${TAG#v}"
           base="https://github.com/$GITHUB_REPOSITORY/releases"
-          if [[ "$MODE" == --submit ]]; then
+          if [[ "$DRY_RUN_ONLY" != true ]]; then
             komac sync-fork
           fi
           komac update udvlp.UmlCraft --version "$version" \
             --urls "$base/download/$TAG/UmlCraft-$version-windows-x64-setup.exe" \
-            --release-notes-url "$base/tag/$TAG" "$MODE"
+            --release-notes-url "$base/tag/$TAG" --exit --output manifests > /dev/null
+          # komac takes the whole text of the GitHub release: keep "What's new", without the table
+          # of downloads and what follows it.
+          find manifests -name '*.locale.en-US.yaml' -exec \
+            sed -i '/^  Downloads$/,/^ReleaseNotesUrl:/{/^ReleaseNotesUrl:/!d}' {} +
+          find manifests -name '*.yaml' -exec cat {} +
+          if [[ "$DRY_RUN_ONLY" != true ]]; then
+            komac submit --yes manifests
+          fi
