@@ -22,6 +22,7 @@ mod requirement_tables;
 mod sequence_diagrams;
 mod states_activities;
 mod structogram_tools;
+mod sysml_diagrams;
 mod tidy_diagrams;
 mod timing_diagrams;
 mod traceability_maps;

@@ -325,6 +325,9 @@ pub(super) fn get_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
         "element_tools": keys(true),
         "relationship_tools": keys(false),
     });
+    if matches!(model.get(diagram).map(|d| d.kind()), Some(ElementKind::Diagram(p)) if p.sysml) {
+        reply["sysml"] = json!(true);
+    }
     if kind == DiagramKind::Sequence {
         reply["bars"] = json!(bars);
     }

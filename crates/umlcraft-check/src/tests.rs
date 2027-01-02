@@ -33,7 +33,10 @@ fn node(kind: ActivityNodeKind) -> ElementKind {
 }
 
 fn flow(source: Id, target: Id, guard: &str) -> ElementKind {
-    ElementKind::ActivityEdge(ActivityEdgeProps { source, target, guard: guard.to_owned() })
+    ElementKind::ActivityEdge(ActivityEdgeProps {
+        guard: guard.to_owned(),
+        ..ActivityEdgeProps::new(source, target)
+    })
 }
 
 fn pseudostate(kind: PseudostateKind) -> ElementKind {

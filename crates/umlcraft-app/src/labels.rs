@@ -277,7 +277,15 @@ mod runtime_keys {
         for built in ["erUnique", "erDerived", "erMultivalued"] {
             keys.insert(built.to_owned());
         }
-        for diagram in ["activity", "stateMachine", "component", "deployment"] {
+        for diagram in [
+            "activity",
+            "stateMachine",
+            "component",
+            "deployment",
+            "blockDefinition",
+            "internalBlock",
+            "parametric",
+        ] {
             keys.insert(format!("{diagram}Diagram"));
         }
         // `drop(type)`: any element kind.

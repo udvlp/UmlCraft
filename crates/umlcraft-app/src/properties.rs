@@ -141,6 +141,8 @@ enum Field {
     ElementConstraints,
     InState,
     UpperBound,
+    Rate,
+    Probability,
     Binding,
     PhysicalName,
     Datatype,
@@ -208,6 +210,8 @@ pub struct PropertiesPanel {
     in_state: Entity<InputState>,
     /// Object nodes: how many objects they hold at most.
     upper_bound: Entity<InputState>,
+    rate: Entity<InputState>,
+    probability: Entity<InputState>,
     /// Object nodes: the order objects leave in, or none.
     ordering: Entity<Choice>,
     /// Object nodes: what the action does to the objects, or nothing said.
@@ -633,6 +637,8 @@ impl PropertiesPanel {
         let value_type = input(window, cx);
         let in_state = input(window, cx);
         let upper_bound = cx.new(|cx| InputState::new(window, cx).placeholder("*"));
+        let rate = cx.new(|cx| InputState::new(window, cx).placeholder("5/s"));
+        let probability = cx.new(|cx| InputState::new(window, cx).placeholder("0.5"));
         let ordering = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let object_effect = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let bounds = cx.new(|cx| InputState::new(window, cx).placeholder("Number, Comparable<T>"));
@@ -706,6 +712,8 @@ impl PropertiesPanel {
         watch(&value_type, Field::ValueType, cx);
         watch(&in_state, Field::InState, cx);
         watch(&upper_bound, Field::UpperBound, cx);
+        watch(&rate, Field::Rate, cx);
+        watch(&probability, Field::Probability, cx);
         watch(&bounds, Field::Bounds, cx);
         watch(&default, Field::Default, cx);
         watch(&member_multiplicity, Field::MemberMultiplicity, cx);
@@ -944,6 +952,8 @@ impl PropertiesPanel {
             member_multiplicity,
             in_state,
             upper_bound,
+            rate,
+            probability,
             ordering,
             object_effect,
             bounds,
@@ -1465,6 +1475,22 @@ impl PropertiesPanel {
                     }
                 });
             }
+            Field::Rate => {
+                let value = Self::value(&self.rate, cx).trim().to_owned();
+                self.apply(id, cx, move |data| match &mut data.kind {
+                    ElementKind::ActivityNode(p) => p.rate = value,
+                    ElementKind::ActivityEdge(p) => p.rate = value,
+                    _ => {}
+                });
+            }
+            Field::Probability => {
+                let value = Self::value(&self.probability, cx).trim().to_owned();
+                self.apply(id, cx, move |data| {
+                    if let ElementKind::ActivityEdge(p) = &mut data.kind {
+                        p.probability = value;
+                    }
+                });
+            }
             Field::UpperBound => {
                 let value = Self::value(&self.upper_bound, cx).trim().to_owned();
                 self.apply(id, cx, move |data| {
@@ -1847,7 +1873,11 @@ impl PropertiesPanel {
                 choose(&self.operator, ix, window, cx);
             }
             ElementKind::InteractionOperand(p) => set(&self.guard, p.guard.clone(), window, cx),
-            ElementKind::ActivityEdge(p) => set(&self.guard, p.guard.clone(), window, cx),
+            ElementKind::ActivityEdge(p) => {
+                set(&self.guard, p.guard.clone(), window, cx);
+                set(&self.rate, p.rate.clone(), window, cx);
+                set(&self.probability, p.probability.clone(), window, cx);
+            }
             ElementKind::Transition(p) => {
                 set(&self.trigger, p.trigger.clone(), window, cx);
                 set(&self.guard, p.guard.clone(), window, cx);
@@ -1873,6 +1903,7 @@ impl PropertiesPanel {
                 set(&self.value_type, object_type, window, cx);
                 set(&self.in_state, p.in_state.clone(), window, cx);
                 set(&self.upper_bound, p.upper_bound.clone(), window, cx);
+                set(&self.rate, p.rate.clone(), window, cx);
                 let ordering =
                     p.ordering.and_then(|o| ObjectOrdering::ALL.iter().position(|&x| x == o));
                 choose(&self.ordering, Some(ordering.map_or(0, |i| i + 1)), window, cx);
@@ -2340,6 +2371,25 @@ impl Render for PropertiesPanel {
             body = body.child(input(muted, "prop.stereotypes", &self.stereotypes));
         }
 
+        if let ElementKind::Diagram(p) = &kind
+            && p.diagram.has_sysml_form()
+        {
+            let workspace = self.workspace.clone();
+            body = body.child(
+                Checkbox::new("sysml")
+                    .label(t!("prop.sysml").to_string())
+                    .checked(p.sysml)
+                    .on_click(move |on: &bool, _, cx| {
+                        let on = *on;
+                        workspace.update(cx, |ws, cx| {
+                            ws.change("edit.properties", |tx| {
+                                umlcraft_notation::sysml::set_sysml(tx, id, on)
+                            });
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
         body = self.kind_options(body, &kind, id, model, cx);
 
         // The lifelines a frame covers; none ticked means "as its messages need".
@@ -3057,6 +3107,12 @@ impl PropertiesPanel {
     ) -> Div {
         let muted = cx.theme().muted_foreground;
         let workspace = self.workspace.clone();
+        // SysML's settings show on its diagrams, and wherever they are set.
+        let ws = self.workspace.read(cx);
+        let sysml = ws
+            .active_diagram
+            .and_then(|d| ws.doc.model().get(d))
+            .is_some_and(|d| matches!(d.kind(), ElementKind::Diagram(p) if p.sysml));
         match kind {
             ElementKind::Message(_) => {
                 body = body
@@ -3198,12 +3254,21 @@ impl PropertiesPanel {
                         p.is_exception,
                         ActivityNode.is_exception
                     ));
+                if sysml || !p.rate.is_empty() {
+                    body = body.child(input(muted, "prop.rate", &self.rate));
+                }
             }
             ElementKind::ActivityNode(p) if p.node == ActivityNodeKind::CallBehavior => {
                 body = body.child(select(muted, "prop.calls", &self.represents));
             }
-            ElementKind::ActivityEdge(_) => {
+            ElementKind::ActivityEdge(p) => {
                 body = body.child(input(muted, "prop.guard", &self.guard));
+                if sysml || !p.rate.is_empty() {
+                    body = body.child(input(muted, "prop.rate", &self.rate));
+                }
+                if sysml || !p.probability.is_empty() {
+                    body = body.child(input(muted, "prop.probability", &self.probability));
+                }
             }
             ElementKind::Transition(_) | ElementKind::InternalTransition(_) => {
                 for (label, state) in [

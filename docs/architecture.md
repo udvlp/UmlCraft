@@ -636,6 +636,29 @@ for an interface shown as a circle, the `.asta` import for interfaces a port req
 the export recreates them through `CompositeStructureDiagramEditor` and writes a component's
 parts as association ends, as Astah takes no attributes on components.
 
+## SysML block diagrams
+
+Block definition, internal block and parametric diagrams (`DiagramKind::BlockDefinition`,
+`InternalBlock`, `Parametric`, file format 11) add no element kinds: as SysML is a profile of
+UML, `sysml` tells its elements by their stereotypes. A block is a class «block», a constraint
+block a class «constraint» whose `constraints` are its equations and whose ports are its
+parameters, a value type a data type «valueType», a binding connector a connector «equal».
+Internal block and parametric diagrams are composite structure diagrams
+(`DiagramKind::shows_parts`), so `composite` keeps their parts and ports in place.
+
+`sysml::start` puts a new diagram's frame on it, or, for the inside of a block, the block itself:
+`sysml::frame_block` draws the node of the diagram's owner as the frame (`Figure::Structured`
+with a `tab`). Properties of blocks are written without visibility; one typed by a constraint
+block is rounded and shows the equations, and its stored size grows with them
+(`scene::fitted_box`) so that its parameters stay on its border.
+
+`DiagramProps::sysml` draws a use case, sequence, state machine or activity diagram as SysML's:
+`sysml::header` then writes the frame's header, `sysml::set_sysml` adds a missing frame, and
+`palette::diagram_palette` offers SysML's tools for activities. Rates and probabilities are
+fields of flows and object nodes (`rate`, `probability`); control operators, «allocate»
+partitions and continuous or discrete flows are UML's elements with a stereotype, and
+`sysml::activity_stereotypes` says which stereotypes activity nodes and partitions show.
+
 ## Pins and activity parameters
 
 Pins and activity parameter nodes are `ActivityNode` elements that live on a border, like ports.

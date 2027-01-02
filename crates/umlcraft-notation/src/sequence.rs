@@ -378,8 +378,11 @@ pub(crate) fn arrange(
                 layout.lanes.push(Lane { presentation: p.id, lifeline: lane.lifeline, center });
             }
             Shape::Node { .. } if p.element == Some(diagram) => {
-                let name = model.get(diagram).map(|d| d.name()).unwrap_or_default();
-                (node.figure, node.rows) = diagram_frame(name, node.rect, diagram, measure);
+                let name = match crate::sysml::header(model, diagram) {
+                    Some((_, header)) => header,
+                    None => model.get(diagram).map(|d| d.name().to_owned()).unwrap_or_default(),
+                };
+                (node.figure, node.rows) = diagram_frame(&name, node.rect, diagram, measure);
             }
             Shape::Fragment { separators, guards, .. } => {
                 let Some(e) = p.element.and_then(|e| model.get(e)) else { continue };
@@ -955,8 +958,19 @@ fn diagram_frame(
     diagram: Id,
     measure: &dyn TextMeasure,
 ) -> (Figure, Vec<Row>) {
-    let offset = TAB_INDENT + measure.width("sd", 12.0, true) + 3.0;
-    frame_with_tab("sd", offset, name, r, diagram, measure)
+    frame_with_header("sd", name, r, diagram, measure)
+}
+
+/// A diagram frame with `keyword` in bold and the name 3 apart from it in its tab.
+pub(crate) fn frame_with_header(
+    keyword: &str,
+    name: &str,
+    r: Rect,
+    element: Id,
+    measure: &dyn TextMeasure,
+) -> (Figure, Vec<Row>) {
+    let offset = TAB_INDENT + measure.width(keyword, 12.0, true) + 3.0;
+    frame_with_tab(keyword, offset, name, r, element, measure)
 }
 
 /// A diagram frame with `keyword` in bold and the name `name_offset` from the left in its tab,

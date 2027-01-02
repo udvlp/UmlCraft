@@ -37,8 +37,9 @@ pub fn new_item_icon(item: crate::workspace::NewItem) -> Option<SharedString> {
     use crate::workspace::NewItem;
     match item {
         NewItem::Element(tool) => Some(tool_icon(Tool::Node(tool))),
-        NewItem::Diagram(kind) => Some(diagram_icon(kind)),
+        NewItem::Diagram(kind) | NewItem::SysmlDiagram(kind) => Some(diagram_icon(kind)),
         NewItem::ObjectDiagram => Some(object_diagram_icon()),
+        NewItem::PackageDiagram => Some(uml("package")),
         NewItem::Structogram => Some(structogram_icon()),
         _ => None,
     }
@@ -98,6 +99,9 @@ pub fn diagram_icon(kind: DiagramKind) -> SharedString {
         DiagramKind::MindMap => return uml("mindMap"),
         DiagramKind::TraceabilityMap => return uml("traceabilityMap"),
         DiagramKind::Timing => return uml("timingDiagram"),
+        DiagramKind::BlockDefinition => NodeTool::Block,
+        DiagramKind::InternalBlock => return uml("internalBlock"),
+        DiagramKind::Parametric => NodeTool::ConstraintProperty,
     }))
 }
 
@@ -255,6 +259,12 @@ mod tests {
                 let icon = tool_icon(tool);
                 assert!(Embedded::get(&icon).is_some(), "{tool:?}: {icon}");
             }
+        }
+        let mut sysml = umlcraft_model::DiagramProps::new(DiagramKind::Activity);
+        sysml.sysml = true;
+        for tool in umlcraft_notation::palette::diagram_palette(&sysml) {
+            let icon = tool_icon(tool);
+            assert!(Embedded::get(&icon).is_some(), "{tool:?}: {icon}");
         }
         assert!(Embedded::get(&structogram_icon()).is_some());
         // The model tree's own icons for elements no tool draws.

@@ -113,6 +113,8 @@ impl Builder<'_, '_> {
         self.database(database)?;
         let requirements = self.create(root, "requirements", ElementKind::Package)?;
         self.requirements(requirements, &domain, &cases)?;
+        let system = self.create(root, "e-bike system", ElementKind::Package)?;
+        self.e_bike(system)?;
         self.billing(rental)?;
         self.unlocking(rental, &domain)?;
         self.dock_timing(rental, &domain)?;
@@ -482,6 +484,86 @@ impl Builder<'_, '_> {
         // 20 around the content, which starts at (40, 60).
         if let Some(content) = self.tx.model().view_of(d)?.content_bounds() {
             self.node(d, d, (20.0, 20.0, content.right(), content.bottom()))?;
+        }
+        Ok(())
+    }
+
+    /// The e-bike as a system of blocks (SysML): what it is made of, how its drive is connected
+    /// and how far it goes on a charge.
+    fn e_bike(&mut self, owner: Id) -> Result<()> {
+        use umlcraft_notation::edit;
+        use umlcraft_notation::palette::{self, EdgeTool, NodeTool};
+        use umlcraft_notation::sysml::{BLOCK, CONSTRAINT, VALUE_TYPE};
+        let class = ElementKind::class;
+        let d = edit::create_diagram(self.tx, owner, DiagramKind::BlockDefinition, "E-bike")?;
+        let bike = self.stereotyped(owner, "ElectricBike", class(), BLOCK)?;
+        let battery = self.stereotyped(owner, "Battery", class(), BLOCK)?;
+        let motor = self.stereotyped(owner, "Motor", class(), BLOCK)?;
+        let law = self.stereotyped(owner, "RideRange", class(), CONSTRAINT)?;
+        self.tx.update(law, |d| d.constraints = vec!["range = capacity / consumption".into()])?;
+        let value_type = |s: &mut Self, name| {
+            s.stereotyped(owner, name, ElementKind::DataType(classifier()), VALUE_TYPE)
+        };
+        let (wh, km) = (value_type(self, "Wh")?, value_type(self, "km")?);
+        let rate = value_type(self, "WhPerKm")?;
+        let capacity = self.field(bike, "capacity", of(wh))?;
+        let consumption = self.field(bike, "consumption", of(rate))?;
+        let range = self.field(bike, "range", of(km))?;
+        let battery_part = self.field(bike, "battery", of(battery))?;
+        let motor_part = self.field(bike, "motor", of(motor))?;
+        let law_part = self.field(bike, "rideRange", of(law))?;
+        let port = |s: &mut Self, block, name, t| s.create(block, name, ElementKind::port(of(t)));
+        let charge = port(self, bike, "charge", wh)?;
+        let power_out = port(self, battery, "out", wh)?;
+        let power_in = port(self, motor, "in", wh)?;
+        let p_range = port(self, law, "range", km)?;
+        let p_capacity = port(self, law, "capacity", wh)?;
+        let p_consumption = port(self, law, "consumption", rate)?;
+
+        let n_bike = self.class_box(d, bike, (60.0, 60.0))?;
+        let n_battery = self.class_box(d, battery, (40.0, 380.0))?;
+        let n_motor = self.class_box(d, motor, (220.0, 380.0))?;
+        self.class_box(d, law, (380.0, 60.0))?;
+        self.class_box(d, wh, (380.0, 260.0))?;
+        self.class_box(d, km, (510.0, 260.0))?;
+        self.class_box(d, rate, (640.0, 260.0))?;
+        for part in [n_battery, n_motor] {
+            palette::connect(self.tx, d, EdgeTool::Composition, n_bike, part)?;
+        }
+
+        // Inside the bike: the block itself is the frame, from (10, 10) to (490, 310).
+        let half = umlcraft_notation::composite::PORT_SIZE / 2.0;
+        let pin = |s: &mut Self, d, port, (x, y): (f32, f32)| {
+            s.node(d, port, (x - half, y - half, 2.0 * half, 2.0 * half))
+        };
+        let d = edit::create_diagram(self.tx, bike, DiagramKind::InternalBlock, "Drive")?;
+        let n_battery = self.node(d, battery_part, (90.0, 120.0, 130.0, 70.0))?;
+        self.node(d, motor_part, (350.0, 120.0, 120.0, 70.0))?;
+        let n_charge = pin(self, d, charge, (10.0, 155.0))?;
+        let n_out = pin(self, d, power_out, (220.0, 155.0))?;
+        let n_in = pin(self, d, power_in, (350.0, 155.0))?;
+        palette::connect(self.tx, d, EdgeTool::Connector, n_charge, n_battery)?;
+        palette::connect(self.tx, d, EdgeTool::Connector, n_out, n_in)?;
+
+        let d = edit::create_diagram(self.tx, bike, DiagramKind::Parametric, "Range")?;
+        // Wider than a new one, with room for the names of the parameters.
+        let frame = self.tx.model().view_of(d)?.presentations()[0].id;
+        self.tx.set_bounds(d, frame, Rect::new(10.0, 10.0, 680.0, 300.0))?;
+        let size = NodeTool::ValueProperty.default_size();
+        let value = |s: &mut Self, element, y| {
+            s.node(d, element, (40.0, y, size.width + 40.0, size.height))
+        };
+        let n_capacity = value(self, capacity, 60.0)?;
+        let n_consumption = value(self, consumption, 140.0)?;
+        let n_range = value(self, range, 230.0)?;
+        self.node(d, law_part, (400.0, 60.0, 260.0, 130.0))?;
+        for (port, at, value) in [
+            (p_capacity, (400.0, 85.0), n_capacity),
+            (p_consumption, (400.0, 165.0), n_consumption),
+            (p_range, (530.0, 190.0), n_range),
+        ] {
+            let parameter = pin(self, d, port, at)?;
+            palette::connect(self.tx, d, EdgeTool::Binding, value, parameter)?;
         }
         Ok(())
     }

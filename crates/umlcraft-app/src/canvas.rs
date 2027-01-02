@@ -1089,7 +1089,13 @@ impl DiagramCanvas {
         let Figure::Classifier { compartments, .. } = &self.scene.node(single)?.figure else {
             return None;
         };
-        let takes = compartments.iter().copied().filter(|&c| c != Compartment::Slots).collect();
+        let takes = compartments
+            .iter()
+            .copied()
+            .filter(|&c| {
+                !matches!(c, Compartment::Slots | Compartment::Equations | Compartment::Ports)
+            })
+            .collect();
         Some((single, takes))
     }
 
@@ -1360,7 +1366,9 @@ impl DiagramCanvas {
             Tool::Node(node_tool) => {
                 // A port goes where it is clicked, on the border there.
                 let origin = match node_tool {
-                    NodeTool::Port => MPoint::new(p.x - PORT_SIZE / 2.0, p.y - PORT_SIZE / 2.0),
+                    tool if tool.is_port() => {
+                        MPoint::new(p.x - PORT_SIZE / 2.0, p.y - PORT_SIZE / 2.0)
+                    }
                     // These go on the lifeline clicked, at the height clicked.
                     NodeTool::StateInvariant | NodeTool::Termination => p,
                     _ => snap_point(p),
@@ -1768,7 +1776,9 @@ impl DiagramCanvas {
             handles.push(HoverHandle::Connect);
         }
         if let Figure::Classifier { compartments, .. } = &node.figure {
-            let takes = compartments.iter().filter(|&&c| c != Compartment::Slots);
+            let takes = compartments.iter().filter(|&&c| {
+                !matches!(c, Compartment::Slots | Compartment::Equations | Compartment::Ports)
+            });
             handles.extend(takes.map(|&c| HoverHandle::AddMember(c)));
         }
         (!handles.is_empty()).then_some(Hover { node: node.id, handles })
@@ -2243,7 +2253,11 @@ impl DiagramCanvas {
                         menu.menu(t!("menu.add_literal"), Box::new(AddLiteral))
                     }
                     // "Add attribute" above covers the rows of an ER table.
-                    Compartment::Slots | Compartment::ErKeys | Compartment::ErColumns => menu,
+                    Compartment::Slots
+                    | Compartment::ErKeys
+                    | Compartment::ErColumns
+                    | Compartment::Equations
+                    | Compartment::Ports => menu,
                 };
             }
             menu = menu.separator();

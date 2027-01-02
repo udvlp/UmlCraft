@@ -572,7 +572,12 @@ fn activity(model: &Model, activity: Id, out: &mut Vec<Finding>) {
             Some(ElementKind::ActivityEdge(e)) => flows
                 .entry(action_of(e.source))
                 .or_default()
-                .push((child, action_of(e.target), e.guard.trim().is_empty())),
+                // A probability says when as well as a guard.
+                .push((
+                    child,
+                    action_of(e.target),
+                    e.guard.trim().is_empty() && e.probability.trim().is_empty(),
+                )),
             _ => {}
         }
     }

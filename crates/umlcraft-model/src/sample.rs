@@ -274,9 +274,8 @@ pub fn order_system() -> (Document, OrderSystem) {
                 (cancel, cancelled, "", vec![]),
             ] {
                 let kind = ElementKind::ActivityEdge(ActivityEdgeProps {
-                    source: from.0,
-                    target: to.0,
                     guard: guard.into(),
+                    ..ActivityEdgeProps::new(from.0, to.0)
                 });
                 let flow = tx.create(activity, ElementData::new("", kind))?;
                 tx.add_edge(activity_diagram, Some(flow), from.1, to.1, waypoints)?;
@@ -759,9 +758,8 @@ pub fn order_system() -> (Document, OrderSystem) {
                 (print, end, ""),
             ] {
                 let kind = ElementKind::ActivityEdge(ActivityEdgeProps {
-                    source: from.0,
-                    target: to.0,
                     guard: guard.into(),
+                    ..ActivityEdgeProps::new(from.0, to.0)
                 });
                 let flow = tx.create(billing_activity, ElementData::new("", kind))?;
                 tx.add_edge(flowchart, Some(flow), from.1, to.1, vec![])?;

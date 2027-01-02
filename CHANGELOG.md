@@ -3,6 +3,21 @@
 What changed from release to release. The [README](README.md) describes what UmlCraft can do
 today.
 
+## Unreleased
+
+- **SysML block diagrams**: block definition diagrams with blocks, constraint blocks and value
+  types, internal block diagrams with parts, ports and connectors, and parametric diagrams that
+  bind the values of a block to the parameters of its equations. MCP clients create them as
+  `block_definition`, `internal_block` and `parametric`. Projects are saved in file format 11,
+  which older versions of UmlCraft refuse to open.
+- **SysML use case, sequence, state machine and activity diagrams**: in a frame with SysML's
+  header (`act [activity] Ride [Overview]`), which the properties panel switches on and off.
+  Activities add control operators, «allocate» partitions, continuous and discrete flows, and
+  rates and probabilities. Partitions and activity nodes now show SysML's stereotypes.
+- **New diagram** groups the kinds of diagrams by family, UML, SysML, data and processes, and
+  others, in the ribbon as in the model tree. SysML lists its nine diagrams, those it takes
+  from UML too; its package diagram is a class diagram.
+
 ## 0.31.3 – 2026-12-31
 
 - **Linux**: a further update of the D-Bus libraries closes two more security flaws

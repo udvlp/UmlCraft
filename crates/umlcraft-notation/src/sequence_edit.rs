@@ -2014,10 +2014,21 @@ fn fit_frame(tx: &mut Tx<'_>, diagram: Id) -> Result<()> {
         return Ok(());
     };
     let heads = g.lanes.iter().map(|l| l.head.y).reduce(f32::min).unwrap_or(content.y);
-    let wanted = Rect::from_corners(
+    let mut wanted = Rect::from_corners(
         umlcraft_model::Point::new(content.x - FRAME_MARGIN, heads - FRAME_ABOVE_HEADS),
         umlcraft_model::Point::new(content.right() + FRAME_MARGIN, content.bottom() + FRAME_MARGIN),
     );
+    // SysML's header is long: the frame is at least as wide as its tab.
+    if let Some((keyword, name)) = crate::sysml::header(tx.model(), diagram) {
+        let (figure, _) = crate::sequence::frame_with_header(
+            keyword,
+            &name,
+            wanted,
+            diagram,
+            &crate::arial::ArialMeasure,
+        );
+        wanted = crate::sysml::around_tab(wanted, &figure);
+    }
     match g.diagram_frame {
         None => {
             let frame = Presentation::node(Some(diagram), wanted);

@@ -1549,32 +1549,45 @@ pub enum NewItem {
     ExtensionPoint,
     TemplateParameter,
     Diagram(DiagramKind),
+    /// A diagram SysML takes from UML, drawn as SysML's.
+    SysmlDiagram(DiagramKind),
     /// A class diagram whose palette starts with Object and Link.
     ObjectDiagram,
+    /// A class diagram named for the packages it is to show, as SysML has one.
+    PackageDiagram,
     Structogram,
 }
 
-/// The kinds of diagrams in blocks, each the key of its name (`menu.new_<key>`) and its kinds.
+/// The kinds of diagrams by family, SysML's nine with those it takes from UML, each the key of its name (`menu.new_<key>`) and its kinds.
 pub const DIAGRAM_BLOCKS: [(&str, &[NewItem]); 4] = [
     (
-        "structure",
+        "uml",
         &[
             NewItem::Diagram(DiagramKind::Class),
             NewItem::ObjectDiagram,
             NewItem::Diagram(DiagramKind::Component),
             NewItem::Diagram(DiagramKind::CompositeStructure),
             NewItem::Diagram(DiagramKind::Deployment),
-        ],
-    ),
-    (
-        "behavior",
-        &[
             NewItem::Diagram(DiagramKind::UseCase),
             NewItem::Diagram(DiagramKind::Activity),
             NewItem::Diagram(DiagramKind::StateMachine),
             NewItem::Diagram(DiagramKind::Sequence),
             NewItem::Diagram(DiagramKind::Communication),
             NewItem::Diagram(DiagramKind::Timing),
+        ],
+    ),
+    (
+        "sysml",
+        &[
+            NewItem::Diagram(DiagramKind::BlockDefinition),
+            NewItem::Diagram(DiagramKind::InternalBlock),
+            NewItem::Diagram(DiagramKind::Parametric),
+            NewItem::Diagram(DiagramKind::Requirement),
+            NewItem::PackageDiagram,
+            NewItem::SysmlDiagram(DiagramKind::UseCase),
+            NewItem::SysmlDiagram(DiagramKind::Activity),
+            NewItem::SysmlDiagram(DiagramKind::Sequence),
+            NewItem::SysmlDiagram(DiagramKind::StateMachine),
         ],
     ),
     (
@@ -1588,9 +1601,8 @@ pub const DIAGRAM_BLOCKS: [(&str, &[NewItem]); 4] = [
         ],
     ),
     (
-        "planning",
+        "other",
         &[
-            NewItem::Diagram(DiagramKind::Requirement),
             NewItem::Diagram(DiagramKind::RequirementTable),
             NewItem::Diagram(DiagramKind::TraceabilityMap),
             NewItem::Diagram(DiagramKind::MindMap),
@@ -1616,11 +1628,11 @@ impl NewItem {
             Self::TemplateParameter => {
                 kind.can_own(&ElementKind::TemplateParameter(TemplateParameterProps::default()))
             }
-            Self::Diagram(d) => match edit::behavior_of(d) {
+            Self::Diagram(d) | Self::SysmlDiagram(d) => match edit::behavior_of(d) {
                 Some(behavior) => kind.can_own(&behavior),
                 None => kind.can_own(&ElementKind::diagram(d)),
             },
-            Self::ObjectDiagram | Self::Structogram => {
+            Self::ObjectDiagram | Self::PackageDiagram | Self::Structogram => {
                 kind.can_own(&ElementKind::diagram(DiagramKind::Class))
             }
         }
@@ -1653,7 +1665,12 @@ impl NewItem {
             Self::Diagram(DiagramKind::MindMap) => "diagram.mindMap".into(),
             Self::Diagram(DiagramKind::TraceabilityMap) => "diagram.traceabilityMap".into(),
             Self::Diagram(DiagramKind::Timing) => "diagram.timing".into(),
+            Self::Diagram(DiagramKind::BlockDefinition) => "diagram.blockDefinition".into(),
+            Self::Diagram(DiagramKind::InternalBlock) => "diagram.internalBlock".into(),
+            Self::Diagram(DiagramKind::Parametric) => "diagram.parametric".into(),
+            Self::SysmlDiagram(kind) => Self::Diagram(kind).key(),
             Self::ObjectDiagram => "diagram.object".into(),
+            Self::PackageDiagram => "diagram.package".into(),
             Self::Structogram => "kind.structogram".into(),
         }
     }
@@ -1686,7 +1703,9 @@ impl Workspace {
                     ElementKind::ErAttribute(umlcraft_notation::er::parse_column(text, key).1),
                 )
             }
-            scene::Compartment::Slots => return None,
+            scene::Compartment::Slots
+            | scene::Compartment::Equations
+            | scene::Compartment::Ports => return None,
         };
         let literal = compartment == scene::Compartment::Literals;
         let column =
@@ -1748,7 +1767,11 @@ impl Workspace {
     /// Creates `item` in `owner` as one undo step and selects it; returns the new element.
     pub fn add_item(&mut self, owner: Id, item: NewItem) -> Option<Id> {
         let keep_words = match item {
-            NewItem::Diagram(_) | NewItem::ObjectDiagram | NewItem::ExtensionPoint => true,
+            NewItem::Diagram(_)
+            | NewItem::SysmlDiagram(_)
+            | NewItem::ObjectDiagram
+            | NewItem::PackageDiagram
+            | NewItem::ExtensionPoint => true,
             NewItem::Structogram => false,
             NewItem::Element(tool) => keeps_words(tool),
             _ => false,
@@ -1785,6 +1808,14 @@ impl Workspace {
                 }
                 // Packages are made on purpose, never along with a diagram.
                 NewItem::Diagram(kind) => edit::create_diagram(tx, owner, kind, &name),
+                NewItem::SysmlDiagram(kind) => {
+                    let diagram = edit::create_diagram(tx, owner, kind, &name)?;
+                    umlcraft_notation::sysml::set_sysml(tx, diagram, true)?;
+                    Ok(diagram)
+                }
+                NewItem::PackageDiagram => {
+                    edit::create_diagram(tx, owner, DiagramKind::Class, &name)
+                }
                 NewItem::ObjectDiagram => edit::create_object_diagram(tx, owner, &name),
                 NewItem::Structogram => {
                     let text = free_structogram_text(tx.model(), owner, &base);
@@ -1797,7 +1828,13 @@ impl Workspace {
                 }
             }
         })?;
-        if matches!(item, NewItem::Diagram(_) | NewItem::ObjectDiagram | NewItem::Structogram) {
+        if matches!(
+            item,
+            NewItem::Diagram(_)
+                | NewItem::ObjectDiagram
+                | NewItem::PackageDiagram
+                | NewItem::Structogram
+        ) {
             self.open_diagram(id);
         }
         self.select_element(id);
@@ -1960,6 +1997,8 @@ fn keeps_words(tool: NodeTool) -> bool {
             | NodeTool::SystemBoundary
             | NodeTool::Action
             | NodeTool::CallBehavior
+            | NodeTool::ControlOperator
+            | NodeTool::AllocatePartition
             | NodeTool::SendSignal
             | NodeTool::AcceptEvent
             | NodeTool::AcceptTimeEvent
@@ -2083,12 +2122,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_kind_of_diagram_is_in_one_block_of_the_new_menu() {
+    fn every_kind_of_diagram_is_in_the_new_menu() {
         let blocks: Vec<NewItem> =
             super::DIAGRAM_BLOCKS.iter().flat_map(|(_, kinds)| kinds.iter().copied()).collect();
         let mut all: Vec<NewItem> = DiagramKind::ALL.into_iter().map(NewItem::Diagram).collect();
-        all.extend([NewItem::ObjectDiagram, NewItem::Structogram]);
-        assert_eq!(blocks.len(), all.len());
+        all.extend([NewItem::ObjectDiagram, NewItem::PackageDiagram, NewItem::Structogram]);
         for item in all {
             assert!(blocks.contains(&item), "{item:?}");
         }
@@ -2405,6 +2443,15 @@ mod tests {
         assert_eq!(diagram.kind().as_diagram(), Some(DiagramKind::Class));
         assert_eq!(diagram.owner(), Some(root));
         assert_eq!(ws.active_diagram, Some(objects));
+        // One of SysML's says so and starts with its frame.
+        let act = ws.add_item(root, NewItem::SysmlDiagram(DiagramKind::Activity)).unwrap();
+        let model = ws.doc.model();
+        assert!(matches!(model.get(act).unwrap().kind(), ElementKind::Diagram(p) if p.sysml));
+        assert_eq!(model.view(act).unwrap().presentations()[0].element, Some(act));
+        // So is a package diagram, but for its name.
+        let shown = ws.add_item(root, NewItem::PackageDiagram).unwrap();
+        assert_eq!(ws.doc.model().diagram_kind(shown), Some(DiagramKind::Class));
+        assert_eq!(ws.active_diagram, Some(shown));
         assert_eq!(packages(&ws), before);
     }
 

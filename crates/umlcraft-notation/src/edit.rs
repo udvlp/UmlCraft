@@ -248,7 +248,10 @@ pub fn behavior_of(kind: DiagramKind) -> Option<ElementKind> {
         | DiagramKind::RequirementTable
         | DiagramKind::CrudMatrix
         | DiagramKind::MindMap
-        | DiagramKind::TraceabilityMap => None,
+        | DiagramKind::TraceabilityMap
+        | DiagramKind::BlockDefinition
+        | DiagramKind::InternalBlock
+        | DiagramKind::Parametric => None,
     }
 }
 
@@ -269,6 +272,16 @@ pub fn create_diagram(tx: &mut Tx<'_>, owner: Id, kind: DiagramKind, name: &str)
         None if kind == DiagramKind::Requirement => {
             let diagram = tx.create(owner, diagram)?;
             tx.add_node(diagram, Some(diagram), REQUIREMENT_FRAME)?;
+            Ok(diagram)
+        }
+        // So do SysML's diagrams of blocks.
+        None if matches!(
+            kind,
+            DiagramKind::BlockDefinition | DiagramKind::InternalBlock | DiagramKind::Parametric
+        ) =>
+        {
+            let diagram = tx.create(owner, diagram)?;
+            crate::sysml::start(tx, diagram)?;
             Ok(diagram)
         }
         // A mind map starts with its central topic, named like the diagram.

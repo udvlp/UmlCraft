@@ -206,10 +206,12 @@ pub fn add_to_axes(model: &Model, props: &mut CrudMatrixProps, id: Id) -> bool {
     };
     let (axis, group) = match e.kind() {
         ElementKind::Diagram(d) => match d.diagram {
-            DiagramKind::EntityRelationship | DiagramKind::Class => (
-                &mut props.columns,
-                CrudGroup { diagram: Some(id), members: shown(ElementKind::is_crud_data) },
-            ),
+            DiagramKind::EntityRelationship | DiagramKind::Class | DiagramKind::BlockDefinition => {
+                (
+                    &mut props.columns,
+                    CrudGroup { diagram: Some(id), members: shown(ElementKind::is_crud_data) },
+                )
+            }
             DiagramKind::UseCase
             | DiagramKind::Activity
             | DiagramKind::Flowchart

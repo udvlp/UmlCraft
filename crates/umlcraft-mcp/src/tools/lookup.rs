@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 18] = [
+pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 21] = [
     ("class", DiagramKind::Class),
     ("use_case", DiagramKind::UseCase),
     ("sequence", DiagramKind::Sequence),
@@ -21,6 +21,9 @@ pub(super) const DIAGRAM_KINDS: [(&str, DiagramKind); 18] = [
     ("mind_map", DiagramKind::MindMap),
     ("traceability_map", DiagramKind::TraceabilityMap),
     ("timing", DiagramKind::Timing),
+    ("block_definition", DiagramKind::BlockDefinition),
+    ("internal_block", DiagramKind::InternalBlock),
+    ("parametric", DiagramKind::Parametric),
 ];
 
 /// How requirement tables sort their rows, as `table_order` names them.

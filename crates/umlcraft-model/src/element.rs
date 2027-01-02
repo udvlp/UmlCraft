@@ -819,6 +819,10 @@ pub struct ActivityNodeProps {
     /// for none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub upper_bound: String,
+    /// Object nodes: how many objects pass per time (SysML's `{rate=5/s}`), as written; empty
+    /// for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rate: String,
     /// Object nodes: objects flow in and out while the action runs (`{stream}`).
     #[serde(default, skip_serializing_if = "is_default")]
     pub is_stream: bool,
@@ -881,7 +885,7 @@ impl ActivityNodeKind {
 impl ActivityNodeProps {
     /// The object node properties as UML writes them below the node: `{create}`,
     /// `{ordering=FIFO}`, `{upperBound=3}`, `{control}`, `{stream}`, in Astah's order, which
-    /// puts the effect last for activity parameters.
+    /// puts the effect last for activity parameters; then SysML's `{rate=5/s}`.
     pub fn property_lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
         let effect = self.effect.map(|e| format!("{{{}}}", e.as_str()));
@@ -904,6 +908,9 @@ impl ActivityNodeProps {
         if self.is_stream {
             lines.push("{stream}".to_owned());
         }
+        if !self.rate.is_empty() {
+            lines.push(format!("{{rate={}}}", self.rate));
+        }
         lines
     }
 }
@@ -918,6 +925,41 @@ pub struct ActivityEdgeProps {
     /// Condition for taking the flow, without brackets.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub guard: String,
+    /// SysML: how much flows per time (`5/s`), as written; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rate: String,
+    /// SysML: how likely the flow is taken out of a decision or an object node (`0.9`), as
+    /// written; empty for none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub probability: String,
+}
+
+impl ActivityEdgeProps {
+    /// A flow with nothing said about it.
+    pub fn new(source: Id, target: Id) -> Self {
+        Self {
+            source,
+            target,
+            guard: String::new(),
+            rate: String::new(),
+            probability: String::new(),
+        }
+    }
+
+    /// The guard, rate and probability as written at the flow: `[full] {rate=5/s}`; empty for
+    /// none.
+    pub fn label(&self) -> String {
+        [
+            ("[", &self.guard, "]"),
+            ("{rate=", &self.rate, "}"),
+            ("{probability=", &self.probability, "}"),
+        ]
+        .into_iter()
+        .filter(|(_, text, _)| !text.trim().is_empty())
+        .map(|(before, text, after)| format!("{before}{}{after}", text.trim()))
+        .collect::<Vec<_>>()
+        .join(" ")
+    }
 }
 
 /// Internal activities of a state, as `entry / …`, `do / …` and `exit / …`, and the state
@@ -1244,6 +1286,10 @@ pub struct DiagramProps {
     /// instead of its name above a line with nothing below (as Astah draws every state).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub simple_states: bool,
+    /// Use case, sequence, state machine and activity diagrams: drawn as SysML's, with its
+    /// header in the frame (`act [activity] Ride [Overview]`) and its tools in the palette.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sysml: bool,
 }
 
 impl DiagramProps {
@@ -1267,6 +1313,7 @@ impl DiagramProps {
             trace: crate::trace::TraceabilityProps::default(),
             timing: crate::timing::TimingProps::default(),
             simple_states: false,
+            sysml: false,
         }
     }
 }
@@ -1796,7 +1843,7 @@ impl ElementKind {
     }
 
     pub fn flow(source: Id, target: Id) -> Self {
-        Self::ActivityEdge(ActivityEdgeProps { source, target, guard: String::new() })
+        Self::ActivityEdge(ActivityEdgeProps::new(source, target))
     }
 
     pub fn pseudostate(pseudostate: PseudostateKind) -> Self {
