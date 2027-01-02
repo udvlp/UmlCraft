@@ -1,0 +1,58 @@
+# Compiles umlcraft and umlcraft-cli for every pushed branch and keeps the programs as workflow
+# artifacts, to try a branch without a release. They are neither signed nor packaged; release.yml
+# does that.
+
+name: Build
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows
+            os: windows-latest
+            exe: .exe
+          # The oldest available Ubuntu keeps the glibc requirement low.
+          - name: Linux
+            os: ubuntu-22.04
+          - name: macOS
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install GPUI build dependencies
+        if: runner.os == 'Linux'
+        run: bash packaging/linux/install-build-deps.sh
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build
+        run: cargo build --release --locked -p umlcraft-app -p umlcraft-cli
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: umlcraft-${{ matrix.name }}
+          path: |
+            target/release/umlcraft${{ matrix.exe }}
+            target/release/umlcraft-cli${{ matrix.exe }}
+          if-no-files-found: error
+          retention-days: 14
