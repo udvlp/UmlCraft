@@ -1498,6 +1498,8 @@ impl Importer<'_> {
             // Object node properties are tagged values of Astah's own.
             let tag = |key: &str| r.tag(vertex, key);
             let props = ActivityNodeProps {
+                // SysML's, which Astah Professional does not keep.
+                rate: String::new(),
                 node,
                 type_ref,
                 in_state,

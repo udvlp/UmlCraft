@@ -303,9 +303,7 @@ pub struct SelectTool {
 #[derive(Clone, PartialEq, Debug, Action)]
 #[action(namespace = umlcraft, no_json)]
 pub struct NewDiagram {
-    pub kind: umlcraft_model::DiagramKind,
-    /// A class diagram drawn as an object diagram.
-    pub objects: bool,
+    pub item: workspace::NewItem,
 }
 
 /// Opens a tab of the ribbon.

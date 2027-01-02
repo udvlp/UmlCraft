@@ -702,7 +702,7 @@ pub fn tidy(
                 | Figure::Component { .. }
                 | Figure::Artifact { .. }
                 | Figure::Structured { .. }
-                | Figure::Part
+                | Figure::Part { .. }
         );
         let lane = matches!(n.figure, Figure::Partition { .. });
         nodes.push(Node { id: n.id, rect: n.rect, parent: None, container, fixed: lane, lane });

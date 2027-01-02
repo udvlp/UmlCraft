@@ -29,6 +29,7 @@ pub(super) fn create_diagram(host: &mut dyn Host, args: &Value) -> Outcome {
         };
         // Checked above.
         tx.update(diagram, |d| drop(set_diagram_settings(&mut d.kind, args)))?;
+        umlcraft_notation::sysml::add_frame(tx, diagram)?;
         if let Some(notation) = notation {
             er::set_notation(tx, diagram, notation, measure)?;
         }

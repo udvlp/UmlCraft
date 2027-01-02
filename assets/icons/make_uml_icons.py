@@ -276,6 +276,25 @@ ICONS = {
     'generalization': [path('M2.5 9.5H11.5'), path('M11.5 5.5L17.5 9.5L11.5 13.5Z')],
     'realization': [dashed('M11 9.5H2'), path('M11.5 5.5L17.5 9.5L11.5 13.5Z')],
     'dependency': [dashed('M17 9.5H2'), OPEN_HEAD],
+    # SysML: a block with its keyword, a constraint block with its braces, a value type, and
+    # properties inside a block: a value, a rounded constraint and its parameter.
+    'block': [BOX, path('M2.5 9.5H17.5M7 6.5H13')],
+    'constraintBlock': [BOX, path('M2.5 7.5H17.5'),
+                        path('M8 9.5H7V11.5L6 12L7 12.5V14.5H8M12 9.5H13V11.5L14 12L13 12.5V14.5H12')],
+    'valueType': [BOX, path('M2.5 7.5H17.5M7.5 10L10 14L12.5 10')],
+    'valueProperty': [BOX, path('M2.5 7.5H17.5'), rect(5.5, 10, 9, 4), dot(10, 12, 1)],
+    'constraintProperty': [rect(2.5, 4.5, 15, 11, 4), path('M7.5 9H12.5M7.5 11.5H12.5')],
+    'constraintParameter': [rect(5.5, 3.5, 12, 13, 4), rect(3, 8, 5, 4, extra=FILL)],
+    'bindingConnector': [rect(2.5, 7.5, 4, 5), rect(13.5, 7.5, 4, 5), path('M6.5 10H13.5'),
+                         path('M8.5 5H11.5M8.5 7H11.5')],
+    # Activities: a call behavior action with a switch for its rake, a partition with its
+    # stereotype's line, flows with a wave or dots above.
+    'controlOperator': [rect(2.5, 4.5, 15, 11, 3.5), path('M5.5 11.5H8.5L12 8.5M12 11.5H14.5')],
+    'allocatePartition': [rect(2.5, 2.5, 15, 15, 2), path('M2.5 8.5H17.5M9.5 8.5V17.5M6.5 5.5H13.5')],
+    'continuousFlow': NAVIGABLE + [path('M3.5 5Q5.25 2 7 5T10.5 5')],
+    'discreteFlow': NAVIGABLE + [dot(4, 4.5, 1), dot(7.5, 4.5, 1), dot(11, 4.5, 1)],
+    # An internal block diagram: two parts joined inside a block.
+    'internalBlock': [BOX, rect(4.5, 8, 4, 4), rect(11.5, 8, 4, 4), path('M8.5 10H11.5')],
     # Requirement diagrams: a requirement's box with its stereotype above the line and its
     # text below, a test case's with a check mark; the relations are dependencies, low, with
     # a sign above: a fork (derive), two sheets (copy), a check (satisfy), a checked box

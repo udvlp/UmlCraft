@@ -268,6 +268,10 @@ pub enum Compartment {
     ErKeys,
     /// ER diagrams in IE and IDEF1X: an entity's other attributes, or a relationship's.
     ErColumns,
+    /// SysML: the equations of a constraint block.
+    Equations,
+    /// SysML: the parameters of a constraint block, or the ports of a block.
+    Ports,
 }
 
 /// A compartment of a classifier box under a point, for adding a member to it.
@@ -299,11 +303,12 @@ pub fn compartment_of(scene: &Scene, node: Id, compartment: Compartment) -> Opti
     compartment_hit(n, compartments.iter().position(|&c| c == compartment)?)
 }
 
-/// The `i`th compartment of the box `n`, unless it lists an object's slots.
+/// The `i`th compartment of the box `n`, unless it lists what is not typed in there: an object's
+/// slots, or a block's equations and ports.
 fn compartment_hit(n: &NodeShape, i: usize) -> Option<CompartmentHit> {
     let (separators, compartments) = n.figure.compartments()?;
     let compartment = *compartments.get(i)?;
-    if compartment == Compartment::Slots {
+    if matches!(compartment, Compartment::Slots | Compartment::Equations | Compartment::Ports) {
         return None;
     }
     let top = *separators.get(i)?;
@@ -509,12 +514,16 @@ pub enum Figure {
         depth: f32,
     },
     /// Composite structure diagrams: a structured class, its name above the line at `separator`
-    /// and its parts below it.
+    /// and its parts below it. SysML draws the block a diagram belongs to as the diagram's
+    /// frame, with its header in `tab`.
     Structured {
         separator: f32,
+        tab: Option<Rect>,
     },
-    /// A part inside a structured class.
-    Part,
+    /// A part inside a structured class; SysML's constraint properties are rounded.
+    Part {
+        rounded: bool,
+    },
     /// A port: a small square on the border of a class or a part, its name outside; where the
     /// style places it (`name_placed`, as Astah keeps it), or beside the port.
     Port {
@@ -1624,7 +1633,8 @@ fn build_with(
     }
     let is_sequence = kind == Some(DiagramKind::Sequence);
     let is_timing = kind == Some(DiagramKind::Timing);
-    if kind == Some(DiagramKind::CompositeStructure) {
+    if kind.is_some_and(DiagramKind::shows_parts) {
+        crate::sysml::frame_block(model, diagram, &mut nodes, measure);
         place_port_names(&mut nodes);
     }
     aim_sockets(view, &mut nodes);
@@ -2095,8 +2105,13 @@ fn package_frame(model: &Model, diagram: Id, nodes: &mut [NodeShape], measure: &
         _ => ("pkg", 33.0, owner_name().to_owned()),
     };
     frame.rect = r;
-    (frame.figure, frame.rows) =
-        sequence::frame_with_tab(keyword, name_x, &name, r, diagram, measure);
+    (frame.figure, frame.rows) = match crate::sysml::header(model, diagram) {
+        Some((keyword, name)) => sequence::frame_with_header(keyword, &name, r, diagram, measure),
+        None => sequence::frame_with_tab(keyword, name_x, &name, r, diagram, measure),
+    };
+    if crate::sysml::header(model, diagram).is_some() {
+        frame.rect = crate::sysml::around_tab(frame.rect, &frame.figure);
+    }
 }
 
 fn is_interface(model: &Model, element: Option<Id>) -> bool {
@@ -2119,7 +2134,7 @@ fn layout_node(
     measure: &dyn TextMeasure,
 ) -> NodeShape {
     let element = p.element.and_then(|e| model.get(e));
-    let composite = kind == Some(DiagramKind::CompositeStructure);
+    let composite = kind.is_some_and(DiagramKind::shows_parts);
     let (rect, figure, rows) = match (element, &p.shape) {
         (_, Shape::Text { text, .. }) => layout_text(text, &p.style, bounds, measure),
         (_, Shape::Image { svg, .. }) => (bounds, Figure::Image { svg: svg.clone() }, Vec::new()),
@@ -2393,7 +2408,11 @@ fn layout_element(
         }
         ElementKind::Partition => {
             // The name centered in the header, which keeps its height.
-            let lines = name_lines(FONT_SIZE, false);
+            let mut lines = name_lines(FONT_SIZE, false);
+            if let Some(s) = crate::sysml::activity_stereotypes(e) {
+                let text = keyword_text(&s, measure.display().guillemets);
+                lines.insert(0, Line::new(text, FONT_SIZE, RowRole::Stereotype, None));
+            }
             let h = line_height(FONT_SIZE);
             let r = at_least(bounds, (widest(&lines, measure) + 20.0).max(40.0), PARTITION_HEADER);
             let top = r.y + (PARTITION_HEADER - h - h * more(&lines)) / 2.0;
@@ -2513,7 +2532,7 @@ fn layout_activity_node(
         ActivityNodeKind::InputPin | ActivityNodeKind::OutputPin => {
             Figure::Pin { arrow: None, exception: None }
         }
-        ActivityNodeKind::ActivityParameter => Figure::Part,
+        ActivityNodeKind::ActivityParameter => Figure::Part { rounded: false },
     };
     // A centered line of `text` whose top is at `top`, at least as wide as `r`.
     let below = |text: String, role: RowRole, element: Option<Id>, r: Rect, top: f32| {
@@ -2529,6 +2548,8 @@ fn layout_activity_node(
             Option<Id>,
         )>>()
     };
+    let stereotypes = crate::sysml::activity_stereotypes(e)
+        .map(|s| keyword_text(&s, measure.display().guillemets));
     match props.node {
         ActivityNodeKind::Initial
         | ActivityNodeKind::ActivityFinal
@@ -2571,11 +2592,15 @@ fn layout_activity_node(
         }
         // A pin keeps its size; its name, state and properties stand outside it, one per line.
         ActivityNodeKind::InputPin | ActivityNodeKind::OutputPin => {
-            let mut lines: Vec<(String, RowRole, Option<Id>)> =
-                text_lines(&object_label(model, e, props))
-                    .into_iter()
-                    .map(|t| (t, RowRole::Name, Some(id)))
-                    .collect();
+            let mut lines: Vec<(String, RowRole, Option<Id>)> = stereotypes
+                .into_iter()
+                .map(|t| (t, RowRole::Stereotype, None))
+                .chain(
+                    text_lines(&object_label(model, e, props))
+                        .into_iter()
+                        .map(|t| (t, RowRole::Name, Some(id))),
+                )
+                .collect();
             if !props.in_state.is_empty() {
                 lines.push((format!("[{}]", props.in_state), RowRole::Member, None));
             }
@@ -2614,7 +2639,8 @@ fn layout_activity_node(
         ActivityNodeKind::AcceptEvent => Some("signal receipt"),
         _ => None,
     }
-    .map(|k| keyword_text(k, measure.display().guillemets));
+    .map(|k| keyword_text(k, measure.display().guillemets))
+    .or(stereotypes);
     let width = bounds.width.max(min_width);
     let names = wrap(&text, width - 2.0 * pad_x, FONT_SIZE, measure);
     // Object nodes in a state show it as `[state]` in a line of its own below the name; the
@@ -3890,7 +3916,7 @@ pub fn with_contents(model: &Model, scene: &Scene, ids: &[Id]) -> Vec<Id> {
                     | Figure::Component { .. }
                     | Figure::Artifact { .. }
                     | Figure::Structured { .. }
-                    | Figure::Part
+                    | Figure::Part { .. }
             )
         {
             let substate = |n: &NodeShape| {
@@ -3967,6 +3993,12 @@ pub fn fitted_box(
     if let ElementKind::State(props) = element.kind() {
         let layout = layout_state(model, element, props, p.regions(), &p.style, bounds, measure);
         return Some(summary(layout));
+    }
+    // A property of a block grows for its text, so that its ports stay on its border.
+    if matches!(element.kind(), ElementKind::Attribute(_))
+        && crate::sysml::is_property(model, element)
+    {
+        return Some(summary(layout_part(model, element, &p.style, bounds, measure)));
     }
     // The head of a lifeline grows for its name; it never shrinks below the size it was given.
     if matches!(element.kind(), ElementKind::Lifeline(_)) {
@@ -4066,7 +4098,7 @@ fn layout_structured(
     let width = (widest(&header, measure) + 2.0 * BOX_PAD_X).max(MIN_CLASSIFIER_WIDTH);
     let r = at_least(bounds, width, header_h + 20.0);
     let (rows, _) = place_compartments(r, header, Vec::new(), None);
-    (r, Figure::Structured { separator: r.y + header_h }, rows)
+    (r, Figure::Structured { separator: r.y + header_h, tab: None }, rows)
 }
 
 /// A part on a composite structure diagram: a box with `name : Type [multiplicity]` centered
@@ -4080,18 +4112,36 @@ fn layout_part(
 ) -> (Rect, Figure, Vec<Row>) {
     let size = style.font_size.unwrap_or(FONT_SIZE);
     // As Astah writes a part: `- rear : Wheel[2]`.
-    let mut text = format!("{} {}", e.data().visibility.symbol(), e.name());
+    let sysml = crate::sysml::is_property(model, e);
+    let mut text = match sysml {
+        true => e.name().to_owned(),
+        false => format!("{} {}", e.data().visibility.symbol(), e.name()),
+    };
     if let ElementKind::Attribute(p) = e.kind() {
         text.push_str(&typed_suffix(model, &p.type_ref, p.multiplicity));
     }
-    let lines = Line::broken(&text, size, RowRole::Member, Some(e.id())).split();
+    let mut lines = Line::broken(&text, size, RowRole::Member, Some(e.id())).split();
+    // A constraint property shows the equations of its constraint block.
+    let constraint = crate::sysml::constraint_of(model, e.id()).filter(|_| sysml);
+    if let Some(constraint) = constraint {
+        lines.extend(equations(constraint, size, e.id()));
+    }
     let h = line_height(size);
     let block = h * lines.len() as f32;
     // Astah's parts grow only when the text needs more than 10 beside it and 9 above and below.
     let r = at_least(bounds, widest(&lines, measure) + 20.0, block + 18.0);
     // Astah centers the text in the box both ways.
     let first = Rect::new(r.x, r.center().y - block / 2.0, r.width, h);
-    (r, Figure::Part, stacked(lines, first, LabelAlign::Center))
+    let figure = Figure::Part { rounded: constraint.is_some() };
+    (r, figure, stacked(lines, first, LabelAlign::Center))
+}
+
+/// The constraints of `e` in braces, one per line, as rows of `row`.
+fn equations(e: &Element, size: f32, row: Id) -> impl Iterator<Item = Line> {
+    e.data()
+        .constraints
+        .iter()
+        .map(move |c| Line::new(format!("{{{c}}}"), size, RowRole::Stereotype, Some(row)))
 }
 
 /// What follows the name of a part or port: ` : Type` and `[multiplicity]`, where given.
@@ -4140,7 +4190,10 @@ fn place_port_names(nodes: &mut [NodeShape]) {
     let hosts: Vec<Rect> = nodes
         .iter()
         .filter(|n| {
-            matches!(n.figure, Figure::Structured { .. } | Figure::Part | Figure::Component { .. })
+            matches!(
+                n.figure,
+                Figure::Structured { .. } | Figure::Part { .. } | Figure::Component { .. }
+            )
         })
         .map(|n| n.rect)
         .collect();
@@ -4210,6 +4263,13 @@ fn layout_classifier(
     let mut stereotypes: Vec<String> = match kind {
         ElementKind::Interface(_) => vec!["interface".into()],
         ElementKind::Enumeration(_) => vec!["enumeration".into()],
+        // «valueType» stands for it.
+        ElementKind::DataType(_)
+            if !style.hide_stereotypes
+                && e.data().stereotypes.iter().any(|s| s == crate::sysml::VALUE_TYPE) =>
+        {
+            Vec::new()
+        }
         ElementKind::DataType(_) => vec!["dataType".into()],
         _ if is_abstract && !keyword && !says_so => vec!["abstract".into()],
         _ => Vec::new(),
@@ -4271,13 +4331,46 @@ fn layout_classifier(
     let operations = members(|k| matches!(k, ElementKind::Operation(_)));
     let mut compartments: Vec<Vec<Line>> = Vec::new();
     let mut kinds = Vec::new();
-    if !style.hide_attributes {
+    // SysML: a constraint block lists its equations and parameters, and attributes and
+    // operations only if it has any; a block also lists its ports.
+    let constraint = crate::sysml::is_constraint_block(e);
+    let titled = |title: &str, lines: Vec<Line>| -> Vec<Line> {
+        let mut heading = Line::new(title, size, RowRole::Stereotype, Some(id));
+        heading.italic = true;
+        std::iter::once(heading).chain(lines).collect()
+    };
+    let ports = || -> Vec<Line> {
+        let port = |c: &Element| match c.kind() {
+            ElementKind::Port(p) => {
+                let typed = typed_suffix(model, &p.type_ref, p.multiplicity);
+                let text = format!("{}{typed}", c.name());
+                Some(Line::new(text, size, RowRole::Stereotype, Some(c.id())))
+            }
+            _ => None,
+        };
+        e.children().iter().filter_map(|&c| model.get(c)).filter_map(port).collect()
+    };
+    if constraint {
+        compartments.push(titled("constraints", equations(e, size, id).collect()));
+        kinds.push(Compartment::Equations);
+        compartments.push(titled("parameters", ports()));
+        kinds.push(Compartment::Ports);
+    }
+    let wanted = |lines: &[Line], c| !constraint || !lines.is_empty() || spare == Some(c);
+    if !style.hide_attributes && wanted(&attributes, Compartment::Attributes) {
         compartments.push(attributes);
         kinds.push(Compartment::Attributes);
     }
-    if !style.hide_operations {
+    if !style.hide_operations && wanted(&operations, Compartment::Operations) {
         compartments.push(operations);
         kinds.push(Compartment::Operations);
+    }
+    if crate::sysml::is_block(e) {
+        let ports = ports();
+        if !ports.is_empty() {
+            compartments.push(titled("ports", ports));
+            kinds.push(Compartment::Ports);
+        }
     }
     // Astah lists an enumeration's literals in a compartment of their own at the bottom.
     if let ElementKind::Enumeration(_) = kind {
@@ -4757,9 +4850,9 @@ fn edge_for(line: LineParts<'_>, measure: &dyn TextMeasure) -> EdgeShape {
         },
         Some(ElementKind::ActivityEdge(p)) => {
             edge.target_marker = EndMarker::OpenArrow;
-            let guard = p.guard.trim();
-            if !guard.is_empty() {
-                label = join_label(label, format!("[{guard}]"));
+            let text = p.label();
+            if !text.is_empty() {
+                label = join_label(label, text);
             }
         }
         // The name is the data that flows.
@@ -7016,7 +7109,7 @@ mod tests {
         // Astah's polygons: (480,189) (472,200) (487,200) beside the object node …
         assert_eq!(mark(object), Some([p(480.0, 189.0), p(472.0, 200.0), p(487.0, 200.0)]));
         // … none on the parameter …
-        assert!(matches!(scene.node(parameter).unwrap().figure, Figure::Part));
+        assert!(matches!(scene.node(parameter).unwrap().figure, Figure::Part { .. }));
         // … and left of the pins, right of one on the right, lower for one on the bottom.
         let expected = [
             [p(228.0, 174.0), p(220.0, 185.0), p(235.0, 185.0)],

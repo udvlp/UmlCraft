@@ -182,10 +182,10 @@ menu:
   open_diagram: Open diagram
   new_prefix: "New:"
   new_element: New element
-  new_structure: Structure
-  new_behavior: Behavior
+  new_uml: UML
+  new_sysml: SysML
   new_data: Data and processes
-  new_planning: Requirements and ideas
+  new_other: Other
   rename: Rename
 tool:
   select: Select
@@ -291,6 +291,18 @@ tool:
   timeConstraint: Time constraint
   requirement: Requirement
   testCase: Test case
+  block: Block
+  constraintBlock: Constraint block
+  valueType: Value type
+  valueProperty: Value property
+  constraintProperty: Constraint property
+  constraintParameter: Constraint parameter
+  composition: Composition
+  bindingConnector: Binding connector
+  controlOperator: Control operator
+  allocatePartition: Allocate partition
+  continuousFlow: Continuous flow
+  discreteFlow: Discrete flow
   containment: Containment
   deriveReqt: Derive
   copyReqt: Copy
@@ -364,6 +376,16 @@ tool_tip:
   erLine: "One line for everything: attribute to what it describes, relationship to an entity (with [0,n]), IS-A to a super- or subtype (the first one to the supertype)"
   requirement: "A requirement: what the system must do, with an identifier and its text"
   testCase: "A test case that verifies requirements"
+  block: "A block: a part of a system, physical or not, as SysML's diagrams describe it"
+  constraintBlock: "A constraint block: equations, entered as constraints in the properties panel, and their parameters"
+  valueType: "A value type: a quantity such as a mass or a voltage, with its unit in the name or the documentation"
+  valueProperty: "A value of a block, such as its mass: click inside the block. It becomes an attribute of the block"
+  constraintProperty: "The use of a constraint block in a block: click inside the block. Its type is the constraint block whose equations it shows"
+  constraintParameter: "A parameter of an equation: click on or near the border of a constraint property. It belongs to the constraint block"
+  composition: "Drag from the whole to its part"
+  bindingConnector: "Drag between a value and a parameter: both are always equal"
+  continuousFlow: "Drag from one node to the next: the objects flow without a pause"
+  discreteFlow: "Drag from one node to the next: the objects come one at a time"
   containment: "Drag from a requirement to one it contains (or between test cases): the second becomes part of the first"
   deriveReqt: "Drag from the derived requirement to the one it is derived from"
   copyReqt: "Drag from the copy to the requirement it copies"
@@ -401,6 +423,7 @@ tool_tip:
 diagram:
   class: Class diagram
   object: Object diagram
+  package: Package diagram
   useCase: Use case diagram
   sequence: Sequence diagram
   activity: Activity diagram
@@ -418,6 +441,9 @@ diagram:
   mindMap: Mind map
   traceabilityMap: Traceability map
   timing: Timing diagram
+  blockDefinition: Block definition diagram
+  internalBlock: Internal block diagram
+  parametric: Parametric diagram
 panel:
   model: Model
   properties: Properties
@@ -437,6 +463,7 @@ prop:
   return_values: Show return values
   flat_message_numbers: Number straight through (1, 2, 3 instead of 2.1)
   simple_states: Simple states as their name alone
+  sysml: SysML frame and tools
   query: Query (changes nothing)
   end: End
   role: Role
@@ -529,6 +556,8 @@ prop:
   in_state: State
   ordering: Ordering
   upper_bound: Upper bound
+  rate: Rate
+  probability: Probability
   stream: Stream
   object_effect: Effect
   object_control: Control (control tokens)
@@ -760,6 +789,11 @@ export_dropped:
   componentDiagram: Component diagrams (exported as class diagrams)
   deploymentDiagram: Deployment diagrams (exported as class diagrams)
   compositeStructureDiagram: Composite structure diagrams (exported as class diagrams without parts and ports)
+  blockDefinitionDiagram: Block definition diagrams (exported as class diagrams)
+  internalBlockDiagram: Internal block diagrams (exported as composite structure diagrams)
+  parametricDiagram: Parametric diagrams (exported as composite structure diagrams)
+  rate: Rates of flows and object nodes
+  probability: Probabilities of flows
   erDiagram: ER diagrams
   erChenNotation: ER diagrams in Chen notation (exported in IE notation)
   erRelationship: ER relationships of more than two entities or with attributes of their own
@@ -1035,6 +1069,14 @@ kind:
   constraint: Constraint
   requirement: Requirement
   testCase: Test case
+  block: Block
+  constraintBlock: Constraint block
+  valueType: Value type
+  valueProperty: Value property
+  constraintProperty: Constraint property
+  constraintParameter: Constraint parameter
+  controlOperator: Control operator
+  allocatePartition: Allocate partition
   flowProcess: Process
   flowPredefinedProcess: Predefined process
   flowManualOperation: Manual operation

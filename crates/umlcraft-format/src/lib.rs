@@ -27,7 +27,7 @@ use umlcraft_model::{
 };
 
 pub const FORMAT_ID: &str = "umlcraft";
-pub const FORMAT_VERSION: u32 = 10;
+pub const FORMAT_VERSION: u32 = 11;
 pub const FILE_EXTENSION: &str = "ucraft";
 
 /// How deep the JSON of a project file may nest. The deepest structogram the model holds
@@ -68,7 +68,9 @@ type Migration = fn(&mut Value) -> Result<(), FormatError>;
 /// diagrams with their settings in `trace`) and timing diagrams (`timing` diagrams with their
 /// ticks in `timing`, lifelines' states in `timing`, `timingMessage`, `timingSpan` and
 /// `timingMark` shapes); older files have none. Version 10 adds pictures (`image` shapes,
-/// an SVG document each); older files have none. Each addition gets a new
+/// an SVG document each); older files have none. Version 11 adds SysML's `blockDefinition`,
+/// `internalBlock` and `parametric` diagrams, the diagrams' `sysml` setting and the `rate` and
+/// `probability` of activity nodes and flows; older files have none. Each addition gets a new
 /// version even when older files need no change: an older
 /// UmlCraft ignores fields it does not know, and would drop them on saving instead of refusing
 /// the newer file.
@@ -82,6 +84,8 @@ const MIGRATIONS: &[Migration] = &[
     |_| Ok(()),
     |_| Ok(()),
     // Version 10 adds pictures; older files have none.
+    |_| Ok(()),
+    // Version 11 adds SysML's diagrams of blocks; older files have none.
     |_| Ok(()),
 ];
 // One migration per version step.

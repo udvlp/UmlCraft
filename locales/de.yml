@@ -182,10 +182,10 @@ menu:
   open_diagram: Diagramm öffnen
   new_prefix: "Neu:"
   new_element: Neues Element
-  new_structure: Struktur
-  new_behavior: Verhalten
+  new_uml: UML
+  new_sysml: SysML
   new_data: Daten und Abläufe
-  new_planning: Anforderungen und Ideen
+  new_other: Weitere
   rename: Umbenennen
 tool:
   select: Auswahl
@@ -291,6 +291,18 @@ tool:
   timeConstraint: Zeitbedingung
   requirement: Anforderung
   testCase: Testfall
+  block: Block
+  constraintBlock: Constraint-Block
+  valueType: Werttyp
+  valueProperty: Werteigenschaft
+  constraintProperty: Constraint-Eigenschaft
+  constraintParameter: Constraint-Parameter
+  composition: Komposition
+  bindingConnector: Bindungskonnektor
+  controlOperator: Steueroperator
+  allocatePartition: Zuordnungspartition
+  continuousFlow: Kontinuierlicher Fluss
+  discreteFlow: Diskreter Fluss
   containment: Enthält
   deriveReqt: Abgeleitet
   copyReqt: Kopie
@@ -364,6 +376,16 @@ tool_tip:
   erLine: "Eine Linie für alles: Attribut zu dem, was es beschreibt, Beziehung zu einer Entity (mit [0,n]), IS-A zu Ober- oder Untertyp (die erste zum Obertyp)"
   requirement: "Eine Anforderung: was das System können muss, mit Kennung und Text"
   testCase: "Ein Testfall, der Anforderungen prüft"
+  block: "Ein Block: ein Bestandteil eines Systems, materiell oder nicht, wie ihn die SysML-Diagramme beschreiben"
+  constraintBlock: "Ein Constraint-Block: Gleichungen, als Einschränkungen im Eigenschaftenbereich eingegeben, und ihre Parameter"
+  valueType: "Ein Werttyp: eine Größe wie eine Masse oder eine Spannung, mit der Einheit im Namen oder in der Dokumentation"
+  valueProperty: "Ein Wert eines Blocks, etwa seine Masse: in den Block klicken. Er wird ein Attribut des Blocks"
+  constraintProperty: "Die Verwendung eines Constraint-Blocks in einem Block: in den Block klicken. Ihr Typ ist der Constraint-Block, dessen Gleichungen sie zeigt"
+  constraintParameter: "Ein Parameter einer Gleichung: auf oder nahe den Rand einer Constraint-Eigenschaft klicken. Er gehört zum Constraint-Block"
+  composition: "Vom Ganzen zu seinem Teil ziehen"
+  bindingConnector: "Zwischen einem Wert und einem Parameter ziehen: beide sind immer gleich"
+  continuousFlow: "Von einem Knoten zum nächsten ziehen: die Objekte fließen ohne Pause"
+  discreteFlow: "Von einem Knoten zum nächsten ziehen: die Objekte kommen einzeln"
   containment: "Von einer Anforderung zu einer, die sie enthält, ziehen (oder zwischen Testfällen): die zweite wird Teil der ersten"
   deriveReqt: "Von der abgeleiteten Anforderung zu der ziehen, aus der sie abgeleitet ist"
   copyReqt: "Von der Kopie zu der Anforderung ziehen, die sie kopiert"
@@ -401,6 +423,7 @@ tool_tip:
 diagram:
   class: Klassendiagramm
   object: Objektdiagramm
+  package: Paketdiagramm
   useCase: Anwendungsfalldiagramm
   sequence: Sequenzdiagramm
   activity: Aktivitätsdiagramm
@@ -418,6 +441,9 @@ diagram:
   mindMap: Mindmap
   traceabilityMap: Traceability-Map
   timing: Timing-Diagramm
+  blockDefinition: Blockdefinitionsdiagramm
+  internalBlock: Internes Blockdiagramm
+  parametric: Parameterdiagramm
 panel:
   model: Modell
   properties: Eigenschaften
@@ -437,6 +463,7 @@ prop:
   return_values: Rückgabewerte anzeigen
   flat_message_numbers: Durchnummerieren (1, 2, 3 statt 2.1)
   simple_states: Einfache Zustände nur mit Namen
+  sysml: SysML-Rahmen und -Werkzeuge
   query: Abfrage (ändert nichts)
   end: Ende
   role: Rolle
@@ -529,6 +556,8 @@ prop:
   in_state: Zustand
   ordering: Reihenfolge
   upper_bound: Obergrenze
+  rate: Rate
+  probability: Wahrscheinlichkeit
   stream: Stream
   object_effect: Wirkung
   object_control: Steuerung (Kontrollmarken)
@@ -760,6 +789,11 @@ export_dropped:
   componentDiagram: Komponentendiagramme (als Klassendiagramme exportiert)
   deploymentDiagram: Verteilungsdiagramme (als Klassendiagramme exportiert)
   compositeStructureDiagram: Kompositionsstrukturdiagramme (als Klassendiagramme ohne Parts und Ports exportiert)
+  blockDefinitionDiagram: Blockdefinitionsdiagramme (als Klassendiagramme exportiert)
+  internalBlockDiagram: Interne Blockdiagramme (als Kompositionsstrukturdiagramme exportiert)
+  parametricDiagram: Parameterdiagramme (als Kompositionsstrukturdiagramme exportiert)
+  rate: Raten von Flüssen und Objektknoten
+  probability: Wahrscheinlichkeiten von Flüssen
   erDiagram: ER-Diagramme
   erChenNotation: ER-Diagramme in Chen-Notation (in IE-Notation exportiert)
   erRelationship: ER-Beziehungen zwischen mehr als zwei Entities oder mit eigenen Attributen
@@ -1035,6 +1069,14 @@ kind:
   constraint: Einschränkung
   requirement: Anforderung
   testCase: Testfall
+  block: Block
+  constraintBlock: Constraint-Block
+  valueType: Werttyp
+  valueProperty: Werteigenschaft
+  constraintProperty: Constraint-Eigenschaft
+  constraintParameter: Constraint-Parameter
+  controlOperator: Steueroperator
+  allocatePartition: Zuordnungspartition
   flowProcess: Verarbeitung
   flowPredefinedProcess: Vordefinierter Prozess
   flowManualOperation: Manuelle Verarbeitung

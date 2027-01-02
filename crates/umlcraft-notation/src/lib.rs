@@ -55,6 +55,7 @@ pub mod shared;
 pub mod state_edit;
 pub mod stress;
 pub mod svg;
+pub mod sysml;
 pub mod table;
 pub mod tidy;
 pub mod timing;

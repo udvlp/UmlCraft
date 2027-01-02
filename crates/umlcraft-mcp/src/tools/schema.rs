@@ -280,6 +280,10 @@ pub fn list() -> Vec<Value> {
                                (`submit() : ok`); true by default."),
         "frame": flag("Sequence diagrams: draw the `sd` frame around the interaction; true \
                        by default."),
+        "sysml": flag("Use case, sequence, state machine and activity diagrams: drawn as SysML's, \
+                       with its header in the frame (`act [activity] Ride [Overview]`), and \
+                       activity diagrams with `controlOperator`, `allocatePartition`, \
+                       `continuousFlow` and `discreteFlow`; false by default."),
         "simple_states": flag("State machine diagrams: a state with no activities, internal \
                                transitions, regions or substates shows only its name, \
                                centered, as UML draws a simple state; false by default (a \
@@ -586,7 +590,8 @@ pub fn list() -> Vec<Value> {
              it (right), followed `depth` relationships far; it is computed from the model, \
              and `get_diagram` lists its `topics`. A `timing` diagram (inside a new \
              interaction) shows the states of lifelines along a time axis of `ticks` and \
-             replies with them.",
+             replies with them. SysML's `internal_block` and `parametric` diagrams show the \
+             inside of the block given as `owner`.",
             merged(
                 json!({
                     "kind": { "type": "string", "enum": kinds },
@@ -614,7 +619,9 @@ pub fn list() -> Vec<Value> {
              the class drawn around it, which grows to hold it, and a `port` sits on the \
              border of a class or a part; `on` names that class or part instead of `x`, `y`. \
              A port on a part belongs to the class that is the part's type, so type the part \
-             first (`update_element` with the member `text`, e.g. `engine : Engine`). On \
+             first (`update_element` with the member `text`, e.g. `engine : Engine`). \
+             SysML's `valueProperty` and `constraintProperty` are placed like a `part`, a \
+             `constraintParameter` like a `port`. On \
              activity diagrams an `inputPin` or `outputPin` belongs to the action at or near \
              `x`, `y` (or `on`) and sits just outside its border; with `on` it goes where its \
              name and properties stay clear of the other pins' texts (the left side for input \
@@ -890,6 +897,10 @@ pub fn list() -> Vec<Value> {
                     "documentation": text("New documentation."),
                     "stereotypes": { "type": "array", "items": { "type": "string" } },
                     "guard": text("Messages, operands, flows, transitions: the guard, without brackets."),
+                    "rate": text("Flows, object nodes, pins and activity parameters: SysML's rate, \
+                                  e.g. `5/s`; empty for none."),
+                    "probability": text("Flows out of a decision or an object node: SysML's \
+                                         probability, e.g. `0.9`; empty for none."),
                     "activator": text("Messages of communication diagrams: the id of the message \
                                        whose handling sends this one, which numbers it after \
                                        that one (2.1 after 2); empty for none."),

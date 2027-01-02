@@ -49,10 +49,16 @@ pub enum DiagramKind {
     /// The states of an interaction's lifelines along a time axis, with the messages between
     /// them and constraints on durations and points in time.
     Timing,
+    /// SysML: blocks, constraint blocks and value types with the relationships between them.
+    BlockDefinition,
+    /// SysML: the inside of a block, its parts, ports and the connectors between them.
+    InternalBlock,
+    /// SysML: the equations of a block, their parameters bound to its values.
+    Parametric,
 }
 
 impl DiagramKind {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::Class,
         Self::UseCase,
         Self::Sequence,
@@ -71,6 +77,9 @@ impl DiagramKind {
         Self::MindMap,
         Self::TraceabilityMap,
         Self::Timing,
+        Self::BlockDefinition,
+        Self::InternalBlock,
+        Self::Parametric,
     ];
 
     /// Whether diagrams of this kind are computed from the model rather than drawn: they keep
@@ -83,6 +92,19 @@ impl DiagramKind {
     /// share their nodes, flows and partitions.
     pub fn is_activity(self) -> bool {
         matches!(self, Self::Activity | Self::Flowchart)
+    }
+
+    /// Whether SysML takes diagrams of this kind from UML, so that one may be drawn as SysML's
+    /// ([`crate::DiagramProps::sysml`]).
+    pub fn has_sysml_form(self) -> bool {
+        matches!(self, Self::UseCase | Self::Sequence | Self::StateMachine | Self::Activity)
+    }
+
+    /// Whether diagrams of this kind show the inside of classes, with parts, ports and
+    /// connectors: composite structure diagrams and SysML's internal block and parametric
+    /// diagrams.
+    pub fn shows_parts(self) -> bool {
+        matches!(self, Self::CompositeStructure | Self::InternalBlock | Self::Parametric)
     }
 }
 

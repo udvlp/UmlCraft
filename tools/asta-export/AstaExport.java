@@ -1591,7 +1591,11 @@ public final class AstaExport {
         // Sequence diagrams are moved down to Astah's frame.
         double dy = 0;
         switch (kind) {
-            case "compositeStructure" -> {
+            case "compositeStructure", "internalBlock", "parametric" -> {
+                // The API has no editors for SysML's diagrams of blocks.
+                if (!"compositeStructure".equals(kind)) {
+                    drop(kind + "Diagram");
+                }
                 CompositeStructureDiagramEditor cs =
                     accessor.getDiagramEditorFactory().getCompositeStructureDiagramEditor();
                 diagram = (IDiagram) begun(id, n -> cs.createCompositeStructureDiagram((INamedElement) owner, n));
@@ -1599,11 +1603,11 @@ public final class AstaExport {
                 compositeDiagram(id, cs);
                 current = cs;
             }
-            case "class", "useCase", "component", "deployment" -> {
+            case "class", "useCase", "component", "deployment", "blockDefinition" -> {
                 StructureDiagramEditor editor;
                 if (!"useCase".equals(kind)) {
-                    // The API has no editors for component and deployment diagrams; a class
-                    // diagram shows the same elements.
+                    // The API has no editors for component, deployment and block definition
+                    // diagrams; a class diagram shows the same elements.
                     if (!"class".equals(kind)) {
                         drop(kind + "Diagram");
                     }
@@ -2342,6 +2346,9 @@ public final class AstaExport {
         if (!text(e, "upperBound").isEmpty()) {
             node.setUpperBound(text(e, "upperBound"));
         }
+        if (!text(e, "rate").isEmpty()) {
+            drop("rate");
+        }
         if (flag(e, "isControl")) {
             node.setControl(true);
         }
@@ -2722,6 +2729,12 @@ public final class AstaExport {
         }
         if (!text(e, "guard").isEmpty()) {
             flow.setGuard(text(e, "guard"));
+        }
+        // SysML's, which Astah Professional has no place for.
+        for (String key : List.of("rate", "probability")) {
+            if (!text(e, key).isEmpty()) {
+                drop(key);
+            }
         }
         common(id, flow, Set.of());
         created.put(id, flow);

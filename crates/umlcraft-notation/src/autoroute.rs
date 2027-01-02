@@ -2079,7 +2079,8 @@ pub fn route_new_lines(tx: &mut Tx<'_>, diagram: Id, edges: &[Id]) -> Result<usi
             crate::er_layout::spread_new_lines(tx, diagram, edges)?;
             return Ok(0);
         }
-        Some(DiagramKind::UseCase | DiagramKind::CompositeStructure) => return Ok(0),
+        Some(DiagramKind::UseCase) => return Ok(0),
+        Some(kind) if kind.shows_parts() => return Ok(0),
         _ => {}
     }
     let edges = with_neighbours(tx.model(), diagram, edges);

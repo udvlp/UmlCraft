@@ -29,7 +29,7 @@ pub const PORT_SIZE: f32 = 14.0;
 
 /// Whether `diagram` is a composite structure diagram.
 pub fn is_composite(model: &Model, diagram: Id) -> bool {
-    model.diagram_kind(diagram) == Some(DiagramKind::CompositeStructure)
+    model.diagram_kind(diagram).is_some_and(DiagramKind::shows_parts)
 }
 
 /// Classes and components: drawn as structured classes, with their parts inside.
@@ -216,7 +216,7 @@ pub fn free_spot(model: &Model, diagram: Id, host: Id, tool: NodeTool) -> Option
                 .fold(r.x, f32::max);
             Some(Point::new(right + 10.0, y))
         }
-        NodeTool::Part => {
+        _ if tool.is_part() => {
             let inside: Vec<&Rect> = others.iter().filter(|o| r.contains_rect(o)).collect();
             let top = r.y + 30.0 + MARGIN;
             let row = inside.iter().map(|o| o.y).fold(top, f32::max);
@@ -288,7 +288,7 @@ pub fn create_node(
     let at = bounds.center();
     let mut grow = None;
     let owner = match tool {
-        NodeTool::Part => {
+        _ if tool.is_part() => {
             let class = innermost_at(model, view, at, |e| is_structured(e.kind()))
                 .ok_or(ModelError::Refused(Refusal::PartOutside))?;
             if let Some(r) = class.bounds() {
@@ -318,8 +318,12 @@ pub fn create_node(
     let name = unique_name(model, owner, base_name);
     let mut data = ElementData::new(name, tool.element_kind());
     // Parts are private, like the ends of associations and Astah's parts.
-    if tool == NodeTool::Part {
+    if tool.is_part() {
         data.visibility = Visibility::Private;
+    }
+    if tool == NodeTool::ConstraintProperty {
+        let constraint = crate::sysml::constraint_block_for(tx, owner)?;
+        data.kind = ElementKind::attribute(Some(TypeRef::Element(constraint)));
     }
     let element = tx.create(owner, data)?;
     if let Some((class, around)) = grow {
@@ -347,8 +351,9 @@ fn connector_end(model: &Model, view: &View, p: &Presentation) -> Result<Connect
 }
 
 /// Connects the part or port nodes `source` and `target` of `diagram` with a connector, owned by
-/// the class that holds the parts. Returns the new edge.
-pub fn connect(tx: &mut Tx<'_>, diagram: Id, source: Id, target: Id) -> Result<Id> {
+/// the class that holds the parts; with `binding` one of SysML's binding connectors. Returns the
+/// new edge.
+pub fn connect(tx: &mut Tx<'_>, diagram: Id, source: Id, target: Id, binding: bool) -> Result<Id> {
     let model = tx.model();
     let view = model.view_of(diagram)?;
     let node = |id: Id| view.get(id).ok_or(ModelError::NotFound(id));
@@ -365,7 +370,11 @@ pub fn connect(tx: &mut Tx<'_>, diagram: Id, source: Id, target: Id) -> Result<I
         .filter_map(|end| model.get(end.part_with_port.unwrap_or(end.role))?.owner())
         .find(|&o| model.get(o).is_some_and(|o| o.kind().can_own(&kind)))
         .ok_or(ModelError::Refused(umlcraft_model::Refusal::ConnectorNoClass))?;
-    let element = tx.create(owner, ElementData::new("", kind))?;
+    let mut data = ElementData::new("", kind);
+    if binding {
+        data.stereotypes = vec![crate::sysml::EQUAL.into()];
+    }
+    let element = tx.create(owner, data)?;
     tx.add_edge(diagram, Some(element), source, target, Vec::new())
 }
 
@@ -393,7 +402,7 @@ impl Borne {
 /// What kind of border node `p` of a diagram of `kind` is, if any.
 fn borne_kind(model: &Model, kind: Option<DiagramKind>, p: &Presentation) -> Option<Borne> {
     match (kind?, element_kind(model, p)?) {
-        (DiagramKind::CompositeStructure, ElementKind::Port(_)) => Some(Borne::Port),
+        (k, ElementKind::Port(_)) if k.shows_parts() => Some(Borne::Port),
         (k, ElementKind::ActivityNode(n)) if k.is_activity() && n.node.is_pin() => Some(Borne::Pin),
         (k, ElementKind::ActivityNode(n))
             if k.is_activity() && n.node == ActivityNodeKind::ActivityParameter =>
@@ -571,13 +580,7 @@ fn is_part(model: &Model, p: &Presentation) -> bool {
 /// structure diagrams, pins and parameter nodes on activity diagrams and flowcharts, entry and
 /// exit points on state machine diagrams.
 fn is_bordered(kind: DiagramKind) -> bool {
-    matches!(
-        kind,
-        DiagramKind::CompositeStructure
-            | DiagramKind::Activity
-            | DiagramKind::Flowchart
-            | DiagramKind::StateMachine
-    )
+    kind.shows_parts() || kind.is_activity() || kind == DiagramKind::StateMachine
 }
 
 /// Composite structure, activity and state machine diagrams, with their kind.
@@ -604,7 +607,7 @@ pub fn snapshots(model: &Model) -> Snapshot {
                         .is_some_and(|h| p.element.is_some_and(|port| may_carry(model, port, h)));
                 let place = PortPlace { borne, center: r.center(), host, carried };
                 snapshot.ports.insert((diagram, p.id), place);
-            } else if kind == Some(DiagramKind::CompositeStructure) && is_part(model, p) {
+            } else if kind.is_some_and(DiagramKind::shows_parts) && is_part(model, p) {
                 snapshot.parts.insert((diagram, p.id), r);
             }
         }

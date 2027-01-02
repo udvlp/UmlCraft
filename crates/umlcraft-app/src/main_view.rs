@@ -2316,10 +2316,7 @@ impl MainView {
     }
 
     fn new_diagram(&mut self, action: &NewDiagram, _: &mut Window, cx: &mut Context<Self>) {
-        let item = match action.objects {
-            true => NewItem::ObjectDiagram,
-            false => NewItem::Diagram(action.kind),
-        };
+        let item = action.item;
         self.workspace.update(cx, |ws, cx| {
             let model = ws.doc.model();
             // A selected package takes the diagram; anything else (a class, say) does not.
@@ -3263,15 +3260,17 @@ fn tree_menu(
     } else if !elements.is_empty() {
         menu = flat(menu, &elements).separator();
     }
-    if blocks.iter().map(|(_, kinds)| kinds.len()).sum::<usize>() > MAX_FLAT {
+    let mut kinds: Vec<NewItem> = blocks.iter().flat_map(|(_, kinds)| kinds).copied().collect();
+    if kinds.len() > MAX_FLAT {
         menu = menu.label(t!("ribbon.new_diagram"));
         for (key, kinds) in blocks {
             let label = t!(format!("menu.new_{key}"));
             menu = menu.submenu(label, window, cx, new_items_menu(target, kinds));
         }
         menu = menu.separator();
-    } else if !blocks.is_empty() {
-        let kinds: Vec<NewItem> = blocks.into_iter().flat_map(|(_, kinds)| kinds).collect();
+    } else if !kinds.is_empty() {
+        // A single list names the kinds SysML shares with UML once.
+        kinds.retain(|k| !matches!(k, NewItem::SysmlDiagram(_)));
         menu = flat(menu, &kinds).separator();
     }
     if let Some([up, down]) = meta.moves {

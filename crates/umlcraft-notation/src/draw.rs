@@ -627,9 +627,12 @@ pub fn figure(node: &NodeShape) -> Vec<Primitive> {
             result
         }
         // Astah outlines ports 2 px wide, like parts.
-        Figure::Part | Figure::Port { .. } => vec![thick_frame(r)],
+        Figure::Part { rounded: true } => vec![rounded(r, 2.0, 10.0)],
+        Figure::Part { rounded: false } | Figure::Port { .. } => vec![thick_frame(r)],
         // Drawn like a class box: 2 px around, 1 px below the name.
-        Figure::Structured { separator } => vec![
+        // A block that is its diagram's frame has the tab of a frame.
+        Figure::Structured { tab: Some(tab), .. } => vec![thick_frame(r), tab_line(*tab, 1.0)],
+        Figure::Structured { separator, tab: None } => vec![
             thick_frame(r),
             line(vec![Point::new(r.x, *separator), Point::new(r.right(), *separator)], solid),
         ],

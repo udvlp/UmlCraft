@@ -445,6 +445,9 @@ impl Update {
                 }
             })?;
         }
+        if kind_changed && matches!(settings, ElementKind::Diagram(_)) {
+            umlcraft_notation::sysml::add_frame(tx, id)?;
+        }
         if flags_later && (is_static.is_some() || is_abstract.is_some()) {
             // Checked above.
             tx.update(id, |d| drop(uml::set_flags(&mut d.kind, is_static, is_abstract)))?;
@@ -750,6 +753,16 @@ pub(super) fn set_diagram_settings(kind: &mut ElementKind, args: &Value) -> Resu
             _ => return Err("only state machine diagrams take `simple_states`".into()),
         }
     }
+    if let Some(on) = bool_arg(args, "sysml")? {
+        match kind {
+            ElementKind::Diagram(p) if p.diagram.has_sysml_form() => p.sysml = on,
+            _ => {
+                return Err("only use case, sequence, state machine and activity diagrams take \
+                            `sysml`"
+                    .into());
+            }
+        }
+    }
     let keys = ["message_numbers", "flat_numbers", "return_values", "frame"];
     let Some(key) = keys.into_iter().find(|k| args.get(k).is_some()) else { return Ok(()) };
     let p = match kind {
@@ -973,6 +986,18 @@ pub(super) fn set_properties(
             ElementKind::InternalTransition(p) => p.guard = guard,
             _ => return Err(refuse("guard")),
         }
+    }
+    if let Some(rate) = opt_str(args, "rate") {
+        let rate = rate.trim().to_owned();
+        match kind {
+            ElementKind::ActivityEdge(p) => p.rate = rate,
+            ElementKind::ActivityNode(p) if p.node.is_object() => p.rate = rate,
+            _ => return Err(refuse("rate")),
+        }
+    }
+    if let Some(probability) = opt_str(args, "probability") {
+        let ElementKind::ActivityEdge(p) = kind else { return Err(refuse("probability")) };
+        p.probability = probability.trim().to_owned();
     }
     if let Some(operator) = pick(args, "operator", &OPERATORS)? {
         let ElementKind::CombinedFragment(p) = kind else { return Err(refuse("operator")) };

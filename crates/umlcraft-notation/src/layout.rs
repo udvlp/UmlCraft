@@ -786,16 +786,22 @@ pub(crate) fn close_bands(spans: &[(f32, f32)], widest: f32, step: Option<f32>) 
 }
 
 /// The diagram kinds [`arrange`] lays out by stress ([`stressed`]) rather than in layers:
-/// class (and object), component and deployment diagrams.
+/// class (and object), component, deployment and block definition diagrams.
 pub fn by_stress(kind: DiagramKind) -> bool {
-    matches!(kind, DiagramKind::Class | DiagramKind::Component | DiagramKind::Deployment)
+    matches!(
+        kind,
+        DiagramKind::Class
+            | DiagramKind::Component
+            | DiagramKind::Deployment
+            | DiagramKind::BlockDefinition
+    )
 }
 
 /// The diagram kinds [`arrange`] lays out. Sequence diagrams have a layout of their own;
 /// composite structure diagrams keep parts in their class and ports on borders, which the
 /// layers do not know.
 pub fn can_arrange(kind: DiagramKind) -> bool {
-    !matches!(kind, DiagramKind::Sequence | DiagramKind::CompositeStructure)
+    kind != DiagramKind::Sequence && !kind.shows_parts()
 }
 
 /// How an edge between two shown elements orders them: (the source goes above, hierarchy).

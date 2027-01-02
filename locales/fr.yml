@@ -182,10 +182,10 @@ menu:
   open_diagram: Ouvrir le diagramme
   new_prefix: "Nouveau :"
   new_element: Nouvel élément
-  new_structure: Structure
-  new_behavior: Comportement
+  new_uml: UML
+  new_sysml: SysML
   new_data: Données et processus
-  new_planning: Exigences et idées
+  new_other: Autres
   rename: Renommer
 tool:
   select: Sélection
@@ -291,6 +291,18 @@ tool:
   timeConstraint: Contrainte de temps
   requirement: Exigence
   testCase: Cas de test
+  block: Bloc
+  constraintBlock: Bloc de contrainte
+  valueType: Type de valeur
+  valueProperty: Propriété de valeur
+  constraintProperty: Propriété de contrainte
+  constraintParameter: Paramètre de contrainte
+  composition: Composition
+  bindingConnector: Connecteur de liaison
+  controlOperator: Opérateur de contrôle
+  allocatePartition: Partition d'allocation
+  continuousFlow: Flot continu
+  discreteFlow: Flot discret
   containment: Contient
   deriveReqt: Dérive
   copyReqt: Copie
@@ -364,6 +376,16 @@ tool_tip:
   erLine: "Une ligne pour tout : d'un attribut à ce qu'il décrit, d'une association à une entité (avec [0,n]), d'un IS-A à un surtype ou à un sous-type (la première vers le surtype)"
   requirement: "Une exigence : ce que le système doit faire, avec un identifiant et son texte"
   testCase: "Un cas de test qui vérifie des exigences"
+  block: "Un bloc : un élément d'un système, matériel ou non, tel que le décrivent les diagrammes SysML"
+  constraintBlock: "Un bloc de contrainte : des équations, saisies comme contraintes dans le panneau des propriétés, et leurs paramètres"
+  valueType: "Un type de valeur : une grandeur comme une masse ou une tension, avec son unité dans le nom ou la documentation"
+  valueProperty: "Une valeur d'un bloc, comme sa masse : cliquez à l'intérieur du bloc. Elle devient un attribut du bloc"
+  constraintProperty: "L'utilisation d'un bloc de contrainte dans un bloc : cliquez à l'intérieur du bloc. Son type est le bloc de contrainte dont elle montre les équations"
+  constraintParameter: "Un paramètre d'une équation : cliquez sur le bord d'une propriété de contrainte, ou à proximité. Il appartient au bloc de contrainte"
+  composition: "Faites glisser du tout vers sa partie"
+  bindingConnector: "Faites glisser entre une valeur et un paramètre : les deux sont toujours égaux"
+  continuousFlow: "Faites glisser d'un nœud au suivant : les objets passent sans interruption"
+  discreteFlow: "Faites glisser d'un nœud au suivant : les objets passent un par un"
   containment: "Faites glisser d'une exigence vers une exigence qu'elle contient (ou entre cas de test) : la seconde devient une partie de la première"
   deriveReqt: "Faites glisser de l'exigence dérivée vers celle dont elle est dérivée"
   copyReqt: "Faites glisser de la copie vers l'exigence qu'elle copie"
@@ -401,6 +423,7 @@ tool_tip:
 diagram:
   class: Diagramme de classes
   object: Diagramme d'objets
+  package: Diagramme de paquetages
   useCase: Diagramme de cas d'utilisation
   sequence: Diagramme de séquence
   activity: Diagramme d'activité
@@ -418,6 +441,9 @@ diagram:
   mindMap: Carte mentale
   traceabilityMap: Carte de traçabilité
   timing: Diagramme de timing
+  blockDefinition: Diagramme de définition de blocs
+  internalBlock: Diagramme de bloc interne
+  parametric: Diagramme paramétrique
 panel:
   model: Modèle
   properties: Propriétés
@@ -437,6 +463,7 @@ prop:
   return_values: Afficher les valeurs de retour
   flat_message_numbers: Numéroter en continu (1, 2, 3 au lieu de 2.1)
   simple_states: États simples réduits à leur nom
+  sysml: Cadre et outils SysML
   query: Requête (ne modifie rien)
   end: Extrémité
   role: Rôle
@@ -529,6 +556,8 @@ prop:
   in_state: État
   ordering: Ordre
   upper_bound: Borne supérieure
+  rate: Débit
+  probability: Probabilité
   stream: Flux
   object_effect: Effet
   object_control: Contrôle (jetons de contrôle)
@@ -760,6 +789,11 @@ export_dropped:
   componentDiagram: Diagrammes de composants (exportés comme diagrammes de classes)
   deploymentDiagram: Diagrammes de déploiement (exportés comme diagrammes de classes)
   compositeStructureDiagram: Diagrammes de structure composite (exportés comme diagrammes de classes, sans parties ni ports)
+  blockDefinitionDiagram: Diagrammes de définition de blocs (exportés comme diagrammes de classes)
+  internalBlockDiagram: Diagrammes de bloc interne (exportés comme diagrammes de structure composite)
+  parametricDiagram: Diagrammes paramétriques (exportés comme diagrammes de structure composite)
+  rate: Débits des flots et des nœuds d'objet
+  probability: Probabilités des flots
   erDiagram: Diagrammes entité-association
   erChenNotation: Diagrammes entité-association en notation de Chen (exportés en notation IE)
   erRelationship: Associations des diagrammes entité-association reliant plus de deux entités ou ayant leurs propres attributs
@@ -1035,6 +1069,14 @@ kind:
   constraint: Contrainte
   requirement: Exigence
   testCase: Cas de test
+  block: Bloc
+  constraintBlock: Bloc de contrainte
+  valueType: Type de valeur
+  valueProperty: Propriété de valeur
+  constraintProperty: Propriété de contrainte
+  constraintParameter: Paramètre de contrainte
+  controlOperator: Opérateur de contrôle
+  allocatePartition: Partition d'allocation
   flowProcess: Traitement
   flowPredefinedProcess: Processus prédéfini
   flowManualOperation: Opération manuelle

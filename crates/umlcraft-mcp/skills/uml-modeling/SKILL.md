@@ -39,6 +39,10 @@ everywhere, removing it from a diagram keeps it in the model.
 | Which tables, keys and relationships? | `entity_relationship` (see [ER diagrams](references/er-diagrams.md)) |
 | What must the system do, and what satisfies and verifies it? | `requirement` (SysML; see [requirement diagrams](references/requirement-diagrams.md)) |
 | Which requirements are there, listed with ID and text? | `requirement_table` (SysML; see [requirement tables](references/requirement-diagrams.md)) |
+| The same as SysML draws it: rates, probabilities, control operators, allocation | `activity` with `sysml` (see [SysML diagrams](references/sysml-block-diagrams.md)) |
+| Which blocks make up a system, physical or not? | `block_definition` (SysML; see [SysML block diagrams](references/sysml-block-diagrams.md)) |
+| Which parts, ports and connectors does a block hold inside? | `internal_block` (SysML; see [SysML block diagrams](references/sysml-block-diagrams.md)) |
+| Which equations bind the values of a block? | `parametric` (SysML; see [SysML block diagrams](references/sysml-block-diagrams.md)) |
 | Which functions create, read, update or delete which data? | `crud_matrix` (see [CRUD matrices](references/crud-matrices.md)) |
 | Collect and sort ideas around one theme | `mind_map` (see [mind maps](references/mind-maps.md)) |
 | Show what an element depends on and what depends on it | `traceability_map` (see [traceability maps](references/traceability-maps.md)) |

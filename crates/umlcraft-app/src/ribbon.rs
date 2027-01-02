@@ -20,6 +20,7 @@ use umlcraft_notation::tidy;
 
 use crate::icons::{self, fluent};
 use crate::shell::{self, ui};
+use crate::workspace::{DIAGRAM_BLOCKS, NewItem};
 use crate::*;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +94,11 @@ pub enum MenuEntry {
         action: Box<dyn Action>,
         enabled: bool,
         selected: bool,
+    },
+    /// A menu of its own.
+    Submenu {
+        label: String,
+        entries: Entries,
     },
     /// The name of the entries below, which a collapsed group's menu button had.
     Heading(String),
@@ -382,53 +388,28 @@ fn home(state: &State) -> Vec<Group> {
     ]
 }
 
-/// A button whose menu creates a diagram of the chosen kind or a structogram, in the
-/// alphabetical order of their names in the language shown.
+/// A button whose menu creates a diagram of the chosen kind or a structogram, with a menu for
+/// each family of diagrams, as in the model tree.
 fn new_diagram() -> Item {
-    let mut entries: Vec<(String, SharedString, Box<dyn Action>)> = Vec::new();
-    for kind in DiagramKind::ALL {
-        let action = NewDiagram { kind, objects: false };
-        entries.push((t!(diagram_key(kind)).into(), icons::diagram_icon(kind), Box::new(action)));
-        if kind == DiagramKind::Class {
-            let action = NewDiagram { kind, objects: true };
-            entries.push((
-                t!("diagram.object").into(),
-                icons::object_diagram_icon(),
-                Box::new(action),
-            ));
-        }
-    }
-    entries.push((
-        t!("kind.structogram").into(),
-        icons::structogram_icon(),
-        Box::new(NewStructogram),
-    ));
-    entries.sort_by_cached_key(|(label, ..)| sort_key(label));
-    let item = Item::new("new-diagram", fluent("document_add"), t!("ribbon.new_diagram"));
-    entries
-        .into_iter()
-        .fold(item, |item, (label, icon, action)| item.menu_icon_entry(label, icon, action))
+    let mut item = Item::new("new-diagram", fluent("document_add"), t!("ribbon.new_diagram"));
+    item.menu = DIAGRAM_BLOCKS
+        .iter()
+        .map(|(key, kinds)| MenuEntry::Submenu {
+            label: t!(format!("menu.new_{key}")).into(),
+            entries: Rc::new(kinds.iter().copied().map(new_diagram_entry).collect()),
+        })
+        .collect();
+    item
 }
 
-/// `label` for sorting by the alphabet: without case, an umlaut or accented letter as its
-/// base letter, ß as ss and œ, æ as oe, ae, as German and French dictionaries sort.
-fn sort_key(label: &str) -> String {
-    label
-        .to_lowercase()
-        .chars()
-        .flat_map(|c| match c {
-            'ä' | 'à' | 'â' => vec!['a'],
-            'ç' => vec!['c'],
-            'é' | 'è' | 'ê' | 'ë' => vec!['e'],
-            'î' | 'ï' => vec!['i'],
-            'ö' | 'ô' => vec!['o'],
-            'ü' | 'ù' | 'û' => vec!['u'],
-            'ß' => vec!['s', 's'],
-            'œ' => vec!['o', 'e'],
-            'æ' => vec!['a', 'e'],
-            c => vec![c],
-        })
-        .collect()
+fn new_diagram_entry(item: NewItem) -> MenuEntry {
+    let action: Box<dyn Action> = match item {
+        NewItem::Structogram => Box::new(NewStructogram),
+        item => Box::new(NewDiagram { item }),
+    };
+    let key = item.key();
+    let label = t!(key.as_str()).into();
+    MenuEntry::Command { label, icon: icons::new_item_icon(item), action }
 }
 
 /// Which group of the diagram tab a tool belongs to.
@@ -996,37 +977,49 @@ fn entries_menu(
     entries: Entries,
     focus: FocusHandle,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-    move |mut menu, _, _| {
-        for entry in entries.iter() {
-            menu = match entry {
-                MenuEntry::Command { label, icon: Some(icon), action } => menu.menu_with_icon(
-                    label.clone(),
-                    shell::icon(icon.clone()),
-                    action.boxed_clone(),
-                ),
-                MenuEntry::Command { label, icon: None, action } => {
-                    menu.menu(label.clone(), action.boxed_clone())
-                }
-                MenuEntry::Check { label, checked, action } => {
-                    menu.menu_with_check(label.clone(), *checked, action.boxed_clone())
-                }
-                MenuEntry::Button { label, icon, action, enabled, selected } => menu.item(
-                    PopupMenuItem::new(label.clone())
-                        .icon(shell::icon(icon.clone()))
-                        .action(action.boxed_clone())
-                        .disabled(!enabled)
-                        .checked(*selected),
-                ),
-                MenuEntry::Heading(label) => menu.label(label.clone()),
-                MenuEntry::Separator => menu.separator(),
-            };
-        }
-        // A button keeps its icon, its check goes to the right.
-        if entries.iter().any(|e| matches!(e, MenuEntry::Button { .. })) {
-            menu = menu.check_side(Side::Right);
-        }
-        menu.action_context(focus.clone())
+    move |menu, window, cx| fill_menu(menu, &entries, &focus, window, cx)
+}
+
+fn fill_menu(
+    mut menu: PopupMenu,
+    entries: &Entries,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    for entry in entries.iter() {
+        menu = match entry {
+            MenuEntry::Submenu { label, entries } => {
+                let (entries, focus) = (entries.clone(), focus.clone());
+                menu.submenu(label.clone(), window, cx, move |menu, window, cx| {
+                    fill_menu(menu, &entries, &focus, window, cx)
+                })
+            }
+            MenuEntry::Command { label, icon: Some(icon), action } => {
+                menu.menu_with_icon(label.clone(), shell::icon(icon.clone()), action.boxed_clone())
+            }
+            MenuEntry::Command { label, icon: None, action } => {
+                menu.menu(label.clone(), action.boxed_clone())
+            }
+            MenuEntry::Check { label, checked, action } => {
+                menu.menu_with_check(label.clone(), *checked, action.boxed_clone())
+            }
+            MenuEntry::Button { label, icon, action, enabled, selected } => menu.item(
+                PopupMenuItem::new(label.clone())
+                    .icon(shell::icon(icon.clone()))
+                    .action(action.boxed_clone())
+                    .disabled(!enabled)
+                    .checked(*selected),
+            ),
+            MenuEntry::Heading(label) => menu.label(label.clone()),
+            MenuEntry::Separator => menu.separator(),
+        };
     }
+    // A button keeps its icon, its check goes to the right.
+    if entries.iter().any(|e| matches!(e, MenuEntry::Button { .. })) {
+        menu = menu.check_side(Side::Right);
+    }
+    menu.action_context(focus.clone())
 }
 
 fn large_button(mut item: Item, compact: bool, focus: &FocusHandle, cx: &App) -> AnyElement {
@@ -1266,8 +1259,8 @@ pub fn render(groups: Vec<Group>, compact: bool, focus: &FocusHandle, cx: &App) 
 mod tests {
     // No glob import: gpui_kit's `test` macro would shadow the built-in `#[test]`.
     use super::{
-        Group, MenuEntry, RibbonTab, Size, State, diagram, diagram_key, fit, groups, label_lines,
-        sort_key, tabs, view, width,
+        Group, MenuEntry, RibbonTab, Size, State, diagram, fit, groups, label_lines, new_diagram,
+        tabs, view, width,
     };
     use umlcraft_model::{DiagramKind, DiagramProps, ElementKind, ErNotation};
     use umlcraft_notation::palette::{self, EdgeTool, Tool};
@@ -1280,97 +1273,16 @@ mod tests {
     }
 
     #[test]
-    fn new_diagram_lists_its_kinds_by_the_alphabet() {
-        let sorted = |locale: &str| {
-            let mut keys: Vec<String> = DiagramKind::ALL.into_iter().map(diagram_key).collect();
-            keys.extend(["diagram.object".to_owned(), "kind.structogram".to_owned()]);
-            let mut labels: Vec<String> =
-                keys.iter().map(|k| rust_i18n::t!(k.as_str(), locale = locale).into()).collect();
-            labels.sort_by_cached_key(|l| sort_key(l));
-            labels
-        };
-        assert_eq!(
-            sorted("de"),
-            [
-                "Aktivitätsdiagramm",
-                "Anforderungsdiagramm",
-                "Anforderungstabelle",
-                "Anwendungsfalldiagramm",
-                "CRUD-Matrix",
-                "Datenflussdiagramm",
-                "ER-Diagramm",
-                "Flussdiagramm",
-                "Klassendiagramm",
-                "Kommunikationsdiagramm",
-                "Komponentendiagramm",
-                "Kompositionsstrukturdiagramm",
-                "Mindmap",
-                "Objektdiagramm",
-                "Sequenzdiagramm",
-                "Struktogramm",
-                "Timing-Diagramm",
-                "Traceability-Map",
-                "Verteilungsdiagramm",
-                "Zustandsdiagramm",
-            ]
-        );
-        assert_eq!(
-            sorted("en"),
-            [
-                "Activity diagram",
-                "Class diagram",
-                "Communication diagram",
-                "Component diagram",
-                "Composite structure diagram",
-                "CRUD matrix",
-                "Data flow diagram",
-                "Deployment diagram",
-                "ER diagram",
-                "Flowchart",
-                "Mind map",
-                "Object diagram",
-                "Requirement diagram",
-                "Requirement table",
-                "Sequence diagram",
-                "State machine diagram",
-                "Structogram",
-                "Timing diagram",
-                "Traceability map",
-                "Use case diagram",
-            ]
-        );
-        // "é" sorts as "e", not after "z".
-        assert_eq!(
-            sorted("fr"),
-            [
-                "Carte de traçabilité",
-                "Carte mentale",
-                "Diagramme d'activité",
-                "Diagramme d'états-transitions",
-                "Diagramme d'exigences",
-                "Diagramme d'objets",
-                "Diagramme de cas d'utilisation",
-                "Diagramme de classes",
-                "Diagramme de communication",
-                "Diagramme de composants",
-                "Diagramme de déploiement",
-                "Diagramme de flux de données",
-                "Diagramme de séquence",
-                "Diagramme de structure composite",
-                "Diagramme de timing",
-                "Diagramme entité-association",
-                "Matrice CRUD",
-                "Organigramme",
-                "Structogramme",
-                "Tableau des exigences",
-            ]
-        );
-    }
-
-    #[test]
-    fn sorting_folds_accents_to_their_letter() {
-        assert_eq!(sort_key("Été"), "ete");
-        assert_eq!(sort_key("Œuvre, ça, Übung, Straße"), "oeuvre, ca, ubung, strasse");
+    fn new_diagram_has_a_menu_for_each_family() {
+        let families: Vec<usize> = new_diagram()
+            .menu
+            .iter()
+            .map(|e| match e {
+                MenuEntry::Submenu { entries, .. } => entries.len(),
+                _ => panic!("an entry outside the families"),
+            })
+            .collect();
+        assert_eq!(families, [11, 9, 5, 3]);
     }
 
     #[test]
@@ -1378,7 +1290,8 @@ mod tests {
         let every = DiagramKind::ALL.into_iter().flat_map(|kind| {
             ErNotation::ALL.map(|notation| DiagramProps { notation, ..props(kind) })
         });
-        for p in every {
+        let sysml = DiagramProps { sysml: true, ..props(DiagramKind::Activity) };
+        for p in every.chain([sysml]) {
             let tools = palette::diagram_palette(&p);
             let notations = super::notation_menu(&super::ER_NOTATIONS, p.notation, |notation| {
                 crate::SetErNotation { notation }

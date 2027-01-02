@@ -3,14 +3,15 @@
 
 use umlcraft_model::Refusal;
 use umlcraft_model::{
-    ActivityNodeKind, ClassifierProps, CombinedFragmentProps, CommentProps, ConnectorEnd,
-    ConstraintProps, DataFlowProps, DfdProcessProps, DiagramKind, DiagramProps, DirectedProps,
-    DurationConstraintProps, ElementData, ElementKind, ErAttributeProps, ErEntityProps, ErIsAProps,
-    ErKey, ErRelationshipProps, ExtendProps, FlowShape, Id, IncludeProps, InstanceKind,
-    InstanceProps, InteractionOperandProps, InteractionOperator, InteractionUseProps,
-    LifelineProps, MessageGate, MessageSort, Model, ModelError, Point, PseudostateKind, Rect,
-    RequirementProps, RequirementRelation, Result, Shape, Size, StateInvariantProps, StateProps,
-    TerminationProps, TestCaseProps, TimeConstraintProps, Tx, TypeRef, View, Visibility,
+    ActivityNodeKind, Aggregation, ClassifierProps, CombinedFragmentProps, CommentProps,
+    ConnectorEnd, ConstraintProps, DataFlowProps, DfdProcessProps, DiagramKind, DiagramProps,
+    DirectedProps, DurationConstraintProps, ElementData, ElementKind, ErAttributeProps,
+    ErEntityProps, ErIsAProps, ErKey, ErRelationshipProps, ExtendProps, FlowShape, Id,
+    IncludeProps, InstanceKind, InstanceProps, InteractionOperandProps, InteractionOperator,
+    InteractionUseProps, LifelineProps, MessageGate, MessageSort, Model, ModelError, Point,
+    PseudostateKind, Rect, RequirementProps, RequirementRelation, Result, Shape, Size,
+    StateInvariantProps, StateProps, TerminationProps, TestCaseProps, TimeConstraintProps, Tx,
+    TypeRef, View, Visibility,
 };
 
 use crate::sequence::{self, Slot};
@@ -122,6 +123,22 @@ pub enum NodeTool {
     ExternalEntity,
     DataStore,
     DfdAnchor,
+    /// SysML (see [`crate::sysml`]): a class «block».
+    Block,
+    /// SysML: a class «constraint», whose constraints are its equations.
+    ConstraintBlock,
+    /// SysML: a data type «valueType».
+    ValueType,
+    /// SysML: a part that is a value, such as a mass.
+    ValueProperty,
+    /// SysML: a part typed by a constraint block.
+    ConstraintProperty,
+    /// SysML: a port of a constraint block, on the border of a constraint property.
+    ConstraintParameter,
+    /// SysML: a call behavior action «controlOperator».
+    ControlOperator,
+    /// SysML: a partition «allocate».
+    AllocatePartition,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -172,6 +189,13 @@ pub enum EdgeTool {
     Requirement(RequirementRelation),
     /// Data flow diagrams: data flowing from the source to the target.
     DataFlow,
+    /// SysML: an association from a whole to its part, with a filled diamond at the whole.
+    Composition,
+    /// SysML: a connector «equal» between a value and a parameter.
+    Binding,
+    /// SysML: a flow «continuous» or «discrete».
+    ContinuousFlow,
+    DiscreteFlow,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -333,6 +357,33 @@ pub fn palette(kind: DiagramKind) -> Vec<Tool> {
             &[N::Class, N::Part, N::Port, N::Interface, N::Note],
             &[E::Connector, E::Realization, E::Dependency, E::NoteAnchor],
         ),
+        DiagramKind::BlockDefinition => (
+            &[
+                N::Block,
+                N::ConstraintBlock,
+                N::ValueType,
+                N::Enumeration,
+                N::Interface,
+                N::Package,
+                N::Note,
+            ],
+            &[
+                E::Composition,
+                E::Association,
+                E::Generalization,
+                E::Realization,
+                E::Dependency,
+                E::NoteAnchor,
+            ],
+        ),
+        DiagramKind::InternalBlock => (
+            &[N::Block, N::Part, N::ValueProperty, N::Port, N::Interface, N::Note],
+            &[E::Connector, E::Binding, E::Realization, E::Dependency, E::NoteAnchor],
+        ),
+        DiagramKind::Parametric => (
+            &[N::Block, N::ConstraintProperty, N::ConstraintParameter, N::ValueProperty, N::Note],
+            &[E::Binding, E::NoteAnchor],
+        ),
         DiagramKind::EntityRelationship => (
             &[
                 N::ErEntity,
@@ -440,10 +491,31 @@ pub fn diagram_palette(props: &DiagramProps) -> Vec<Tool> {
     if props.diagram == DiagramKind::EntityRelationship && props.notation.lists_attributes() {
         return listing_palette();
     }
+    if props.sysml && props.diagram == DiagramKind::Activity {
+        return sysml_activity_palette();
+    }
     match props.objects {
         true => object_palette(),
         false => palette(props.diagram),
     }
+}
+
+/// Tools offered for SysML's activity diagrams: UML's, each with SysML's variants after it.
+fn sysml_activity_palette() -> Vec<Tool> {
+    palette(DiagramKind::Activity)
+        .into_iter()
+        .flat_map(|tool| {
+            let more: &[Tool] = match tool {
+                Tool::Node(NodeTool::CallBehavior) => &[Tool::Node(NodeTool::ControlOperator)],
+                Tool::Node(NodeTool::Partition) => &[Tool::Node(NodeTool::AllocatePartition)],
+                Tool::Edge(EdgeTool::Flow) => {
+                    &[Tool::Edge(EdgeTool::ContinuousFlow), Tool::Edge(EdgeTool::DiscreteFlow)]
+                }
+                _ => &[],
+            };
+            std::iter::once(tool).chain(more.iter().copied())
+        })
+        .collect()
 }
 
 /// Tools offered for an ER diagram in IE or IDEF1X: entities, whose attributes are rows added
@@ -463,7 +535,8 @@ fn listing_palette() -> Vec<Tool> {
 
 /// The lines a diagram drawn with `props` offers from an element of kind `source` to one of
 /// kind `target` (`same`: both are one element), in palette order: what a line dragged from a
-/// node's handle can become. Note anchors and messages with one lifeline are left out.
+/// node's handle can become. Note anchors, messages with one lifeline and the flows that are
+/// plain ones with a stereotype are left out.
 pub fn connections(
     props: &DiagramProps,
     source: &ElementKind,
@@ -477,7 +550,14 @@ pub fn connections(
             _ => None,
         })
         .filter(|e| {
-            !matches!(e, EdgeTool::NoteAnchor | EdgeTool::FoundMessage | EdgeTool::LostMessage)
+            !matches!(
+                e,
+                EdgeTool::NoteAnchor
+                    | EdgeTool::FoundMessage
+                    | EdgeTool::LostMessage
+                    | EdgeTool::ContinuousFlow
+                    | EdgeTool::DiscreteFlow
+            )
         })
         .filter(|e| e.accepts(source, target, same))
         .collect()
@@ -569,7 +649,25 @@ impl NodeTool {
             Self::ExternalEntity => "externalEntity",
             Self::DataStore => "dataStore",
             Self::DfdAnchor => "dfdAnchor",
+            Self::Block => "block",
+            Self::ConstraintBlock => "constraintBlock",
+            Self::ValueType => "valueType",
+            Self::ValueProperty => "valueProperty",
+            Self::ConstraintProperty => "constraintProperty",
+            Self::ConstraintParameter => "constraintParameter",
+            Self::ControlOperator => "controlOperator",
+            Self::AllocatePartition => "allocatePartition",
         }
+    }
+
+    /// Whether this tool puts an attribute into the class drawn around the point.
+    pub fn is_part(self) -> bool {
+        matches!(self, Self::Part | Self::ValueProperty | Self::ConstraintProperty)
+    }
+
+    /// Whether this tool puts a port on the border of a class or a part.
+    pub fn is_port(self) -> bool {
+        matches!(self, Self::Port | Self::ConstraintParameter)
     }
 
     /// The tool that creates instances of `kind`.
@@ -651,12 +749,15 @@ impl NodeTool {
         let instance =
             |instance| ElementKind::Instance(InstanceProps { instance, classifier: None });
         match self {
-            Self::Class | Self::Boundary | Self::Control | Self::Entity => {
-                ElementKind::Class(classifier)
-            }
+            Self::Class
+            | Self::Boundary
+            | Self::Control
+            | Self::Entity
+            | Self::Block
+            | Self::ConstraintBlock => ElementKind::Class(classifier),
             Self::Interface => ElementKind::Interface(classifier),
             Self::Enumeration => ElementKind::Enumeration(classifier),
-            Self::DataType => ElementKind::DataType(classifier),
+            Self::DataType | Self::ValueType => ElementKind::DataType(classifier),
             Self::Package | Self::Subsystem => ElementKind::Package,
             Self::Note => ElementKind::Comment(CommentProps::default()),
             Self::Actor => ElementKind::Actor(classifier),
@@ -684,8 +785,8 @@ impl NodeTool {
             Self::Fork => node(ActivityNodeKind::Fork),
             Self::Join => node(ActivityNodeKind::Join),
             Self::ObjectNode => node(ActivityNodeKind::Object),
-            Self::Partition => ElementKind::Partition,
-            Self::CallBehavior => node(ActivityNodeKind::CallBehavior),
+            Self::Partition | Self::AllocatePartition => ElementKind::Partition,
+            Self::CallBehavior | Self::ControlOperator => node(ActivityNodeKind::CallBehavior),
             Self::SendSignal => node(ActivityNodeKind::SendSignal),
             Self::AcceptEvent => node(ActivityNodeKind::AcceptEvent),
             Self::AcceptTimeEvent => node(ActivityNodeKind::AcceptTimeEvent),
@@ -712,8 +813,11 @@ impl NodeTool {
             Self::ComponentInstance => instance(InstanceKind::Component),
             Self::NodeInstance => instance(InstanceKind::Node),
             Self::Object => instance(InstanceKind::Object),
-            Self::Part => ElementKind::attribute(None),
-            Self::Port => ElementKind::port(None),
+            // `composite::create_node` gives a new constraint property its constraint block.
+            Self::Part | Self::ValueProperty | Self::ConstraintProperty => {
+                ElementKind::attribute(None)
+            }
+            Self::Port | Self::ConstraintParameter => ElementKind::port(None),
             Self::ErEntity => ElementKind::ErEntity(ErEntityProps::default()),
             Self::ErWeakEntity => {
                 ElementKind::ErEntity(ErEntityProps { weak: true, ..Default::default() })
@@ -756,7 +860,7 @@ impl NodeTool {
         if self == Self::Subsystem {
             data.stereotypes = vec![SUBSYSTEM.into()];
         }
-        if let Some(stereotype) = self.robustness_stereotype() {
+        if let Some(stereotype) = self.robustness_stereotype().or(self.sysml_stereotype()) {
             data.stereotypes = vec![stereotype.into()];
         }
         if let Self::Flow(shape) = self {
@@ -780,13 +884,27 @@ impl NodeTool {
         }
     }
 
+    /// The stereotype that makes an element one of SysML's.
+    fn sysml_stereotype(self) -> Option<&'static str> {
+        match self {
+            Self::Block => Some(crate::sysml::BLOCK),
+            Self::ConstraintBlock => Some(crate::sysml::CONSTRAINT),
+            Self::ValueType => Some(crate::sysml::VALUE_TYPE),
+            Self::ControlOperator => Some(crate::sysml::CONTROL_OPERATOR),
+            Self::AllocatePartition => Some(crate::sysml::ALLOCATE),
+            _ => None,
+        }
+    }
+
     pub fn default_size(self) -> Size {
         match self {
-            Self::Class => Size::new(160.0, 70.0),
+            Self::Class | Self::Block | Self::ConstraintBlock => Size::new(160.0, 70.0),
             // Astah's robustness icons.
             Self::Boundary => Size::new(60.0, 40.0),
             Self::Control | Self::Entity => Size::new(40.0, 40.0),
-            Self::Interface | Self::Enumeration | Self::DataType => Size::new(160.0, 60.0),
+            Self::Interface | Self::Enumeration | Self::DataType | Self::ValueType => {
+                Size::new(160.0, 60.0)
+            }
             Self::Package | Self::Subsystem => Size::new(200.0, 140.0),
             Self::Note => Size::new(160.0, 60.0),
             Self::Actor => Size::new(40.0, 55.0),
@@ -805,13 +923,14 @@ impl NodeTool {
             Self::Decision | Self::Merge => Size::new(24.0, 24.0),
             Self::Fork | Self::Join => Size::new(60.0, 5.0),
             Self::ObjectNode => Size::new(80.0, 36.0),
-            Self::Partition => Size::new(200.0, 400.0),
+            Self::Partition | Self::AllocatePartition => Size::new(200.0, 400.0),
             // Astah's sizes: signal actions as wide as their stereotype and 20 on each side,
             // with room for the name below it; a call behavior action keeps 15 for its rake.
             Self::SendSignal => Size::new(150.0, 38.19),
             Self::AcceptEvent => Size::new(142.0, 38.19),
             Self::AcceptTimeEvent => Size::new(20.0, 25.0),
             Self::CallBehavior => Size::new(120.0, 38.09),
+            Self::ControlOperator => Size::new(140.0, 52.0),
             Self::ActivityConnector => Size::new(21.5625, 21.5625),
             Self::InputPin | Self::OutputPin => {
                 Size::new(crate::scene::PIN_SIZE, crate::scene::PIN_SIZE)
@@ -834,8 +953,10 @@ impl NodeTool {
             Self::Artifact => Size::new(120.0, 60.0),
             Self::DeploymentNode | Self::NodeInstance => Size::new(200.0, 140.0),
             Self::Object => Size::new(120.0, 40.0),
-            Self::Part => Size::new(120.0, 50.0),
-            Self::Port => Size::new(crate::composite::PORT_SIZE, crate::composite::PORT_SIZE),
+            Self::Part | Self::ValueProperty | Self::ConstraintProperty => Size::new(120.0, 50.0),
+            Self::Port | Self::ConstraintParameter => {
+                Size::new(crate::composite::PORT_SIZE, crate::composite::PORT_SIZE)
+            }
             // Steven's sizes of the flight example; names that need more grow the box.
             Self::ErEntity | Self::ErWeakEntity => Size::new(100.0, 40.0),
             Self::ErAssociativeEntity => Size::new(140.0, 60.0),
@@ -923,6 +1044,10 @@ impl EdgeTool {
                 RequirementRelation::Trace => "trace",
             },
             Self::DataFlow => "dataFlow",
+            Self::Composition => "composition",
+            Self::Binding => "bindingConnector",
+            Self::ContinuousFlow => "continuousFlow",
+            Self::DiscreteFlow => "discreteFlow",
         }
     }
 
@@ -1002,7 +1127,9 @@ impl EdgeTool {
                     )
                     && matches!(target, K::Interface(_))
             }
-            Self::Connector => {
+            // A whole and its part: blocks, not their value types.
+            Self::Composition => !same && matches!((source, target), (K::Class(_), K::Class(_))),
+            Self::Connector | Self::Binding => {
                 let end = |k: &ElementKind| matches!(k, K::Attribute(_) | K::Port(_));
                 !same && end(source) && end(target)
             }
@@ -1018,7 +1145,7 @@ impl EdgeTool {
                 !same && matches!(source, K::UseCase(_)) && matches!(target, K::UseCase(_))
             }
             // Nothing flows into an initial node or out of a final node.
-            Self::Flow => match (source, target) {
+            Self::Flow | Self::ContinuousFlow | Self::DiscreteFlow => match (source, target) {
                 (K::ActivityNode(s), K::ActivityNode(t)) => {
                     !same && s.node.has_outgoing() && t.node.has_incoming()
                 }
@@ -1082,6 +1209,13 @@ impl EdgeTool {
                 }
                 Some(kind)
             }
+            Self::Composition => {
+                let mut kind = Self::Association.element_kind(source, target)?;
+                if let ElementKind::Association(p) = &mut kind {
+                    p.ends[0].aggregation = Aggregation::Composite;
+                }
+                Some(kind)
+            }
             Self::Link => Some(ElementKind::link(source, target)),
             Self::Generalization => Some(ElementKind::generalization(source, target)),
             Self::Realization => Some(ElementKind::Realization(directed)),
@@ -1095,14 +1229,16 @@ impl EdgeTool {
                 extension_points: Vec::new(),
                 condition: String::new(),
             })),
-            Self::Flow => Some(ElementKind::flow(source, target)),
+            Self::Flow | Self::ContinuousFlow | Self::DiscreteFlow => {
+                Some(ElementKind::flow(source, target))
+            }
             Self::DataFlow => {
                 Some(ElementKind::DataFlow(DataFlowProps { source, target, both_ways: false }))
             }
             Self::Transition => Some(ElementKind::transition(source, target)),
             // Without the diagram it cannot tell which part a port is reached through;
             // `connect` does.
-            Self::Connector => Some(ElementKind::connector(
+            Self::Connector | Self::Binding => Some(ElementKind::connector(
                 ConnectorEnd::new(source, None),
                 ConnectorEnd::new(target, None),
             )),
@@ -1155,7 +1291,7 @@ pub fn can_show(diagram: DiagramKind, kind: &ElementKind) -> bool {
         // Class diagrams may show components, nodes and instances too (object diagrams); Astah's
         // API exports component and deployment diagrams as class diagrams. Actors as well, as
         // in Astah: dragged in from the model tree, there is no tool for them here.
-        DiagramKind::Class => {
+        DiagramKind::Class | DiagramKind::BlockDefinition => {
             is_class_like(kind)
                 || matches!(
                     kind,
@@ -1216,15 +1352,17 @@ pub fn can_show(diagram: DiagramKind, kind: &ElementKind) -> bool {
                 | ElementKind::Class(_)
                 | ElementKind::Comment(_)
         ),
-        DiagramKind::CompositeStructure => matches!(
-            kind,
-            ElementKind::Class(_)
-                | ElementKind::Component(_)
-                | ElementKind::Interface(_)
-                | ElementKind::Attribute(_)
-                | ElementKind::Port(_)
-                | ElementKind::Comment(_)
-        ),
+        DiagramKind::CompositeStructure | DiagramKind::InternalBlock | DiagramKind::Parametric => {
+            matches!(
+                kind,
+                ElementKind::Class(_)
+                    | ElementKind::Component(_)
+                    | ElementKind::Interface(_)
+                    | ElementKind::Attribute(_)
+                    | ElementKind::Port(_)
+                    | ElementKind::Comment(_)
+            )
+        }
         DiagramKind::EntityRelationship => matches!(
             kind,
             ElementKind::ErEntity(_)
@@ -1651,7 +1789,7 @@ pub fn create_node(
     if matches!(tool, NodeTool::CombinedFragment | NodeTool::InteractionUse) {
         return create_fragment(tx, diagram, tool, None, Vec::new(), Some(origin));
     }
-    if matches!(tool, NodeTool::Part | NodeTool::Port) {
+    if tool.is_part() || tool.is_port() {
         return crate::composite::create_node(tx, diagram, tool, origin, base_name);
     }
     if matches!(tool, NodeTool::InputPin | NodeTool::OutputPin | NodeTool::ActivityParameter) {
@@ -1751,8 +1889,9 @@ fn connect_as(
     if tool.message_sort().is_some() {
         return connect_message(tx, diagram, tool, source, target, None);
     }
-    if tool == EdgeTool::Connector {
-        return crate::composite::connect(tx, diagram, source, target);
+    if matches!(tool, EdgeTool::Connector | EdgeTool::Binding) {
+        let binding = tool == EdgeTool::Binding;
+        return crate::composite::connect(tx, diagram, source, target, binding);
     }
     if tool == EdgeTool::ErLine {
         return crate::er::connect(tx, diagram, source, target);
@@ -1800,9 +1939,13 @@ fn connect_as(
             // A constraint between associations is mostly an exclusive or.
             let name = if tool == EdgeTool::Constraint { CONSTRAINT_NAME } else { "" };
             let mut data = ElementData::new(name, kind);
-            if let EdgeTool::Requirement(r) = tool {
-                data.stereotypes = vec![r.stereotype().into()];
-            }
+            let stereotype = match tool {
+                EdgeTool::Requirement(r) => Some(r.stereotype()),
+                EdgeTool::ContinuousFlow => Some(crate::sysml::CONTINUOUS),
+                EdgeTool::DiscreteFlow => Some(crate::sysml::DISCRETE),
+                _ => None,
+            };
+            data.stereotypes.extend(stereotype.map(String::from));
             let element = tx.create(owner, data)?;
             let edge = tx.add_edge(diagram, Some(element), source, target, waypoints)?;
             if tool == EdgeTool::AssociationClass {
